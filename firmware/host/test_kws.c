@@ -157,7 +157,7 @@ int main(int argc, char **argv)
     CHECK(codol_kws_count() == 3);
     CHECK(!codol_kws_train(pcm, 17700));
     float learned = codol_kws_threshold();
-    CHECK(learned >= 0.74f && learned <= CODOL_KWS_THRESHOLD);
+    CHECK(learned >= 0.74f && learned <= 0.785f);
     codol_kws_sensitivity(CODOL_SENSITIVE);
     CHECK(fabsf(codol_kws_threshold()-0.72f) < 0.0001f);
     codol_kws_sensitivity(CODOL_STRICT);
@@ -177,6 +177,11 @@ int main(int argc, char **argv)
     CHECK(!codol_kws_import(blob, len));
     blob[len/2] ^= 0x40;
     /* Malformed payloads with valid checksums exercise the parser too. */
+    memcpy(copy, blob, len);
+    CHECK(blob[4] == 2);
+    copy[4] = 1;
+    refresh_crc(copy, len);
+    CHECK(!codol_kws_import(copy, len));
     memcpy(copy, blob, len);
     copy[8] = 255;
     refresh_crc(copy, len);

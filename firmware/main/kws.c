@@ -25,6 +25,27 @@ static unsigned used;
 static float calibrated = CODOL_KWS_THRESHOLD, second;
 static enum codol_sensitivity sensitivity;
 
+#ifdef CODOL_KWS_INTERACTIVE
+/* Only the Mac allocates these. Use separate FIFO queues so that correcting
+ * a false activation never displaces a positive example or a training take. */
+enum { KEEP = 4 };
+static struct {
+    phrase_t last, extra[2][KEEP];
+    unsigned cursor[2];
+    bool excluded;
+    float cutoff, last_best;
+} review;
+
+bool codol_kws_can_review(void) { return review.last.frames != 0; }
+bool codol_kws_excluded(void) { return review.excluded; }
+void codol_kws_discard_review(void)
+{
+    memset(&review.last, 0, sizeof review.last);
+    review.excluded = false;
+    review.last_best = 0;
+}
+#endif
+
 /* Keep DSP and DP scratch outside the audio task stack. */
 static struct {
     phrase_t query;
@@ -105,7 +126,7 @@ static void analyze(const int16_t *pcm, size_t start, float *mel)
     memset(work.imag, 0, sizeof work.imag);
     for (int i = 0; i < WINDOW; ++i) {
         float v = pcm[start + (size_t)i];
-        work.real[i] = (v - 0.96f * prev) * tables.hann[i];
+        work.real[i] = (v - 0.65f * prev) * tables.hann[i];
         prev = v;
     }
     memset(work.real + WINDOW, 0, (FFT-WINDOW) * sizeof(float));
@@ -133,7 +154,7 @@ static void spectrum(const int16_t *pcm, size_t start, int8_t *out,const float *
     float mean = 0.0f;
     for (int b = 0; b < BANDS; ++b) {
         /* A relative floor limits sensitivity to noise in very weak bands. */
-        mel[b] = logf(mel[b] / peak + 0.0005f);
+        mel[b] = logf(mel[b] / peak + 0.03f);
         mean += mel[b];
     }
     float sq = 0.0f;
@@ -171,7 +192,7 @@ static bool valid_phrase(const phrase_t *p)
 }
 
 /* Suppress the spectral envelope shared by the whole utterance (microphone,
- * channel, and voice). Retain some absolute shape to keep vowels distinct.
+ * channel, and voice). Center the active frames only, excluding pauses.
  * Do this once per candidate, before DTW or persistence. */
 static bool emphasize_changes(phrase_t *p)
 {
@@ -186,7 +207,7 @@ static bool emphasize_changes(phrase_t *p)
         }
         active += nonzero;
     }
-    for (int b = 0; b < BANDS; ++b) mean[b] *= 0.6f / active;
+    for (int b = 0; b < BANDS; ++b) mean[b] *= 1.0f / active;
     for (int f = 0; f < p->frames; ++f) {
         float v[BANDS], avg = 0.0f, sq = 0.0f;
         bool nonzero = false;
@@ -274,11 +295,15 @@ static uint32_t distance(const int8_t *x, const int8_t *y)
         int diff = x[i] - y[i];
         d += (uint32_t)(diff*diff);
     }
+    /* A large local mismatch may be a changed consonant. Penalize the
+     * excess while preserving the original cost of smaller variations. */
+    const uint32_t knee = 2 * UNIT / 5;
+    if (d > knee) d += d - knee;
     return d;
 }
 
 /* Keep a pause marker but give a long break between words the same
- * alignment weight as a short one. Stored v1 features stay untouched. */
+ * alignment weight as a short one. Stored features stay untouched. */
 static int compact(const phrase_t *p, uint8_t *map)
 {
     int count = 0, gap = 0;
@@ -333,15 +358,26 @@ static void calibrate(void)
     float median = a + b + c - fminf(a, fminf(b,c)) - fmaxf(a, fmaxf(b,c));
     /* Never learn an arbitrarily permissive cutoff from mismatched examples. */
     if (median < 0.60f) return;
-    calibrated = fminf(CODOL_KWS_THRESHOLD, fmaxf(0.74f, median - 0.075f));
+    /* A consistent training session can still precede a change of room. */
+    const float upper = fminf(CODOL_KWS_THRESHOLD, 0.785f);
+    calibrated = fminf(upper, fmaxf(0.74f, median - 0.075f));
 }
 
-void codol_kws_sensitivity(enum codol_sensitivity mode) { sensitivity = mode; }
+void codol_kws_sensitivity(enum codol_sensitivity mode)
+{
+    sensitivity = mode;
+#ifdef CODOL_KWS_INTERACTIVE
+    codol_kws_discard_review();
+#endif
+}
 float codol_kws_runner_up(void) { return second; }
 float codol_kws_threshold(void)
 {
     if (sensitivity == CODOL_STRICT || used < CODOL_KWS_MAX_TAKES) return CODOL_KWS_THRESHOLD;
     if (sensitivity == CODOL_SENSITIVE) return 0.72f;
+#ifdef CODOL_KWS_INTERACTIVE
+    if (review.cutoff > 0) return fminf(calibrated, review.cutoff);
+#endif
     return calibrated;
 }
 
@@ -363,24 +399,69 @@ bool codol_kws_train(const int16_t *pcm, size_t n)
     return ok;
 }
 
+#ifdef CODOL_KWS_INTERACTIVE
+bool codol_kws_correct(bool intended)
+{
+    if (!codol_kws_can_review()) return false;
+    int group = intended ? 1 : 0;
+    for (int i = 0; i < KEEP; ++i) {
+        phrase_t *prev = &review.extra[1-group][i];
+        if (prev->frames && similarity(&review.last,prev) >= 0.995f)
+            memset(prev,0,sizeof *prev);
+    }
+    review.extra[group][review.cursor[group]++ % KEEP] = review.last;
+    if (intended) {
+        /* Only explicit missed positives can recalibrate AUTO. The floor,
+         * runner-up and counterexamples still apply to future probes. */
+        float limit = fmaxf(0.70f, review.last_best - 0.035f);
+        review.cutoff = fminf(review.cutoff > 0 ? review.cutoff : calibrated, limit);
+    }
+    codol_kws_discard_review();
+    memset(&work, 0, sizeof work);
+    return true;
+}
+#endif
+
+static void consider(float value, float *best)
+{
+    if (value > *best) { second = *best; *best = value; }
+    else if (value > second) second = value;
+}
+
 bool codol_kws_match(const int16_t *pcm, size_t n, float *score)
 {
     float best = 0.0f;
     second = 0;
     bool valid = used && extract(pcm, n);
+#ifdef CODOL_KWS_INTERACTIVE
+    codol_kws_discard_review();
+#endif
     if (valid) {
-        for (unsigned i = 0; i < used; ++i) {
-            float value = similarity(&work.query, &bank[i]);
-            if (value > best) { second = best; best = value; }
-            else if (value > second) second = value;
+        for (unsigned i = 0; i < used; ++i)
+            consider(similarity(&work.query, &bank[i]), &best);
+#ifdef CODOL_KWS_INTERACTIVE
+        if (used == CODOL_KWS_MAX_TAKES) {
+            float other = 0;
+            for (int i = 0; i < KEEP; ++i) {
+                if (review.extra[1][i].frames)
+                    consider(similarity(&work.query,&review.extra[1][i]), &best);
+                if (review.extra[0][i].frames)
+                    other = fmaxf(other,similarity(&work.query,&review.extra[0][i]));
+            }
+            review.last = work.query;
+            review.last_best = best;
+            review.excluded = other >= 0.68f && other >= best - 0.015f;
+            if (review.excluded) valid = false;
         }
+#endif
     }
     memset(&work, 0, sizeof work);
     if (score) *score = best;
     /* Borderline matches need evidence from a second training take. */
     float cutoff = codol_kws_threshold();
+    const float slack = sensitivity == CODOL_AUTO ? 0.04f : 0.08f;
     return valid && best >= cutoff &&
-        (best >= CODOL_KWS_THRESHOLD || second >= cutoff - 0.08f);
+        (best >= CODOL_KWS_THRESHOLD || second >= cutoff - slack);
 }
 
 int codol_kws_count(void)
@@ -390,6 +471,9 @@ int codol_kws_count(void)
 
 void codol_kws_clear(void)
 {
+#ifdef CODOL_KWS_INTERACTIVE
+    memset(&review, 0, sizeof review);
+#endif
     used = 0;
     calibrated = CODOL_KWS_THRESHOLD;
     second = 0;
@@ -418,7 +502,7 @@ size_t codol_kws_export(void *dst, size_t cap)
     if (cap < total) return 0;
     uint8_t *p = dst;
     memcpy(p, "CKWS", 4);
-    p[4] = 1;
+    p[4] = 2;  /* Revised spectral features. Retrain v1 profiles. */
     p[5] = (uint8_t)used;
     p[6] = BANDS;
     p[7] = 0;
@@ -458,7 +542,7 @@ bool codol_kws_import(const void *src, size_t len)
 {
     if (!src || len < HEADER+TRAILER || len > CODOL_KWS_MAX_BLOB) return false;
     const uint8_t *p = src;
-    if (memcmp(p, "CKWS", 4) || p[4] != 1 || p[5] > CODOL_KWS_MAX_TAKES ||
+    if (memcmp(p, "CKWS", 4) || p[4] != 2 || p[5] > CODOL_KWS_MAX_TAKES ||
         p[6] != BANDS || p[7] != 0) return false;
     size_t end = len - TRAILER;
     uint32_t crc = crc32_bytes(p, end);

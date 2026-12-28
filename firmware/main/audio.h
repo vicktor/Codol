@@ -24,6 +24,11 @@ esp_err_t codol_audio_play(const int16_t *pcm, size_t frames);
 /** Tono de comprobación. Descarta la captura durante la reproducción. */
 esp_err_t codol_audio_beep(void);
 
+/** Nivel del último bloque DMA de salida, de 0 a 100. Lectura desde la tarea
+ * gráfica permitida. Vale cero en silencio o sin el panel experimental.
+ */
+unsigned codol_audio_output_level(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -32,17 +32,31 @@ Si la aplicación no arranca, comprobar EN, BOOT y el estado de GPIO46. El proye
 | Decir la frase entrenada | Activar la escucha y esperar al tono antes de preguntar |
 | Tocar la pantalla encendida | Escuchar desde el saludo o cancelar la captura |
 
-El [bucle de control](main/main.c) toma bloques de 20 ms. El [detector de actividad](main/vad.c) conserva hasta 120 ms de audio inicial. La [activación local](ACTIVACION.md) compara características de voz por distancia temporal dinámica. El perfil se guarda en NVS. Las plantillas son datos sensibles y la configuración de desarrollo no incluye cifrado de almacenamiento. Este mecanismo no identifica de forma segura al hablante.
+El [bucle de control](main/main.c) toma bloques de 20 ms. El [detector de actividad](main/vad.c) conserva hasta 120 ms de audio inicial. La [activación local](ACTIVACION.md) compara características de voz por distancia temporal dinámica. El perfil se guarda en NVS. A partir de la versión 1.2 las plantillas son CKWS 2. Al actualizar, borra el perfil anterior y vuelve a grabar las tres tomas. Las plantillas son datos sensibles y la configuración de desarrollo no incluye cifrado de almacenamiento. Este mecanismo no identifica de forma segura al hablante.
 
-El equipo mantiene activo el micrófono en espera. El modo de reposo apaga el panel. No se ha medido el gasto en batería. Sin red, el flujo de pregunta devuelve un tono local. Con red, la aplicación envía la pregunta tras la activación, con máximo de 8 s, y reproduce hasta 20 s de respuesta. El procesamiento de red y la reproducción son bloqueantes. No hay interrupción por voz durante ese intervalo.
+El equipo mantiene activo el micrófono en espera. El modo de reposo apaga el panel. No se ha medido el gasto en batería. Con la opción de red desactivada, el flujo de pregunta devuelve un tono local. Con la opción activada, la aplicación envía la pregunta tras la activación, con un máximo de 8 s, y reproduce hasta 20 s de respuesta. Un fallo de conexión lleva al estado de error. Durante la consulta y la reproducción la pantalla sigue animada si está habilitada. La tarea principal deja en pausa los controles y el reconocimiento de voz hasta terminar.
 
 ## Voz por HTTPS, opcional
 
 Configurar [el servidor](../relay/README.md) por separado. Tras probar el panel, habilitar CODOL_VOICE en menuconfig. Introducir SSID, clave Wi-Fi, URL HTTPS completa terminada en /voice y un token exclusivo del dispositivo de al menos 32 caracteres. Configurar el mismo secreto en CODOL_TOKEN en el servidor. La clave del proveedor pertenece exclusivamente al servidor. Se requiere hora sincronizada por SNTP y un certificado público de confianza. Mantener privados sdkconfig, binarios personalizados, volcados y grabaciones. Informar a las personas que puedan ser grabadas antes de usarlo.
 
+## Animación durante la consulta y la respuesta
+
+Con `CONFIG_CODOL_PANEL_EXPERIMENTAL` activo, [main.c](main/main.c) crea una tarea gráfica con 6 KiB de pila. La tarea principal enciende el panel, dibuja el primer cuadro y cede el búfer de imagen durante la consulta HTTPS y la reproducción. La tarea gráfica espera unos 40 ms entre dibujos. La frecuencia final depende del tiempo de renderizado y de la transferencia al LCD. Al terminar cada operación, la tarea principal espera a que se devuelva el búfer antes de cambiar de estado o apagar la pantalla. Solo ella maneja el táctil y el expansor I²C compartido por el panel y el amplificador.
+
+| Estado | Señal que recibe el motor gráfico |
+|---|---|
+| Escucha y aprendizaje | Nivel del micrófono calculado por el detector de actividad en bloques de 20 ms |
+| Consulta | Reloj del sistema en milisegundos, con nivel de audio a cero |
+| Respuesta o tono local | Nivel digital del último bloque I²S transmitido, de 0 a 100 |
+
+[audio.c](main/audio.c) mide la media del valor absoluto de 240 muestras del primer canal de salida cada 15 ms, después de la atenuación y los fundidos. Lee el bloque al terminar el envío por DMA para evitar que la imagen se adelante a las muestras en cola. El nivel llega a 100 con una media de 1600 unidades PCM. La presión sonora del altavoz requiere una medición aparte. Al finalizar se silencia el amplificador y se descarta la captura de la reproducción antes de volver a escuchar. Con el panel deshabilitado se omiten la tarea gráfica y el medidor de salida.
+
+En banco, contrastar la animación con la señal I²S y el silencio entre frases, comprobar el retorno al saludo o al error, medir la pila libre y vigilar discontinuidades de captura. Verificar que el panel se apaga al entrar en reposo y que el equipo no se activa con su propia respuesta.
+
 ## Diseño y pruebas locales
 
-[face.c](main/face.c) dibuja directamente en RGB565 a 480 × 480. Los ojos, el parpadeo, la mirada, los puntos de espera, el nivel de escucha y los tres indicadores de aprendizaje se calculan a partir del estado y del tiempo. Los siete PNG son capturas del mismo código. El panel circular recorta el área exterior. Las conexiones están en [GPIO.csv](../A2/KiCad/GPIO.csv).
+[face.c](main/face.c) dibuja directamente en RGB565 a 480 × 480. Los ojos, el parpadeo, la mirada, los puntos de espera, el nivel de escucha y los tres indicadores de aprendizaje se calculan a partir del estado y del tiempo. La onda de [aurora.h](main/aurora.h) usa el nivel de la entrada al escuchar y de la salida al hablar. Los siete PNG son capturas del mismo código. El panel circular recorta el área exterior. Las conexiones están en [GPIO.csv](../A2/KiCad/GPIO.csv).
 
 ```sh
 sh test.sh

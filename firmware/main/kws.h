@@ -32,6 +32,13 @@ enum codol_sensitivity { CODOL_AUTO, CODOL_STRICT, CODOL_SENSITIVE };
 void codol_kws_sensitivity(enum codol_sensitivity mode);
 float codol_kws_threshold(void);
 float codol_kws_runner_up(void);
+#ifdef CODOL_KWS_INTERACTIVE
+/* In-memory corrections for a supervised session. Never serialized. */
+bool codol_kws_can_review(void);
+bool codol_kws_correct(bool intended);
+void codol_kws_discard_review(void);
+bool codol_kws_excluded(void);
+#endif
 int codol_kws_count(void);
 void codol_kws_clear(void);
 /* A NULL destination queries exact size. A short buffer returns 0 unchanged. */

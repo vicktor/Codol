@@ -7,6 +7,11 @@
 #include "esp_log.h"
 #include "esp_pm.h"
 #include "esp_timer.h"
+#if CONFIG_CODOL_PANEL_EXPERIMENTAL
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#endif
 #include "nvs_flash.h"
 #include "nvs.h"
 #include "audio.h"
@@ -39,12 +44,63 @@ static bool save_voice(void) {
     memset(blob,0,sizeof blob);
     return saved;
 }
+static esp_err_t draw_frame(enum codol_mood state,int takes,unsigned energy) {
+    face_draw(pixels,state,now(),energy,takes);
+    return codol_display_draw(pixels);
+}
 static void paint(void) {
     if(!on) return;
     painted=now();
-    face_draw(pixels,mood,painted,vad.energy,codol_kws_count());
-    ESP_ERROR_CHECK(codol_display_draw(pixels));
+    ESP_ERROR_CHECK(draw_frame(mood,codol_kws_count(),vad.energy));
 }
+
+#if CONFIG_CODOL_PANEL_EXPERIMENTAL
+/* La tarea principal enciende y pinta el primer cuadro antes de ceder el
+ * búfer. Conserva el control exclusivo de U8, táctil, I2S y red. La tarea
+ * gráfica sólo usa draw_bitmap con el panel ya iluminado. No hay acceso
+ * simultáneo al lienzo de face.c ni apagado durante una transferencia RGB.
+ */
+static TaskHandle_t animator;
+static SemaphoreHandle_t frame_done;
+static struct {
+    enum codol_mood state;
+    int takes;
+    esp_err_t result;
+} animation;
+
+static void animate(void *unused) {
+    (void)unused;
+    for(;;) {
+        /* Consumir las dos notificaciones por separado aun cuando una
+         * consulta local termine antes de que se ejecute esta tarea. */
+        ulTaskNotifyTake(pdFALSE,portMAX_DELAY);
+        esp_err_t result=ESP_OK;
+        while(!ulTaskNotifyTake(pdFALSE,pdMS_TO_TICKS(40)+1)) {
+            if(result!=ESP_OK) continue;
+            unsigned level=animation.state==SPEAKING ? codol_audio_output_level() : 0;
+            result=draw_frame(animation.state,animation.takes,level);
+        }
+        /* Un error gráfico se atiende en la tarea principal después de
+         * silenciar el amplificador y descartar el eco del micrófono. */
+        animation.result=result;
+        xSemaphoreGive(frame_done);
+    }
+}
+static void animation_start(void) {
+    animation.state=mood;
+    animation.takes=codol_kws_count();
+    xTaskNotifyGive(animator);
+}
+static void animation_stop(void) {
+    xTaskNotifyGive(animator);
+    xSemaphoreTake(frame_done,portMAX_DELAY);
+    ESP_ERROR_CHECK(animation.result);
+}
+#else
+static void animation_start(void) {}
+static void animation_stop(void) {}
+#endif
+
 static void transition(enum codol_mood next) {
     vad_reset(&vad);
     mood=next;
@@ -119,15 +175,16 @@ static void handle_voice(size_t n) {
         if(n<4000) return;
         transition(THINKING);
         size_t count=RESPONSE_FRAMES;
+        animation_start();
         esp_err_t e=voice_query(utterance,n,answer,&count);
-        if(e==ESP_OK) {
+        animation_stop();
+        if(e==ESP_OK || e==ESP_ERR_NOT_SUPPORTED) {
             transition(SPEAKING);
-            ESP_ERROR_CHECK(codol_audio_play(answer,count));
-            memset(answer,0,count*sizeof(*answer));
-            transition(READY);
-        } else if(e==ESP_ERR_NOT_SUPPORTED) {
-            transition(SPEAKING);
-            ESP_ERROR_CHECK(codol_audio_beep());
+            animation_start();
+            esp_err_t playback=e==ESP_OK ? codol_audio_play(answer,count) : codol_audio_beep();
+            if(e==ESP_OK) memset(answer,0,count*sizeof(*answer));
+            animation_stop();
+            ESP_ERROR_CHECK(playback);
             transition(READY);
         } else {
             ESP_LOGW(TAG,"Respuesta no disponible (%s)",esp_err_to_name(e));
@@ -160,6 +217,10 @@ void app_main(void) {
 #if CONFIG_CODOL_PANEL_EXPERIMENTAL
     pixels=heap_caps_calloc(480*480,sizeof(*pixels),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     ESP_ERROR_CHECK(pixels?ESP_OK:ESP_ERR_NO_MEM);
+    frame_done=xSemaphoreCreateBinary();
+    ESP_ERROR_CHECK(frame_done?ESP_OK:ESP_ERR_NO_MEM);
+    BaseType_t created=xTaskCreate(animate,"codol_lcd",6144,NULL,tskIDLE_PRIORITY+1,&animator);
+    ESP_ERROR_CHECK(created==pdPASS?ESP_OK:ESP_ERR_NO_MEM);
 #endif
 #if CONFIG_PM_ENABLE
     esp_pm_config_t pm={.max_freq_mhz=160,.min_freq_mhz=80,.light_sleep_enable=false};

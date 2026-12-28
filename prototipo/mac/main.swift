@@ -76,12 +76,15 @@ final class Capture {
         guard frames > 0 else { return }
         var total = 0.0
         for i in 0..<frames { total += Double(samples[i]) * Double(samples[i]) }
-        energy = UInt32(min(100, sqrt(total / Double(frames)) / 65))
+        let db = 10 * log10(max(1, total / Double(frames)) / (32768 * 32768))
+        energy = UInt32(min(100, max(0, (db + 55) * 2.45)))
         pcm.append(UnsafeRawPointer(samples).assumingMemoryBound(to: UInt8.self), count: 2 * frames)
     }
-    func snapshot() -> (Data, UInt32, Bool) {
+    func snapshot(drain: Bool = false) -> (Data, UInt32, Bool) {
         lock.lock(); defer { lock.unlock() }
-        return (pcm, energy, invalid)
+        let data = pcm
+        if drain { pcm = Data() }
+        return (data, energy, invalid)
     }
 }
 
@@ -117,6 +120,31 @@ func segment(_ data: Data, flush: Bool) -> [Int16] {
         codol_segment(src.baseAddress, src.count, &output, 128000, flush)
     }
     return Array(output.prefix(n))
+}
+
+// Feed partial arrival blocks once. Keep only the tail of an unfinished
+// 20 ms frame and the current utterance, irrespective of the session length.
+final class ActivationStream {
+    private var tail = Data()
+    private var samples = [Int16](repeating: 0, count: 128000)
+    init() { codol_stream_reset() }
+    deinit { codol_stream_reset() }
+    func feed(_ chunk: Data, accept: ([Int16]) -> Void) {
+        tail.append(chunk)
+        let capacity = samples.count
+        while tail.count >= 640 {
+            var consumed = 0
+            let count = tail.withUnsafeBytes { src in
+                codol_stream_feed(src.baseAddress, src.count, &samples, capacity, &consumed)
+            }
+            if consumed == 0 { break }
+            tail.removeFirst(consumed)
+            if count > 0 {
+                accept(Array(samples.prefix(count)))
+                samples.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
+            }
+        }
+    }
 }
 
 func verify() throws {
@@ -171,24 +199,54 @@ func verify() throws {
     codol_kws_sensitivity(CODOL_SENSITIVE)
     precondition(abs(codol_kws_threshold() - 0.72) < 0.001)
     codol_kws_sensitivity(CODOL_AUTO)
+    // Two phrases across unaligned input blocks, including the end of one
+    // and the start of the next arriving during the same timer tick.
+    let stream = ActivationStream()
+    let both = interrupted + changing + Data(count: 24000)
+    var events = [[Int16]]()
+    for pos in stride(from: 0, to: both.count, by: 3507) {
+        stream.feed(both.subdata(in:pos..<min(pos+3507,both.count))) { events.append($0) }
+    }
+    precondition(events == [complete,example])
+    precondition(capture.snapshot(drain:true).0.count == 256000 && capture.snapshot().0.isEmpty)
+    precondition(codol_kws_match(example,example.count,&score))
+    precondition(codol_kws_correct(false) && !codol_kws_correct(false))
+    precondition(!codol_kws_match(example,example.count,&score) && codol_kws_excluded())
+    precondition(codol_kws_correct(true) && codol_kws_match(example,example.count,&score))
+    let variation = Array(example.reversed())
+    precondition(!codol_kws_match(variation,variation.count,&score))
+    let oldLimit = codol_kws_threshold()
+    precondition(codol_kws_correct(true) && !codol_kws_can_review())
+    precondition(codol_kws_threshold() < oldLimit && codol_kws_threshold() >= 0.70)
+    precondition(codol_kws_match(variation,variation.count,&score))
+    precondition(!codol_kws_match(nil,0,&score) && !codol_kws_can_review())
     codol_kws_clear()
-    precondition(codol_kws_count() == 0)
+    precondition(codol_kws_count() == 0 && !codol_kws_can_review())
+    for _ in 0..<3 { precondition(codol_kws_train(example,example.count)) }
+    precondition(!codol_kws_match(variation,variation.count,&score))
+    codol_kws_clear()
     let frame = Frame()
     let pictures = states.indices.map { frame.draw($0, 1700, 55).dataProvider!.data! as Data }
     precondition(Set(pictures).count == 7 && pictures[1] != frame.draw(1, 2830, 0).dataProvider!.data! as Data)
-    print("Còdol OK · 7 expresiones, parpadeo, PCM a 16 kHz, límite de 8 s, VAD, tres tomas, coincidencia, borrado, WAV y contrato del relay. Sin micrófono ni red.")
+    print("Còdol OK · 7 expresiones, parpadeo, PCM a 16 kHz, límite de 8 s, VAD, tres tomas, escucha continua, correcciones, borrado, WAV y contrato del relay. Sin micrófono ni red.")
 }
 
 final class FaceView: NSView {
     let frameSource = Frame()
     var state = 1
     var energy: UInt32 = 0
+    var simulate = false
+    private var level: Float = 0
     var onClick: (() -> Void)?
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
     override func mouseDown(with event: NSEvent) { onClick?() }
     override func draw(_ dirtyRect: NSRect) {
         let clock = UInt32(truncatingIfNeeded: UInt64(ProcessInfo.processInfo.systemUptime * 1000))
-        let image = frameSource.draw(state, clock, energy)
+        let t = Double(clock % 60000) * 0.001
+        let simulated = 44 + 24 * sin(7*t) + 18 * sin(13*t)
+        let target = simulate ? Float(simulated) : Float(energy)
+        level += (target - level) * (target > level ? 0.65 : 0.25)
+        let image = frameSource.draw(state, clock, UInt32(level))
         let circle = bounds.insetBy(dx: 25, dy: 25)
         let ctx = NSGraphicsContext.current!.cgContext
         let accent = color(palette[state])
@@ -236,7 +294,7 @@ func chime() -> Data {
     return pcm
 }
 
-enum Mode { case echo, learn, match }
+enum Mode { case echo, learn, match, live }
 let failures = [
     ("Micrófono bloqueado", "Concede acceso en Privacidad y seguridad."),
     ("Silencio", "Sin actividad de voz durante la captura."),
@@ -251,12 +309,19 @@ let failures = [
 
 final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow!
-    private let face = FaceView(frame: NSRect(x: 55, y: 231, width: 350, height: 350))
+    private let face = FaceView(frame: NSRect(x: 28, y: 224, width: 404, height: 404))
     private let status = NSTextField(labelWithString: "")
     private let detail = NSTextField(labelWithString: "")
     private let privacy = NSTextField(labelWithString: "")
     private let record = Pill(), replay = Pill(), erase = Pill(), send = Pill(), tone = Pill()
     private let learn = Pill(), match = Pill(), reset = Pill()
+    private let live = Pill(), correct = Pill(), demo = Pill()
+    private var stream: ActivationStream?
+    private var lastHit = false
+    private var corrections = 0
+    private var demoStart: Date?
+    private var resumeAt: Date?
+    private var listening: Bool { mode == .live && engine != nil }
     private let mood = NSPopUpButton(), fault = NSPopUpButton()
     private let takes = NSTextField(labelWithString: "")
     private let sensitivity = NSPopUpButton()
@@ -264,7 +329,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var attempts = 0, hits = 0
     private func showStats() {
         stats.stringValue = codol_kws_count() < 3 ? "El perfil se borra al salir." :
-            String(format:"Umbral %.3f   ·   Coinciden %d/%d", codol_kws_threshold(),hits,attempts)
+            String(format:"Umbral %.3f   ·   Coincidencias %d de %d", codol_kws_threshold(),hits,attempts)
     }
     @objc private func changeSensitivity() {
         guard idle else { return }
@@ -285,10 +350,10 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var clicked = 1
     private let token = ProcessInfo.processInfo.environment["CODOL_TOKEN"] ?? ""
     private let port = Int(ProcessInfo.processInfo.environment["CODOL_PORT"] ?? "8787") ?? 0
-    private var idle: Bool { engine == nil && player == nil && !waiting && request == nil }
+    private var idle: Bool { demoStart == nil && engine == nil && player == nil && !waiting && request == nil }
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 742, height: 650),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 810, height: 694),
                           styleMask: [.titled,.closable,.miniaturizable,.fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "Còdol"
@@ -307,8 +372,8 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             field.maximumNumberOfLines = 2; field.lineBreakMode = .byWordWrapping
             page.addSubview(field)
         }
-        label(NSTextField(labelWithString: "Còdol"), NSRect(x: 30,y: 574,width: 152,height: 38), 29, .bold, 0xf3f8ff, .left)
-        label(privacy, NSRect(x: 180,y: 581,width: 250,height: 19), 13,.semibold,0x68e4d3,.right)
+        label(NSTextField(labelWithString: "Còdol"), NSRect(x: 30,y: 619,width: 152,height: 38), 29, .bold, 0xf3f8ff, .left)
+        label(privacy, NSRect(x: 180,y: 625,width: 250,height: 19), 13,.semibold,0x68e4d3,.right)
         page.addSubview(face)
         face.onClick = { [weak self] in self?.nextState() }
         face.setAccessibilityLabel("Cambiar expresión de prueba")
@@ -327,42 +392,46 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         control(send,"Enviar a la IA…",261,61,169,#selector(ask))
         let help = NSTextField(labelWithString: "Toca la cara para recorrer las 7 expresiones")
         label(help,NSRect(x: 10,y: 19,width: 440,height: 22),13,.regular,0x92abc5)
-        let sidebar = NSView(frame: NSRect(x:460, y:0, width:282, height:650))
+        let sidebar = NSView(frame: NSRect(x:460, y:0, width:350, height:694))
         sidebar.wantsLayer = true; sidebar.layer?.backgroundColor = color(0x101f33).cgColor
         page.addSubview(sidebar)
         func caption(_ text: String, y: CGFloat, heading: Bool = false) {
-            label(NSTextField(labelWithString:text), NSRect(x:482,y:y,width:240,height:heading ? 28 : 42),
+            label(NSTextField(labelWithString:text), NSRect(x:485,y:y,width:302,height:heading ? 28 : 42),
                   heading ? 18 : 13,heading ? .semibold : .regular,heading ? 0xf3f8ff : 0xb6cadd,.left)
         }
-        caption("Frase de activación",y:578,heading:true)
-        caption("Repite «Hola, Còdol» tres veces.\nGraba una toma con cada clic.",y:531)
-        label(takes, NSRect(x:482,y:501,width:238,height:25),15,.semibold,0x68e4d3,.left)
-        control(learn,"Grabar toma 1",482,444,238,#selector(trainMode))
-        control(match,"Probar frase",482,392,139,#selector(matchMode))
-        control(reset,"Borrar",630,392,90,#selector(forget))
-        reset.toolTip = "Borra solo el perfil de activación."
+        caption("Frase de activación",y:622,heading:true)
+        caption("Di «Hola, Còdol» a tu ritmo habitual.\nGraba una toma con cada clic.",y:575)
+        label(takes, NSRect(x:485,y:548,width:300,height:24),14,.semibold,0x68e4d3,.left)
+        control(learn,"Grabar toma 1",485,497,194,#selector(trainMode))
+        control(reset,"Borrar",687,497,98,#selector(forget))
+        control(match,"Probar frase",485,445,129,#selector(matchMode))
+        control(live,"Escucha continua",622,445,163,#selector(liveMode))
+        live.toolTip = "Un minuto de pruebas seguidas en este Mac. Pulsa de nuevo para parar."
+        reset.toolTip = "Borra el perfil de activación y las correcciones."
         erase.toolTip = "Borra la última grabación de voz."
-        sensitivity.frame = NSRect(x:480, y:344, width:242, height:34)
-        sensitivity.addItems(withTitles:["Sensibilidad automática","Más sensible · 0,72","Estricta · 0,84"])
+        sensitivity.frame = NSRect(x:483, y:398, width:304, height:34)
+        sensitivity.addItems(withTitles:["Sensibilidad automática","Sensible · 0,72","Estricta · 0,84"])
         sensitivity.controlSize = .large
         sensitivity.target = self; sensitivity.action = #selector(changeSensitivity)
         page.addSubview(sensitivity)
-        label(stats,NSRect(x:482,y:317,width:244,height:23),13,.medium,0x9fe0ff,.left)
-        let separator = NSBox(frame:NSRect(x:482,y:305,width:238,height:1))
+        label(stats,NSRect(x:485,y:367,width:303,height:23),13,.medium,0x9fe0ff,.left)
+        control(correct,"Corregir último intento",485,314,300,#selector(feedback))
+        correct.toolTip = "Usa el último intento como ejemplo o contraejemplo en este Mac."
+        let separator = NSBox(frame:NSRect(x:485,y:296,width:300,height:1))
         separator.boxType = .separator; page.addSubview(separator)
-        caption("Simulaciones",y:263,heading:true)
-        caption("Cambia la expresión o prueba un\nfallo sin grabar ni usar la red.",y:218)
+        caption("Simulaciones",y:250,heading:true)
+        control(demo,"Ver demo sin micrófono",485,194,300,#selector(showDemo))
         for (box, y, options, action) in [
-            (mood, 184, ["Elegir expresión"] + titles, #selector(pickMood)),
-            (fault, 138, ["Simular error"] + failures.map { $0.0 }, #selector(pickFault))] {
-            box.frame = NSRect(x:480, y:y, width:242, height:34)
+            (mood, 149, ["Elegir expresión"] + titles, #selector(pickMood)),
+            (fault, 107, ["Simular error"] + failures.map { $0.0 }, #selector(pickFault))] {
+            box.frame = NSRect(x:483, y:y, width:304, height:34)
             box.addItems(withTitles:options); box.target = self; box.action = action
             box.controlSize = .large; page.addSubview(box)
         }
-        caption("La voz se queda aquí salvo que\nconfirmes un envío a la IA.",y:65)
-        label(NSTextField(labelWithString:"BAUBER    /    SIMULADOR MAC  1.1"),NSRect(x:482,y:18,width:238,height:22),
+        caption("La activación se procesa en el Mac.\nSolo se envía la voz si lo confirmas.",y:53)
+        label(NSTextField(labelWithString:"BAUBER    /    SIMULADOR MAC  1.2"),NSRect(x:485,y:14,width:300,height:22),
               11,.semibold,0x92abc5,.left)
-        update(1,"Hola, soy Còdol","Graba una frase y escucha tu voz en este Mac.")
+        update(1,"Hola, soy Còdol","Prueba la demo o enséñame tu frase de activación.")
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in self?.tick() }
         let menu = NSMenu(), appItem = NSMenuItem(), submenu = NSMenu()
         submenu.addItem(withTitle: "Cerrar Còdol", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -383,6 +452,11 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             for i in [2,1,0] {
                 sensitivity.selectItem(at:i); changeSensitivity()
             }
+            showDemo()
+            precondition(face.state == 2 && !record.isEnabled)
+            demoStart = Date(timeIntervalSinceNow:-4); tick(); precondition(face.state == 3)
+            demoStart = Date(timeIntervalSinceNow:-6); tick(); precondition(face.state == 4)
+            showDemo(); precondition(idle)
             precondition(engine == nil && player == nil && request == nil && !waiting && clip.isEmpty)
             print("Interfaz comprobada · 7 expresiones y 9 errores. Vista en build/preview.png.")
             NSApp.terminate(nil)
@@ -394,10 +468,11 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func update(_ state: Int, _ title: String, _ line: String) {
         face.state = state; face.energy = 0; face.needsDisplay = true
+        face.simulate = demoStart != nil
         status.stringValue = title; detail.stringValue = line
         privacy.stringValue = engine != nil ? "●  Micrófono activo" : (request != nil ? "●  Consulta en red" : "●  Micrófono apagado")
         privacy.textColor = color(engine != nil ? 0xff8292 : request != nil ? 0xc3a3ff : 0x68e4d3)
-        record.isEnabled = !waiting
+        record.isEnabled = !waiting && demoStart == nil
         record.title = idle ? "Grabar mi voz" : waiting ? "Permiso…" : request != nil ? "Cancelar espera" : "Detener"
         record.accent = idle ? 0x60e5d6 : 0xff8696
         replay.isEnabled = idle && !clip.isEmpty
@@ -410,16 +485,28 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         learn.isEnabled = idle && n < 3
         match.isEnabled = idle && n == 3
         reset.isEnabled = idle && n > 0
+        if corrections > 0 { takes.stringValue += "  ·  Ajustes " + String(corrections) }
+        match.accent = match.isEnabled ? 0x9fe0ff : nil
+        live.isEnabled = listening || (idle && n == 3)
+        live.title = listening ? "Parar escucha" : "Escucha continua"
+        live.accent = listening ? 0xff8696 : nil
+        demo.isEnabled = idle || demoStart != nil
+        demo.title = demoStart != nil ? "Salir de la demo" : "Ver demo sin micrófono"
+        correct.isEnabled = idle && codol_kws_can_review()
+        correct.title = correct.isEnabled ? (lastHit ? "Era otra frase" : "Sí, era mi frase") : "Corregir último intento"
+        correct.accent = correct.isEnabled && !lastHit ? 0x60e5d6 : nil
         sensitivity.isEnabled = idle && n == 3
         showStats()
         mood.isEnabled = idle; fault.isEnabled = idle
         mood.selectItem(at:0); fault.selectItem(at:0)
-        if engine != nil && mode != .echo { record.title = "Terminar toma" }
+        if engine != nil && (mode == .learn || mode == .match) { record.title = "Terminar toma" }
+        if demoStart != nil { record.title = "Grabar mi voz" }
     }
     private func nextState() {
         guard idle else { return }
         clicked = (clicked + 1) % states.count
         update(clicked, titles[clicked], "Prueba visual · Expresión \(clicked+1) de 7")
+        face.simulate = true
     }
     @objc private func pickMood() {
         let index = mood.indexOfSelectedItem - 1
@@ -441,16 +528,37 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard idle && codol_kws_count() == 3 else { return }
         start(.match)
     }
+    @objc private func liveMode() {
+        if listening { finishRecording() }
+        else if idle && codol_kws_count() == 3 { start(.live) }
+    }
+    @objc private func feedback() {
+        guard idle && codol_kws_correct(!lastHit) else { return }
+        corrections += 1
+        update(1, lastHit ? "Otra frase anotada" : "Ejemplo añadido",
+               "Prueba otra vez. El ajuste dura hasta borrar el perfil o salir.")
+    }
+    @objc private func showDemo() {
+        if demoStart != nil {
+            demoStart = nil
+            update(1,"Listo","La demo ha terminado. Puedes probar tu voz.")
+        } else if idle {
+            demoStart = Date()
+            update(2,"Escuchando","Simulación visual · Sin grabar ni usar la red.")
+        }
+    }
     @objc private func forget() {
         guard idle else { return }
         codol_kws_clear()
+        corrections = 0
         sensitivity.selectItem(at:0)
         codol_kws_sensitivity(CODOL_AUTO)
         hits = 0; attempts = 0
         update(1,"Perfil borrado","Puedes aprender otra frase de activación.")
     }
-    private func evaluate(_ data: Data) {
-        let spoken = segment(data,flush:true)
+    private func evaluate(_ spoken: [Int16]) {
+        codol_kws_discard_review()
+        if listening { resumeAt = Date().addingTimeInterval(1.2) }
         guard !spoken.isEmpty else { update(6,"Sin voz detectable","Prueba otra vez cerca del micrófono."); return }
         guard (4800...32000).contains(spoken.count) else {
             update(6,"Duración fuera de rango","Di la frase en un tiempo de 0,3 a 2 segundos.")
@@ -462,7 +570,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 return
             }
             let n = Int(codol_kws_count())
-            if n == 3 { update(1,"Perfil listo","Pulsa Probar frase y di «Hola, Còdol» otra vez.") }
+            if n == 3 { update(1,"Perfil listo","Pulsa Probar frase o activa un minuto de escucha continua.") }
             else { update(5,"Toma " + String(n) + " guardada","Graba otra toma de la misma frase cuando quieras.") }
         } else {
             var score:Float = 0
@@ -471,16 +579,47 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let other = codol_kws_runner_up()
             attempts += 1
             if hit { hits += 1 }
-            let title = hit ? "¡Te he oído!" : score == 0 ? "Revisa la toma" :
+            lastHit = hit
+            let title = hit ? "¡Te he oído!" : !codol_kws_can_review() ? "Revisa la toma" :
+                codol_kws_excluded() ? "Se parece a otra frase" :
                 score >= limit ? "Solo coincide una toma" : "Sin coincidencia"
-            let detail = score == 0 ? "Comprueba la duración, el ruido y el volumen." :
+            let detail = !codol_kws_can_review() ? "Prueba sin ruido ni saturación." :
                 String(format:"Mejor %.3f   ·   Segunda %.3f   ·   Umbral %.3f",score,other,limit)
-            update(hit ? 1 : 6,title,detail + String(format:"\nFrase de %.2f s",Double(spoken.count)/16000))
+            let help = listening ? "Sigo escuchando. Para la escucha si quieres corregirme." :
+                !hit && codol_kws_can_review() ? "Si dijiste «Hola, Còdol», pulsa «Sí, era mi frase»." :
+                String(format:"Frase de %.2f s",Double(spoken.count)/16000)
+            update(hit ? 1 : 6,title,detail + "\n" + help)
         }
     }
     private func tick() {
-        if let source = capture {
-            let (data, level, failed) = source.snapshot()
+        if let began = demoStart {
+            let time = Date().timeIntervalSince(began)
+            if time >= 9 { showDemo(); return }
+            let step = time < 3.5 ? 2 : time < 5.3 ? 3 : 4
+            if face.state != step {
+                update(step,step == 3 ? "Pensando" : "Respondiendo","Simulación visual · Sin grabar ni usar la red.")
+            }
+        } else if let source = capture {
+            let (data, level, failed) = source.snapshot(drain:listening)
+            if listening {
+                let left = 60 - Date().timeIntervalSince(began)
+                if failed || data.count >= 256000 || left <= 0 {
+                    finishRecording()
+                    if failed || data.count >= 256000 { update(6,"Audio interrumpido","Comprueba el dispositivo de entrada.") }
+                    return
+                }
+                stream?.feed(data) { self.evaluate($0) }
+                if let when = resumeAt, when <= Date() {
+                    resumeAt = nil
+                    update(2,"Escucha continua","")
+                }
+                if resumeAt == nil {
+                    detail.stringValue = String(format:"Di «Hola, Còdol» y haz una pausa. Quedan %.0f s.",ceil(left))
+                }
+                face.energy = level
+                face.needsDisplay = true
+                return
+            }
             if mode != .echo && (!segment(data,flush:false).isEmpty || Date().timeIntervalSince(began) > 5.0) {
                 finishRecording(); return
             }
@@ -509,8 +648,9 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     private func start(_ selected: Mode) {
             mode = selected
+            codol_kws_discard_review()
             waiting = true
-            update(1,"Permiso de micrófono","La grabación dura como máximo ocho segundos.")
+            update(1,"Permiso de micrófono",selected == .live ? "Pruebas locales durante un minuto." : "La grabación dura como máximo ocho segundos.")
             AVCaptureDevice.requestAccess(for: .audio) { [weak self] ok in
                 DispatchQueue.main.async {
                     guard let self, self.waiting else { return }
@@ -542,7 +682,11 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             e.prepare(); try e.start()
             if mode == .echo { clip = Data() }
             engine = e; capture = c; began = Date()
-            if mode == .echo { update(2,"Grabando en este Mac","Máximo ocho segundos.") }
+            if mode == .live {
+                stream = ActivationStream()
+                resumeAt = nil
+                update(2,"Escucha continua","Pruebas locales durante un minuto.")
+            } else if mode == .echo { update(2,"Grabando en este Mac","Máximo ocho segundos.") }
             else { update(mode == .learn ? 5 : 2,"Di «Hola, Còdol»","La toma termina al detectar una pausa o a los cinco segundos.") }
         } catch {
             if tapped { input.removeTap(onBus:0) }
@@ -556,13 +700,21 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     private func finishRecording() {
         stopInput()
+        if mode == .live {
+            stream = nil; capture = nil; resumeAt = nil
+            update(1,"Escucha detenida",codol_kws_can_review() ?
+                   (lastHit ? "El último intento coincidió. Puedes corregirlo si era otra frase." :
+                       "El último intento se rechazó. Puedes confirmarlo con «Sí, era mi frase».") :
+                   "El micrófono está apagado.")
+            return
+        }
         let result = capture?.snapshot()
         capture = nil
         guard let (audio,_,failed) = result, !failed, audio.count >= 8000 else {
             update(6,"Sin audio suficiente","Comprueba el micrófono y graba al menos un segundo.")
             return
         }
-        if mode != .echo { evaluate(audio); return }
+        if mode != .echo { evaluate(segment(audio,flush:true)); return }
         clip = audio
         play(clip, name:"Tu voz", line:"Reproducción local · El micrófono está apagado.")
     }
@@ -629,7 +781,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ note: Notification) {
         timer?.invalidate(); waiting = false; request?.cancel(); request = nil
-        stopInput(); capture = nil; player?.stop(); clip = Data(); codol_kws_clear()
+        stopInput(); capture = nil; stream = nil; player?.stop(); clip = Data(); codol_kws_clear()
     }
 }
 

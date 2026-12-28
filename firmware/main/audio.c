@@ -1,7 +1,9 @@
 /* Còdol A2, ESP32-S3. MK1 T5848 y U7 MAX98357A comparten BCLK y WS. */
 #include "audio.h"
 #include "display.h"
+#include "sdkconfig.h"
 #include <stdbool.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include "driver/gpio.h"
@@ -30,6 +32,42 @@ static i2s_chan_handle_t tx, rx;
 static uint8_t block[BLOCK_BYTES];
 static volatile uint32_t overruns;
 static uint32_t seen_overruns;
+
+#if CONFIG_CODOL_PANEL_EXPERIMENTAL
+/* Medir al terminar un descriptor de TX, antes de auto_clear_after_cb.
+ * La escritura de I2S puede adelantarse hasta una vuelta completa del DMA.
+ * El búfer ya incluye los fundidos y la atenuación, con dos canales iguales.
+ * La ISR no conserva el puntero al descriptor ni accede a PSRAM o a I2C.
+ */
+static atomic_uint meter_on, meter_level;
+static bool IRAM_ATTR transmitted(i2s_chan_handle_t ch, i2s_event_data_t *event, void *ctx)
+{
+    (void)ch;
+    (void)ctx;
+    if (!atomic_load_explicit(&meter_on, memory_order_relaxed)) return false;
+    unsigned sum = 0;
+    if (event && event->dma_buf && event->size == BLOCK_BYTES) {
+        const uint8_t *p = event->dma_buf;
+        for (unsigned i = 0; i < FRAMES; ++i, p += FRAME_BYTES) {
+            const int sample = (int16_t)((uint16_t)p[1] | ((uint16_t)p[2] << 8));
+            sum += sample < 0 ? -sample : sample;
+        }
+    }
+    /* Envolvente digital. La media absoluta de 1600 equivale al nivel 100. */
+    const unsigned level = sum / (FRAMES * 16u);
+    atomic_store_explicit(&meter_level, level > 100 ? 100 : level, memory_order_relaxed);
+    return false;
+}
+#endif
+
+unsigned codol_audio_output_level(void)
+{
+#if CONFIG_CODOL_PANEL_EXPERIMENTAL
+    if (atomic_load_explicit(&meter_on, memory_order_relaxed))
+        return atomic_load_explicit(&meter_level, memory_order_relaxed);
+#endif
+    return 0;
+}
 
 /* Las interrupciones de RX son el único escritor de este contador. */
 static bool IRAM_ATTR overflow(i2s_chan_handle_t ch, i2s_event_data_t *event, void *ctx)
@@ -196,6 +234,10 @@ esp_err_t codol_audio_init(void)
     if (e == ESP_OK) e = i2s_channel_init_std_mode(tx, &fmt);
     if (e == ESP_OK) e = i2s_channel_init_std_mode(rx, &fmt);
     if (e == ESP_OK) e = i2s_channel_register_event_callback(rx, &callbacks, NULL);
+#if CONFIG_CODOL_PANEL_EXPERIMENTAL
+    const i2s_event_callbacks_t tx_callbacks = { .on_sent = transmitted };
+    if (e == ESP_OK) e = i2s_channel_register_event_callback(tx, &tx_callbacks, NULL);
+#endif
     if (e == ESP_OK) {
         e = i2s_channel_enable(tx);
         tx_on = e == ESP_OK;
@@ -283,6 +325,10 @@ static esp_err_t play(const int16_t *pcm, size_t frames)
      * En este intervalo se interrumpe deliberadamente la entrega de RX.
      */
     esp_err_t e = codol_amp_enable(true);
+#if CONFIG_CODOL_PANEL_EXPERIMENTAL
+    atomic_store_explicit(&meter_level, 0, memory_order_relaxed);
+    atomic_store_explicit(&meter_on, e == ESP_OK, memory_order_relaxed);
+#endif
     memset(block, 0, BLOCK_BYTES);
     if (e == ESP_OK) e = send_block();
     for (size_t pos = 0; pos < frames && e == ESP_OK; ) {
@@ -292,6 +338,9 @@ static esp_err_t play(const int16_t *pcm, size_t frames)
     }
     memset(block, 0, BLOCK_BYTES);
     for (unsigned i = 0; i < DESCRIPTORS + 1 && e == ESP_OK; ++i) e = send_block();
+#if CONFIG_CODOL_PANEL_EXPERIMENTAL
+    atomic_store_explicit(&meter_on, 0, memory_order_relaxed);
+#endif
     const esp_err_t off = codol_amp_enable(false);
     if (off != ESP_OK) {
         ESP_LOGE(TAG, "Fallo al apagar U7. Revisar AMP_EN y SD_MODE.");

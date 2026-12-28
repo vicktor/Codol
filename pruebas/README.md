@@ -1,40 +1,74 @@
-# Reconocimiento de «Hola, Còdol»
+# Reconocimiento de «Hola, Còdol» en la versión 1.2
 
-Se comparan las implementaciones del simulador [1.0](https://github.com/vicktor/Codol/tree/cb1d6c9a86f9c5006ecf64551485804ff0d1cf16) y [1.1](https://github.com/vicktor/Codol/tree/8cddf708acf665b3552cc185a802d7da2fe96558). Ambas reciben exactamente los mismos bloques de voz. Se utilizan sus propios detectores de inicio y final, la extracción de características y las tres plantillas de cada versión. No interviene ningún servicio en la nube.
+Con ocho voces sintéticas, la versión 1.2 reconoció **625 de 672 intentos** de la frase objetivo (93,0 %), frente a 527 de 672 (78,4 %) en [la versión 1.1](https://github.com/vicktor/Codol/tree/7bab644f9d3aa09dbd9f3684ea1e2dda1599bd0c). Las falsas activaciones con palabras parecidas bajaron de 66 a 38 entre 432 intentos. En otra prueba, el eco provocó dos fallos más que antes.
 
-## Resultados con cuatro perfiles sintéticos reservados
+Ambas versiones usaron sensibilidad automática y tres tomas iniciales por voz. Cada versión generó sus propias plantillas con las mismas muestras de alta. Los resultados se obtuvieron **sin las correcciones manuales del Mac**. Los dos ensayos funcionan localmente con voz sintetizada, sin grabar ni reproducir sonido.
 
-Para la prueba reproducible se usaron cuatro voces de eSpeak NG en castellano y catalán con tres ejemplos de alta por voz. Cada evaluación positiva emplea otra realización, con ritmos distintos a los del alta. Se variaron el desfase de inicio, nivel de señal, eco y ruido de fondo. En los dos últimos grupos se cuentan activaciones indebidas, por lo que menos es mejor.
+## Ocho perfiles y variaciones de la frase
 
-| Grupo | 1.0 | 1.1 en automático |
+[validar_voces.py](validar_voces.py) compara los dos motores de reconocimiento con la misma segmentación de voz de la versión actual. El primer lote contiene cuatro perfiles de desarrollo y el segundo, cuatro perfiles de reserva. Cada perfil aporta 84 intentos de la frase objetivo, con 12 por condición. Las tres tomas de alta quedan fuera del recuento.
+
+| Prueba | 1.1 | 1.2 |
 |---|---:|---:|
-| Frase objetivo limpia | 40/40 | 40/40 |
-| Con ruido | 13/40 | 39/40 |
-| Con eco | 27/40 | 36/40 |
-| Volumen bajo | 4/40 | 33/40 |
-| Total de aciertos | 84/160 | 148/160 |
-| Falsas activaciones con frases similares | 6/96 | 6/96 |
+| Frase objetivo, desarrollo | 250/336 | 314/336 |
+| Frase objetivo, reserva | 277/336 | 311/336 |
+| **Frase objetivo, total** | **527/672** | **625/672** |
+| Falsas activaciones con frases parecidas | 66/432 | 38/432 |
+| Falsas activaciones con frases distintas | 0/384 | 0/384 |
+| Otra voz que pronuncia la misma frase | 8/96 | 11/96 |
+
+La última fila se cuenta aparte. Otra voz puede activar el dispositivo y la comparación acústica no acredita la identidad del hablante.
+
+| Variación en la voz de alta | 1.1 | 1.2 |
+|---|---:|---:|
+| Tono | 95/96 | 95/96 |
+| Ritmo, incluidas velocidades extremas | 82/96 | 81/96 |
+| Filtrado y reflexiones para simular otro micrófono | 48/96 | 83/96 |
+| Ruido y zumbido | 60/96 | 93/96 |
+| Remuestreo del sonido un 5 % en cada dirección | 88/96 | 95/96 |
+| Pausa entre palabras | 78/96 | 96/96 |
+| Variaciones de acento escrito y entonación | 76/96 | 82/96 |
+
+El remuestreo cambia la frecuencia y la duración a la vez. Las voces y los textos de los dos lotes comparten un sintetizador. El lote de reserva sirve para comparar perfiles adicionales y sigue siendo una prueba sintética.
+
+## Cuatro perfiles con eco y volumen bajo
+
+[activacion.py](activacion.py) compara la cadena completa de cada versión, incluido su propio detector de actividad vocal. Cada una recibe las mismas señales de entrada. Este ensayo emplea otros ritmos, otras frases negativas y otras condiciones acústicas. Sus resultados se presentan por separado.
+
+| Prueba | 1.1 | 1.2 |
+|---|---:|---:|
+| Frase limpia | 40/40 | 40/40 |
+| Ruido | 39/40 | 40/40 |
+| Eco | 36/40 | 34/40 |
+| Volumen bajo | 33/40 | 40/40 |
+| **Frase objetivo, total** | **148/160** | **154/160** |
+| Falsas activaciones con frases parecidas | 6/96 | 6/96 |
 | Falsas activaciones con frases distintas | 0/96 | 0/96 |
 
-La versión 1.1 aceptó cinco veces «Hola Coto» y una «Hola cloro». Otros dos lotes sintéticos ensayados durante el desarrollo mostraron más confusiones con palabras próximas. En el primero los aciertos pasaron de 44 a 95 sobre 120 y los falsos positivos de 16 a 18 sobre 171. En el segundo los aciertos pasaron de 38 a 102 sobre 120 y los falsos positivos de 17 a 30 sobre 171. Por eso se mantiene el ajuste estricto. El script de esta carpeta reproduce la prueba de cuatro perfiles de la tabla.
+La 1.2 aceptó cuatro veces «Hola Coto», una «Hola cloro» y una «Hola coda». El volumen bajo se simula atenuando la señal. La prueba con eco añade copias retardadas. Para medir distancia y reverberación reales hacen falta el micrófono, la carcasa y la habitación de uso.
 
-Son resultados de regresión sintética. Las voces generadas y las versiones de una misma frase con ruido añadido están correlacionadas. No se puede deducir de ellos la precisión con una persona, ni el número de falsas activaciones por hora. La prueba de volumen bajo aplica una atenuación digital y no simula toda la acústica de una habitación.
+## Repetir las pruebas en macOS
 
-## Cómo repetir la tabla en macOS
-
-Con clang y Python 3 en un clon de Git, desde la raíz, ejecuta el siguiente bloque. Instala las dependencias opcionales en una carpeta temporal. La app y el firmware funcionan sin ellas.
+Ejecuta estos comandos desde la raíz de un clon Git de Còdol con la versión 1.2 y el historial de la 1.1. Necesitas Python 3 y las herramientas de compilación de Apple. El primer comando solo requiere un compilador C11. Los dos ensayos de voz usan un entorno de Python temporal con NumPy y eSpeak NG 1.52.0.
 
 ```sh
+sh firmware/test.sh
 tmp=$(mktemp -d)
 python3 -m venv "$tmp/env"
 "$tmp/env/bin/python" -m pip install numpy==2.5.5 espeakng-loader==0.2.4
 mkdir "$tmp/antes"
-git archive cb1d6c9a86f9c5006ecf64551485804ff0d1cf16 firmware/main prototipo/mac | tar -xf - -C "$tmp/antes"
+git archive 7bab644f9d3aa09dbd9f3684ea1e2dda1599bd0c firmware/main prototipo/mac | tar -xf - -C "$tmp/antes"
+"$tmp/env/bin/python" pruebas/validar_voces.py --base "$tmp/antes"
 "$tmp/env/bin/python" pruebas/activacion.py --base "$tmp/antes"
 ```
 
-Omitir `--base` y la extracción de la versión anterior para evaluar solo el código actual. El generador conserva los sonidos en memoria únicamente durante el ensayo. La versión de eSpeak NG de la prueba es la 1.52.0. El resultado puede variar si cambian los datos de las voces.
+Para evaluar solo el código actual, omite la extracción con Git y el argumento `--base "$tmp/antes"`. Esto también funciona con el ZIP del proyecto. La instalación de las dependencias puede requerir Internet. Las pruebas conservan la señal sintética en memoria y eliminan las bibliotecas temporales al finalizar. Los resultados pueden variar con otras versiones del sintetizador o de sus voces.
 
-## Comprobación práctica
+## Comprobar la activación con tu voz
 
-Abre el [simulador del Mac](../prototipo/mac/), graba tres tomas y, sin cambiarlas, haz cinco intentos con tu frase y cinco con frases cercanas. Cuenta por separado los aciertos y las falsas activaciones. Repite con ruido habitual. Si el automático rechaza tu voz, compara con «Más sensible». Si acepta frases vecinas con frecuencia, compara con «Estricta». Anota el modo, el umbral y las dos similitudes. La [descripción de la comparación](../firmware/ACTIVACION.md) explica por qué una sola puntuación puede ser insuficiente.
+1. Abre el [simulador del Mac](../prototipo/mac/). Graba tres tomas naturales de la misma frase. La versión 1.2 usa **CKWS 2** y necesita nuevas tomas si el perfil se creó con CKWS 1.
+2. En «Probar frase», alterna varios intentos de la frase objetivo con palabras parecidas. Anota por separado aciertos y activaciones indebidas, junto con las dos similitudes y el umbral. Repite con el ruido habitual.
+3. Para comparar sin sesgo, termina esa serie antes de corregir. En otra serie puedes usar «Sí, era mi frase» tras un rechazo o «Era otra frase» tras una activación indebida. En «Escucha continua», pulsa «Parar escucha» antes de corregir el último intento.
+4. Prueba después frases nuevas. Las correcciones son opcionales, solo actúan en la sesión del Mac y desaparecen al borrar el perfil o cerrar la aplicación.
+
+Estos recuentos no predicen la tasa de aciertos de una persona ni las falsas activaciones por hora. La [guía del motor](../firmware/ACTIVACION.md) explica los umbrales, el formato de las plantillas y los controles disponibles en cada plataforma.

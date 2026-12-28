@@ -20,3 +20,22 @@ size_t codol_segment(const void *bytes, size_t byte_count, int16_t *out, size_t 
     }
     return 0;
 }
+
+static vad_t stream;
+
+void codol_stream_reset(void) { vad_reset(&stream); }
+
+size_t codol_stream_feed(const void *bytes, size_t length, int16_t *out, size_t capacity, size_t *consumed) {
+    if (!consumed) return 0;
+    *consumed = 0;
+    if (!bytes || !out || capacity < FRAME * PRE || stream.size > capacity) return 0;
+    const uint8_t *input = bytes;
+    int16_t frame[FRAME];
+    while (length - *consumed >= sizeof frame) {
+        memcpy(frame, input + *consumed, sizeof frame);
+        *consumed += sizeof frame;
+        size_t used = vad_feed_wake(&stream, frame, out, capacity);
+        if (used) return used;
+    }
+    return 0;
+}

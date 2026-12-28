@@ -8,14 +8,14 @@ case "${1-}" in
   ""|--test|--preview|--build) ;;
   *) echo 'Ejecuta ./Abrir.command, ./Abrir.command --build, ./Abrir.command --test o ./Abrir.command --preview' >&2; exit 2 ;;
 esac
-build="$PWD/build/1.1"
+build="$PWD/build/1.2"
 app="$build/Codol.app"
 exe="$app/Contents/MacOS/Codol"
 fw="../../firmware/main"
 mkdir -p "$build"
 chmod 755 "$build"
 export MACOSX_DEPLOYMENT_TARGET=13.0
-for file in Abrir.command Info.plist main.swift Bridge.* ../../firmware/graficos/hola.png "$fw"/face.[ch] "$fw"/kws.[ch] "$fw"/vad.[ch]; do
+for file in Abrir.command Info.plist main.swift Bridge.* ../../firmware/graficos/hola.png "$fw"/face.[ch] "$fw"/aurora.h "$fw"/letters.h "$fw"/kws.[ch] "$fw"/vad.[ch]; do
     if [ ! -x "$exe" ] || [ "$file" -nt "$exe" ] || [ "${1-}" = '--test' ]; then
         echo 'Preparando Còdol para Mac…'
         temp="$(mktemp -d "$build/tmp.XXXXXXXX")"
@@ -23,11 +23,11 @@ for file in Abrir.command Info.plist main.swift Bridge.* ../../firmware/graficos
         mkdir -p "$temp/Codol.app/Contents/MacOS"
         cp Info.plist "$temp/Codol.app/Contents/Info.plist"
         for name in face kws vad; do
-            xcrun clang -O2 -Wall -Wextra -std=c11 -c "$fw/$name.c" -o "$temp/$name.o"
+            xcrun clang -O2 -Wall -Wextra -std=c11 -DCODOL_KWS_INTERACTIVE -c "$fw/$name.c" -o "$temp/$name.o"
         done
-        xcrun clang -O2 -Wall -Wextra -std=c11 -c Bridge.c -o "$temp/Bridge.o"
+        xcrun clang -O2 -Wall -Wextra -std=c11 -DCODOL_KWS_INTERACTIVE -c Bridge.c -o "$temp/Bridge.o"
         xcrun swiftc -target "$(uname -m)-apple-macosx13.0" -swift-version 5 -O -module-cache-path "$build/Modules" \
-            -import-objc-header Bridge.h main.swift "$temp"/*.o -o "$temp/Codol.app/Contents/MacOS/Codol"
+            -Xcc -DCODOL_KWS_INTERACTIVE -import-objc-header Bridge.h main.swift "$temp"/*.o -o "$temp/Codol.app/Contents/MacOS/Codol"
         mkdir -p "$temp/Codol.app/Contents/Resources"
         "$temp/Codol.app/Contents/MacOS/Codol" --icon ../../firmware/graficos/hola.png "$temp/Codol.app/Contents/Resources/Codol.icns"
         /usr/bin/codesign --force --sign - "$temp/Codol.app" >/dev/null

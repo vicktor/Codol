@@ -10,25 +10,28 @@ Si recibiste **Codol.app**, ábrela con doble clic. Si tienes el código fuente,
 ./prototipo/mac/Abrir.command
 ```
 
-Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de comandos de Xcode con Swift. Si faltan, se instalan con `xcode-select --install`. El script compila para la arquitectura del Mac y deja una app con firma local en `prototipo/mac/build/1.1/Codol.app`. No requiere paquetes adicionales. Una copia compilada en Apple Silicon necesita un Mac compatible. La firma local carece de notarización de Apple.
+Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de comandos de Xcode con Swift. Si faltan, se instalan con `xcode-select --install`. El script compila para la arquitectura del Mac y deja una app con firma local en `prototipo/mac/build/1.2/Codol.app`. No requiere paquetes adicionales. Una copia compilada en Apple Silicon necesita un Mac compatible. La firma local carece de notarización de Apple.
 
-## Sensibilidad en la versión 1.1
+## Probar «Hola, Còdol» en la versión 1.2
 
-Tras las tres tomas se habilita el selector. **Automática** usa la similitud entre las muestras para calcular un umbral entre 0,74 y 0,84. **Más sensible** baja el umbral a 0,72 para ensayar condiciones difíciles. **Estricta** recupera 0,84. Si la mejor coincidencia está por debajo de 0,84, otra toma también debe acercarse al límite. Cambiar el modo conserva el perfil y reinicia el contador. Una puntuación de 0,788 es una similitud, no un porcentaje de certeza.
+1. Comprueba que la esquina inferior indica **SIMULADOR MAC 1.2**. El perfil se conserva en memoria durante una sesión. El nuevo motor necesita tres tomas nuevas.
+2. Pulsa **Grabar toma 1**, espera a que se indique que el micrófono está activo y di «Hola, Còdol» a tu ritmo habitual. Deja una pausa. Repite con las dos tomas restantes, variando un poco el ritmo de forma natural. Se admite una frase de 0,3 a 2 segundos y se espera hasta cinco segundos por toma.
+3. Pulsa **Probar frase** y repítela una vez. En cada intento verás la mejor similitud, la segunda y el umbral. Una coincidencia indica que las características acústicas se parecen a las de tus tomas. La puntuación carece de valor como probabilidad o identificación del hablante.
+4. Si el simulador rechaza una frase correcta, pulsa **Sí, era mi frase**. Para una activación equivocada, pulsa **Era otra frase**. Cada corrección utiliza el último intento válido una sola vez. No se repite la grabación. Si faltó voz, se recortó la señal o la duración quedó fuera de rango, vuelve a probar. El contador conserva las decisiones originales.
+5. Con **Escucha continua** puedes probar varias veces durante un minuto sin volver a pulsar el botón. Deja unos 600 ms de silencio entre frases. El simulador vuelve a escuchar tras cada resultado. Pulsa **Parar escucha** para salir antes de tiempo o corregir el último intento. Esta función solo comprueba la activación y nunca inicia una consulta de IA.
 
-Haz cinco pruebas diciendo tu frase y anota cuántas la activan. Después, prueba cinco frases similares que deberían ignorarse. El contador acumula las coincidencias de todas las pruebas, incluidas las negativas. Cambia de modo y vuelve al anterior si quieres ponerlo a cero. Si se confunde con palabras habituales, usa una frase más distintiva. La expresión se actualiza durante toda la toma. El detector espera 600 ms de silencio antes de darla por terminada.
+**Perfil local.** La app mantiene las tres tomas como plantillas espectrales. Durante la sesión puede conservar además cuatro ejemplos positivos y cuatro negativos. El micrófono de activación se cierra al terminar la prueba y las muestras de audio se descartan. Si quieres empezar de cero, pulsa **Borrar** en la sección de la frase. Al cerrar la ventana se borra el perfil entero, incluidas las correcciones. El firmware usa el mismo motor base con tres tomas. Las correcciones del simulador son una herramienta local y no se copian al ESP32.
 
-## Primera prueba
+**Sensibilidad.** En automático se calcula el umbral con las tres tomas, normalmente entre 0,740 y 0,785. Una corrección positiva explícita puede reducirlo hasta 0,700. El selector permite fijar 0,720 o usar el ajuste estricto de 0,840. Un resultado inferior a 0,840 también requiere el respaldo de una segunda muestra. Cambiar de modo conserva el perfil y reinicia el contador. Compara la misma frase y otras muy parecidas antes y después de corregir. Consulta las [pruebas reproducibles](../../pruebas/README.md) y las [reglas de decisión](../../firmware/ACTIVACION.md).
 
-1. **Toca la cara** para pasar por las siete expresiones. En **Simulaciones** puedes elegir cualquiera de ellas o mostrar nueve errores. Siempre aparece un aviso de simulación. Estos controles mantienen el micrófono apagado.
-2. Pulsa **Probar audio** para escuchar tres notas locales. La boca se anima con el volumen de reproducción.
-3. Pulsa **Grabar mi voz** y concede el permiso de macOS si quieres probar el micrófono. Di una frase y pulsa **Detener**. Al llegar a ocho segundos la captura termina sola. Oirás tu propia voz. **Reproducir** repite la última frase y **Borrar** la descarta.
-4. En **Frase de activación**, pulsa **Grabar toma 1** y di «Hola, Còdol». Haz una pausa hasta que se cierre la toma. Repite con las tomas 2 y 3. Busca una duración de entre 0,3 y 2 segundos por frase. El límite de espera de cada toma es de cinco segundos.
-5. Pulsa **Probar frase** y repítela. Prueba después otra frase. Verás la similitud y el umbral del firmware. El botón **Borrar** de esta sección elimina el perfil de activación. La coincidencia acústica no identifica con seguridad al hablante.
+## Pantalla y sonido
 
-Solo se captura audio al pulsar un control de grabación o de prueba de frase. El indicador superior cambia mientras el micrófono está activo. Si deniegas el permiso, puedes revisarlo en Ajustes del Sistema → Privacidad y seguridad → Micrófono. Las simulaciones y la prueba de sonido siguen disponibles.
+![Saludo, escucha, espera y voz](../../firmware/graficos/expresiones.png)
 
-La última frase grabada y el perfil de tres tomas son independientes. Se conservan en memoria hasta borrarlos o cerrar la app. Las tomas de activación nunca se envían al servidor. Al cerrar la ventana se termina la aplicación.
+- **Ver demo sin micrófono** recorre la escucha, la espera y la respuesta con niveles simulados durante nueve segundos. No graba, reproduce sonido ni usa la red. Puedes salir en cualquier momento. Toca la cara para recorrer las siete expresiones. Los dos menús permiten elegir un estado o simular uno de los nueve errores.
+- **Probar audio** reproduce tres notas locales. La onda sigue el nivel de salida. Al grabar sigue el del micrófono.
+- **Grabar mi voz** permite grabar hasta ocho segundos, de forma independiente al perfil. Pulsa **Detener** para reproducir antes. **Reproducir** repite la última frase y el botón **Borrar** situado debajo de la cara la descarta. Solo esa grabación se puede enviar a la IA tras confirmarlo.
+- El indicador superior muestra el estado del micrófono. Si deniegas el permiso, puedes revisarlo en Ajustes del Sistema → Privacidad y seguridad → Micrófono.
 
 ## Respuesta de IA opcional
 
@@ -53,7 +56,7 @@ Tras grabar una frase elige **Enviar a la IA…**. Cada envío exige una confirm
 ## Qué se prueba
 
 - La imagen de 480 × 480 usa [face.c](../../firmware/main/face.c) a través de un puente C. Convierte el mismo RGB565 a color de pantalla del Mac.
-- El audio se convierte en memoria a PCM mono de 16 bits a 16 kHz. El entrenamiento y la comparación usan [vad.c](../../firmware/main/vad.c) y [kws.c](../../firmware/main/kws.c). La captura de activación se inicia a mano y analiza una sola frase. No hay escucha continua.
+- El audio se convierte en memoria a PCM mono de 16 bits a 16 kHz. El entrenamiento y la comparación usan [vad.c](../../firmware/main/vad.c) y [kws.c](../../firmware/main/kws.c). El modo continuo procesa las tramas que van llegando y conserva como máximo el segmento en curso y un fragmento de trama.
 - La interfaz reproduce estados de producto y permite ensayar fallos. Las pruebas de sonido del Mac no miden el micrófono, altavoz, latencia, calor ni autonomía del equipo físico.
 
 ## Verificación
@@ -67,4 +70,4 @@ Desde la raíz del proyecto, el primer comando genera el paquete sin abrirlo. El
 
 Si hay voces instaladas en macOS, `python3 prototipo/mac/voces.py` ejecuta también un ensayo con voces sintéticas. Genera las muestras en una carpeta temporal sin reproducir sonido.
 
-Se comprueban las siete expresiones, el parpadeo, la conversión PCM, el límite de ocho segundos, el formato WAV, el detector de actividad, el alta de tres muestras, la similitud, el borrado y la validación del intercambio con el servidor. La prueba interactiva de voz real requiere el permiso del usuario.
+Se comprueban las siete expresiones, el parpadeo, la conversión PCM, el límite de ocho segundos, el formato WAV, el detector de actividad, el alta de tres muestras, la separación de dos frases, las correcciones positivas y negativas, el borrado y la validación del intercambio con el servidor. La prueba interactiva de voz real requiere el permiso del usuario.

@@ -26,6 +26,7 @@ def cases():
     hz = api.espeak_Initialize(2, 0, str(root).encode(), 0)  # AUDIO_OUTPUT_SYNCHRONOUS
     if hz <= 0:
         raise RuntimeError("No se pudo iniciar eSpeak")
+    api.espeak_ng_SetRandSeed(C.c_long(20261230))
     parts = []
 
     @C.CFUNCTYPE(C.c_int, C.POINTER(C.c_int16), C.c_int, C.c_void_p)
