@@ -2,7 +2,6 @@
 
 **Al actualizar a la versión 1.2** borra el perfil anterior y repite las tres tomas. El detector comparte con el Mac las nuevas [plantillas CKWS 2](../firmware/ACTIVACION.md). El dibujo se adapta a los 360 × 360 píxeles de la BOX. Las correcciones manuales de frase se prueban solo en el simulador.
 
-
 Esta variante de desarrollo está pensada para ensayar el tacto, las expresiones, la activación local y el diálogo de voz antes de fabricar la A2. Se compila como proyecto separado. **Pendiente de pruebas con la placa física.**
 
 ## Hardware previsto

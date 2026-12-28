@@ -38,5 +38,17 @@ int main(void) {
     for(int i=0;i<FRAME;++i) block[i]=i%2?-630:630;
     for(int i=0;i<150;i++) assert(!vad_feed_wake(&v,block,pcm,32000));
     assert(!v.active && pcm[32000]==71);
+    /* The pause after one phrase may be louder than the background at
+     * onset. Close both phrases separately even as the noise increases. */
+    vad_reset(&v);
+    for(int k=0;k<2;k++) {
+        for(int i=0;i<FRAME;i++) block[i]=(i/20)%2?-1600:1600;
+        for(int j=0;j<20;j++) assert(!vad_feed_wake(&v,block,pcm,32000));
+        int floor=220+100*k;
+        for(int i=0;i<FRAME;i++) block[i]=i%2?-floor:floor;
+        for(int j=1;j<WAKE_QUIET;j++) assert(!vad_feed_wake(&v,block,pcm,32000));
+        assert(vad_feed_wake(&v,block,pcm,32000)==25*FRAME);
+        assert(!v.active);
+    }
     puts("VAD. Silencio, pregrabación, fin de frase y límite de memoria correctos.");
 }

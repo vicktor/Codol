@@ -4,6 +4,34 @@ void vad_reset(vad_t *v) {
     memset(v,0,sizeof(*v));
     v->noise=80;
 }
+/* A step in background level can occur while capturing a phrase. When the
+ * energy stays well below the speech peak, look for a stable noise floor.
+ * Require either broadband noise, very low frequencies, or a deep drop.
+ * Keep the original quiet period and include the frames used to confirm it. */
+static void track_floor(vad_t *v,const int16_t *b,unsigned level) {
+    if(level>v->peak) v->peak=level;
+    unsigned crossings=0;
+    for(int i=1;i<FRAME;++i) crossings+=(b[i-1]<0)!=(b[i]<0);
+    if(!level || level*3>v->peak || (level*10>v->peak && crossings>4 && crossings<110)) {
+        v->floor_run=0;
+        return;
+    }
+    if(!v->floor_run || level*4>v->floor_low*5 || level*5<v->floor_high*4) {
+        v->floor_low=v->floor_high=level;
+        v->floor_run=1;
+        return;
+    }
+    if(level<v->floor_low) v->floor_low=level;
+    if(level>v->floor_high) v->floor_high=level;
+    if(++v->floor_run==5) {
+        unsigned estimate=(v->floor_low+v->floor_high)/2;
+        if(estimate>v->noise) {
+            v->noise=estimate;
+            if(v->quiet<4) v->quiet=4;
+        }
+        v->floor_run=0;
+    }
+}
 static size_t feed(vad_t *v,const int16_t *b,int16_t *dst,size_t cap,bool wake) {
     if(!v || !b || !dst || cap<FRAME*PRE) return 0;
     unsigned level=0;
@@ -11,6 +39,7 @@ static size_t feed(vad_t *v,const int16_t *b,int16_t *dst,size_t cap,bool wake) 
     level/=FRAME;
     v->energy=level<3200?level/32:100;
     unsigned threshold=v->noise*3+80;
+    if(wake && v->active) track_floor(v,b,level);
     if(wake) threshold = v->noise*3/2+35;
     if(!v->active) {
         if(level<threshold) v->noise=wake?(v->noise*7+level+4)/8:(v->noise*31+level+16)/32;
@@ -44,6 +73,7 @@ static size_t feed(vad_t *v,const int16_t *b,int16_t *dst,size_t cap,bool wake) 
             memcpy(dst+FRAME*j,v->ring[(v->index+PRE-v->used+j)%PRE],FRAME*sizeof(*b));
         v->size=v->used*FRAME;
         v->voiced=v->hot;
+        v->peak=level;
         v->active=true;
     } else {
         if(v->size>cap-FRAME) { vad_reset(v); return 0; }

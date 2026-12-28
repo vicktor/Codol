@@ -6,6 +6,7 @@ enum { FRAME=320, PRE=6, WAKE_QUIET=30 };
 typedef struct {
     int16_t ring[PRE][FRAME];
     unsigned index,used,hot,quiet,noise,energy,voiced;
+    unsigned peak, floor_run, floor_low, floor_high;
     size_t size;
     bool active;
 } vad_t;

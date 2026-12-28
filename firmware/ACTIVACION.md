@@ -30,7 +30,7 @@ El simulador guarda en RAM hasta cuatro ejemplos positivos y cuatro negativos ad
 
 ## Cómo se toma la decisión
 
-La captura de activación procesa bloques de 20 ms y espera 600 ms de silencio para cerrar una frase. La escucha de una consulta usa 360 ms. El detector de actividad vocal de [vad.c](main/vad.c) separa los fragmentos. La comparación de [kws.c](main/kws.c) se aplica una vez por fragmento. El sonido del propio altavoz debe quedar fuera de la captura de activación.
+La captura de activación procesa bloques de 20 ms y espera 600 ms de silencio para cerrar una frase. En la 1.2.1, si aumenta el ruido durante una frase, el detector busca cinco bloques de nivel bajo y estable respecto al pico de voz. Cuando también se cumple el criterio de cruces por cero o una caída de al menos diez veces en amplitud, actualiza el nivel de fondo al estimar la pausa. La escucha de una consulta usa 360 ms y conserva su umbral original. El detector de actividad vocal de [vad.c](main/vad.c) separa los fragmentos. La comparación de [kws.c](main/kws.c) se aplica una vez por fragmento. El sonido del propio altavoz debe quedar fuera de la captura de activación.
 
 Cada 20 ms se analiza una ventana de 25 ms con preénfasis de 0,65, ventana de Hann, FFT de 512 puntos y 16 bandas mel entre 100 y 7000 Hz. El motor estima el ruido por banda usando hasta ocho ventanas de baja energía. Antes del logaritmo añade 0,03 a la energía de cada banda dividida por el máximo de su trama. Después resta la media de cada banda sobre las tramas activas y normaliza los vectores, que se guardan en enteros de ocho bits.
 

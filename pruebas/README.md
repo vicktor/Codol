@@ -47,9 +47,23 @@ El remuestreo cambia la frecuencia y la duración a la vez. Las voces y los text
 
 La 1.2 aceptó cuatro veces «Hola Coto», una «Hola cloro» y una «Hola coda». El volumen bajo se simula atenuando la señal. La prueba con eco añade copias retardadas. Para medir distancia y reverberación reales hacen falta el micrófono, la carcasa y la habitación de uso.
 
+## Escucha continua en el Mac, versión 1.2.1
+
+[flujo_mac.py](flujo_mac.py) crea ocho secuencias de 24 frases y tres tomas iniciales por voz. [FlujoMac.swift](FlujoMac.swift) interpola las señales a 48 kHz, duplica el canal y las entrega en bloques de 1024 o 5760 muestras al [conversor y segmentador de la app](../prototipo/mac/Capture.swift). El micrófono permanece apagado. El ensayo usa una carpeta temporal para las señales sintetizadas y la elimina al terminar.
+
+Al subir el nivel de fondo durante la captura, la versión 1.2 encontró 182 segmentos donde había 192 frases. La 1.2.1 estima de nuevo el ruido de la pausa y encontró 24 segmentos en cada secuencia, **192 en total**. En el Mac de desarrollo la comparación automática produjo estos resultados antes de aplicar correcciones.
+
+| Frases en la secuencia | Coincidencias |
+|---|---:|
+| «Hola, Còdol» a cuatro ritmos, en tres condiciones | 86/96 |
+| Frases parecidas | 9/48 |
+| Frases distintas | 0/48 |
+
+Las dos últimas filas cuentan activaciones indebidas. El ensayo verifica aparte que, tras corregir, el detector cambie su decisión al repetir la misma señal. Una repetición exacta sirve para verificar la memoria de la corrección. La mejora con una frase nueva se debe medir por separado.
+
 ## Repetir las pruebas en macOS
 
-Ejecuta estos comandos desde la raíz de un clon Git de Còdol con la versión 1.2 y el historial de la 1.1. Necesitas Python 3 y las herramientas de compilación de Apple. El primer comando solo requiere un compilador C11. Los dos ensayos de voz usan un entorno de Python temporal con NumPy y eSpeak NG 1.52.0.
+Ejecuta estos comandos desde la raíz de un clon Git de Còdol con la versión 1.2 y el historial de la 1.1. Necesitas Python 3 y las herramientas de compilación de Apple. El primer comando solo requiere un compilador C11. Los ensayos de voz usan un entorno de Python temporal con NumPy y eSpeak NG 1.52.0. El de escucha continua también usa Swift y AVFoundation.
 
 ```sh
 sh firmware/test.sh
@@ -60,9 +74,10 @@ mkdir "$tmp/antes"
 git archive 7bab644f9d3aa09dbd9f3684ea1e2dda1599bd0c firmware/main prototipo/mac | tar -xf - -C "$tmp/antes"
 "$tmp/env/bin/python" pruebas/validar_voces.py --base "$tmp/antes"
 "$tmp/env/bin/python" pruebas/activacion.py --base "$tmp/antes"
+"$tmp/env/bin/python" pruebas/flujo_mac.py
 ```
 
-Para evaluar solo el código actual, omite la extracción con Git y el argumento `--base "$tmp/antes"`. Esto también funciona con el ZIP del proyecto. La instalación de las dependencias puede requerir Internet. Las pruebas conservan la señal sintética en memoria y eliminan las bibliotecas temporales al finalizar. Los resultados pueden variar con otras versiones del sintetizador o de sus voces.
+Para evaluar solo el código actual, omite la extracción con Git y el argumento `--base "$tmp/antes"`. Esto también funciona con el ZIP del proyecto. La instalación de las dependencias puede requerir Internet. Los ensayos eliminan los archivos temporales al finalizar. Los resultados pueden variar con otras versiones del sintetizador o de sus voces.
 
 ## Comprobar la activación con tu voz
 

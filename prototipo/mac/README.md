@@ -10,11 +10,11 @@ Si recibiste **Codol.app**, ábrela con doble clic. Si tienes el código fuente,
 ./prototipo/mac/Abrir.command
 ```
 
-Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de comandos de Xcode con Swift. Si faltan, se instalan con `xcode-select --install`. El script compila para la arquitectura del Mac y deja una app con firma local en `prototipo/mac/build/1.2/Codol.app`. No requiere paquetes adicionales. Una copia compilada en Apple Silicon necesita un Mac compatible. La firma local carece de notarización de Apple.
+Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de comandos de Xcode con Swift. Si faltan, se instalan con `xcode-select --install`. El script compila para la arquitectura del Mac y deja una app con firma local en `prototipo/mac/build/1.2.1/Codol.app`. No requiere paquetes adicionales. Una copia compilada en Apple Silicon necesita un Mac compatible. La firma local carece de notarización de Apple.
 
 ## Probar «Hola, Còdol» en la versión 1.2
 
-1. Comprueba que la esquina inferior indica **SIMULADOR MAC 1.2**. El perfil se conserva en memoria durante una sesión. El nuevo motor necesita tres tomas nuevas.
+1. Comprueba que la esquina inferior indica **SIMULADOR MAC 1.2.1**. El perfil se conserva en memoria durante una sesión. El nuevo motor necesita tres tomas nuevas.
 2. Pulsa **Grabar toma 1**, espera a que se indique que el micrófono está activo y di «Hola, Còdol» a tu ritmo habitual. Deja una pausa. Repite con las dos tomas restantes, variando un poco el ritmo de forma natural. Se admite una frase de 0,3 a 2 segundos y se espera hasta cinco segundos por toma.
 3. Pulsa **Probar frase** y repítela una vez. En cada intento verás la mejor similitud, la segunda y el umbral. Una coincidencia indica que las características acústicas se parecen a las de tus tomas. La puntuación carece de valor como probabilidad o identificación del hablante.
 4. Si el simulador rechaza una frase correcta, pulsa **Sí, era mi frase**. Para una activación equivocada, pulsa **Era otra frase**. Cada corrección utiliza el último intento válido una sola vez. No se repite la grabación. Si faltó voz, se recortó la señal o la duración quedó fuera de rango, vuelve a probar. El contador conserva las decisiones originales.
