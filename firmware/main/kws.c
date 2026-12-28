@@ -33,11 +33,15 @@ static struct {
     phrase_t last, extra[2][KEEP];
     unsigned cursor[2];
     bool excluded;
-    float cutoff, last_best;
+    float minimum[KEEP], last_cutoff, last_best;
 } review;
 
 bool codol_kws_can_review(void) { return review.last.frames != 0; }
 bool codol_kws_excluded(void) { return review.excluded; }
+float codol_kws_comparison_threshold(void)
+{
+    return review.last.frames ? review.last_cutoff : codol_kws_threshold();
+}
 void codol_kws_discard_review(void)
 {
     memset(&review.last, 0, sizeof review.last);
@@ -375,9 +379,6 @@ float codol_kws_threshold(void)
 {
     if (sensitivity == CODOL_STRICT || used < CODOL_KWS_MAX_TAKES) return CODOL_KWS_THRESHOLD;
     if (sensitivity == CODOL_SENSITIVE) return 0.72f;
-#ifdef CODOL_KWS_INTERACTIVE
-    if (review.cutoff > 0) return fminf(calibrated, review.cutoff);
-#endif
     return calibrated;
 }
 
@@ -409,12 +410,12 @@ bool codol_kws_correct(bool intended)
         if (prev->frames && similarity(&review.last,prev) >= 0.995f)
             memset(prev,0,sizeof *prev);
     }
-    review.extra[group][review.cursor[group]++ % KEEP] = review.last;
+    unsigned slot = review.cursor[group]++ % KEEP;
+    review.extra[group][slot] = review.last;
     if (intended) {
-        /* Only explicit missed positives can recalibrate AUTO. The floor,
-         * runner-up and counterexamples still apply to future probes. */
-        float limit = fmaxf(0.70f, review.last_best - 0.035f);
-        review.cutoff = fminf(review.cutoff > 0 ? review.cutoff : calibrated, limit);
+        /* Only the confirmed variant can use this tolerance. Old training
+         * examples keep their original decision boundary. */
+        review.minimum[slot] = fmaxf(0.74f, review.last_best - 0.035f);
     }
     codol_kws_discard_review();
     memset(&work, 0, sizeof work);
@@ -432,6 +433,7 @@ bool codol_kws_match(const int16_t *pcm, size_t n, float *score)
 {
     float best = 0.0f;
     second = 0;
+    float cutoff = codol_kws_threshold();
     bool valid = used && extract(pcm, n);
 #ifdef CODOL_KWS_INTERACTIVE
     codol_kws_discard_review();
@@ -443,13 +445,18 @@ bool codol_kws_match(const int16_t *pcm, size_t n, float *score)
         if (used == CODOL_KWS_MAX_TAKES) {
             float other = 0;
             for (int i = 0; i < KEEP; ++i) {
-                if (review.extra[1][i].frames)
-                    consider(similarity(&work.query,&review.extra[1][i]), &best);
+                if (review.extra[1][i].frames) {
+                    float value = similarity(&work.query,&review.extra[1][i]);
+                    consider(value, &best);
+                    if (sensitivity == CODOL_AUTO && value >= review.minimum[i])
+                        cutoff = fminf(cutoff, review.minimum[i]);
+                }
                 if (review.extra[0][i].frames)
                     other = fmaxf(other,similarity(&work.query,&review.extra[0][i]));
             }
             review.last = work.query;
             review.last_best = best;
+            review.last_cutoff = cutoff;
             review.excluded = other >= 0.68f && other >= best - 0.015f;
             if (review.excluded) valid = false;
         }
@@ -458,7 +465,6 @@ bool codol_kws_match(const int16_t *pcm, size_t n, float *score)
     memset(&work, 0, sizeof work);
     if (score) *score = best;
     /* Borderline matches need evidence from a second training take. */
-    float cutoff = codol_kws_threshold();
     const float slack = sensitivity == CODOL_AUTO ? 0.04f : 0.08f;
     return valid && best >= cutoff &&
         (best >= CODOL_KWS_THRESHOLD || second >= cutoff - slack);

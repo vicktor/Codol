@@ -48,7 +48,7 @@ En automático, el motor obtiene la mediana de las tres similitudes por parejas,
 
 Con un umbral de 0,785, una mejor puntuación de 0,788 y una segunda de 0,730 producen un rechazo. La segunda debe alcanzar 0,745. Una mejor puntuación de al menos 0,84 basta en cualquiera de los tres modos, salvo que actúe un contraejemplo del Mac.
 
-En la compilación del Mac, confirmar un rechazo como positivo permite bajar el umbral automático hasta la mejor similitud de ese intento menos 0,035, con un mínimo de 0,70. Un ejemplo negativo veta el intento si alcanza al menos 0,68 y queda como máximo 0,015 por debajo del mejor positivo, o lo supera. Los contraejemplos actúan también en los otros modos.
+En la 1.2.2 del Mac, al confirmar un rechazo como positivo se calcula un umbral propio para esa variante con la mejor similitud del intento menos 0,035 y un mínimo de 0,74. En automático, solo se aplica ese ajuste si el nuevo intento alcanza dicho umbral al compararlo con la variante concreta y si el límite queda por debajo del umbral base. Las demás frases conservan el umbral original. Se mantiene la comprobación de la segunda toma. Un ejemplo negativo veta el intento si alcanza al menos 0,68 y queda como máximo 0,015 por debajo del mejor positivo, o lo supera. Los contraejemplos actúan también en los otros modos.
 
 ## Integración y almacenamiento
 
@@ -58,7 +58,7 @@ La interfaz se declara en [kws.h](main/kws.h). Usa una única tarea o serializa 
 |---|---|
 | `codol_kws_train(pcm, n)` | Añade una toma válida si queda espacio. En caso de rechazo conserva las anteriores. |
 | `codol_kws_match(pcm, n, &score)` | Devuelve la decisión. Si se proporciona el puntero, escribe la mejor similitud entre 0 y 1. Sin ejemplos o con señal inválida escribe cero. |
-| `codol_kws_runner_up()` y `codol_kws_threshold()` | Consultan la segunda puntuación del último intento y el umbral efectivo. |
+| `codol_kws_runner_up()` y `codol_kws_threshold()` | Consultan la segunda puntuación del último intento y el umbral base. |
 | `codol_kws_sensitivity(modo)` | Selecciona `CODOL_AUTO`, `CODOL_SENSITIVE` o `CODOL_STRICT`. |
 | `codol_kws_count()` | Cuenta las tomas de alta almacenadas en RAM. |
 | `codol_kws_clear()` | Vacía plantillas, correcciones y espacio de trabajo en RAM. El llamante gestiona el borrado en NVS. |
@@ -68,7 +68,7 @@ La interfaz se declara en [kws.h](main/kws.h). Usa una única tarea o serializa 
 
 La cabecera empieza con los cuatro bytes `CKWS` y el byte de versión `2`. Cada toma incluye hasta 99 tramas de 16 bytes. El CRC-32 detecta daños accidentales. Trata el perfil como información privada derivada de la voz. Al guardar en NVS, verifica la escritura y la recuperación tras reiniciar. Una importación fallida no borra el perfil antiguo del almacenamiento.
 
-La opción de compilación `CODOL_KWS_INTERACTIVE` añade en el Mac las funciones `codol_kws_can_review()`, `codol_kws_correct(bool intended)`, `codol_kws_discard_review()` y `codol_kws_excluded()`. El motor utiliza memoria estática. El PCM y la copia persistente se reservan aparte. En el ESP32 conviene medir el tiempo de proceso con dos segundos de voz, los desbordamientos de audio y la memoria disponible durante la captura.
+La opción de compilación `CODOL_KWS_INTERACTIVE` añade en el Mac las funciones `codol_kws_can_review()`, `codol_kws_correct(bool intended)`, `codol_kws_discard_review()`, `codol_kws_comparison_threshold()` para el umbral aplicado al último intento y `codol_kws_excluded()`. El motor utiliza memoria estática. El PCM y la copia persistente se reservan aparte. En el ESP32 conviene medir el tiempo de proceso con dos segundos de voz, los desbordamientos de audio y la memoria disponible durante la captura.
 
 ## Verificación
 

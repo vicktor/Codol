@@ -38,6 +38,7 @@ bool codol_kws_can_review(void);
 bool codol_kws_correct(bool intended);
 void codol_kws_discard_review(void);
 bool codol_kws_excluded(void);
+float codol_kws_comparison_threshold(void);
 #endif
 int codol_kws_count(void);
 void codol_kws_clear(void);

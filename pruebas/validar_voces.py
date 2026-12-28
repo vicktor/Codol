@@ -103,9 +103,10 @@ def cases(speaker, rng):
                 yield group, text, rng.integers(130, 203), rng.integers(36, 65), cond, speaker
 
 
-def build(root, version, out):
+def build(root, version, out, interactive=False):
     src = version / "firmware/main" if (version / "firmware/main").is_dir() else version
-    subprocess.run(["cc", "-std=c11", "-O2",
+    flags = ["-DCODOL_KWS_INTERACTIVE"] if interactive else []
+    subprocess.run(["cc", "-std=c11", "-O2", *flags,
                     "-dynamiclib" if sys.platform == "darwin" else "-shared", "-fPIC",
                     str(src / "kws.c"), str(root / "firmware/main/vad.c"),
                     str(root / "prototipo/mac/Bridge.c"), "-o", str(out), "-lm"], check=True)

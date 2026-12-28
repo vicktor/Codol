@@ -142,8 +142,10 @@ func verify() throws {
     precondition(!codol_kws_match(variation,variation.count,&score))
     let oldLimit = codol_kws_threshold()
     precondition(codol_kws_correct(true) && !codol_kws_can_review())
-    precondition(codol_kws_threshold() < oldLimit && codol_kws_threshold() >= 0.70)
+    precondition(codol_kws_threshold() == oldLimit)
     precondition(codol_kws_match(variation,variation.count,&score))
+    precondition(codol_kws_comparison_threshold() < oldLimit && codol_kws_comparison_threshold() >= 0.74)
+    precondition(codol_kws_match(example,example.count,&score) && codol_kws_comparison_threshold() == oldLimit)
     precondition(!codol_kws_match(nil,0,&score) && !codol_kws_can_review())
     codol_kws_clear()
     precondition(codol_kws_count() == 0 && !codol_kws_can_review())
@@ -254,7 +256,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var attempts = 0, hits = 0
     private func showStats() {
         stats.stringValue = codol_kws_count() < 3 ? "El perfil se borra al salir." :
-            String(format:"Umbral %.3f   ·   Coincidencias %d de %d", codol_kws_threshold(),hits,attempts)
+            String(format:"Base %.3f   ·   Coincidencias %d de %d", codol_kws_threshold(),hits,attempts)
     }
     @objc private func changeSensitivity() {
         guard idle else { return }
@@ -354,7 +356,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             box.controlSize = .large; page.addSubview(box)
         }
         caption("La activación se procesa en el Mac.\nSolo se envía la voz si lo confirmas.",y:53)
-        label(NSTextField(labelWithString:"BAUBER    /    SIMULADOR MAC  1.2.1"),NSRect(x:485,y:14,width:300,height:22),
+        label(NSTextField(labelWithString:"BAUBER    /    SIMULADOR MAC  1.2.2"),NSRect(x:485,y:14,width:300,height:22),
               11,.semibold,0x92abc5,.left)
         update(1,"Hola, soy Còdol","Prueba la demo o enséñame tu frase de activación.")
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in self?.tick() }
@@ -500,7 +502,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else {
             var score:Float = 0
             let hit = codol_kws_match(spoken,spoken.count,&score)
-            let limit = codol_kws_threshold()
+            let limit = codol_kws_comparison_threshold()
             let other = codol_kws_runner_up()
             attempts += 1
             if hit { hits += 1 }

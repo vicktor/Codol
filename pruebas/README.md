@@ -61,6 +61,18 @@ Al subir el nivel de fondo durante la captura, la versión 1.2 encontró 182 seg
 
 Las dos últimas filas cuentan activaciones indebidas. El ensayo verifica aparte que, tras corregir, el detector cambie su decisión al repetir la misma señal. Una repetición exacta sirve para verificar la memoria de la corrección. La mejora con una frase nueva se debe medir por separado.
 
+## Efecto de confirmar un rechazo en el Mac, versión 1.2.2
+
+[correccion.py](correccion.py) compara el mismo perfil con y sin una corrección positiva. En cada voz se confirma solo el primer rechazo de una serie de calibración. Hubo un rechazo corregible en siete de las ocho voces. El examen posterior utiliza tomas generadas a otros ritmos. Se simula un cambio de micrófono. Este lote sirvió para ajustar la regla.
+
+| Resultado | Sin corregir | Con corrección |
+|---|---:|---:|
+| Frase objetivo | 131/160 | 154/160 |
+| Falsas activaciones con frases similares | 7/144 | 12/144 |
+| Falsas activaciones con frases distintas | 0/128 | 0/128 |
+
+Corregir un rechazo puede aumentar las falsas activaciones. La versión 1.2.2 limita el ajuste automático a la variante confirmada. Si dos frases se confunden, prueba **Era otra frase** tras el falso positivo o el modo **Estricta**. Los grupos de prueba de esta página son distintos y sus resultados no se deben sumar.
+
 ## Repetir las pruebas en macOS
 
 Ejecuta estos comandos desde la raíz de un clon Git de Còdol con la versión 1.2 y el historial de la 1.1. Necesitas Python 3 y las herramientas de compilación de Apple. El primer comando solo requiere un compilador C11. Los ensayos de voz usan un entorno de Python temporal con NumPy y eSpeak NG 1.52.0. El de escucha continua también usa Swift y AVFoundation.
@@ -75,6 +87,7 @@ git archive 7bab644f9d3aa09dbd9f3684ea1e2dda1599bd0c firmware/main prototipo/mac
 "$tmp/env/bin/python" pruebas/validar_voces.py --base "$tmp/antes"
 "$tmp/env/bin/python" pruebas/activacion.py --base "$tmp/antes"
 "$tmp/env/bin/python" pruebas/flujo_mac.py
+"$tmp/env/bin/python" pruebas/correccion.py
 ```
 
 Para evaluar solo el código actual, omite la extracción con Git y el argumento `--base "$tmp/antes"`. Esto también funciona con el ZIP del proyecto. La instalación de las dependencias puede requerir Internet. Los ensayos eliminan los archivos temporales al finalizar. Los resultados pueden variar con otras versiones del sintetizador o de sus voces.
