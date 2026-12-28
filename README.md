@@ -10,6 +10,8 @@ Prototipo de asistente de voz con ESP32-S3, pantalla circular táctil y un perfi
 
 Para abrir los HTML, descargar con **Download raw file** y abrir la copia local en el navegador. Las imágenes de KiCad emplean cuerpos simplificados en algunas huellas.
 
+[Para qué sirven las 79 piezas](A2/ARQUITECTURA.md) · [Revisión de colocación para JLCPCB (PDF)](A2/JLCPCB/Codol_A2_JLCPCB_Placement_Review.pdf) · [Comparador del lote de cinco](A2/compras/Presupuesto_Codol_A2.html) · [Histórico](historico/)
+
 ## Presupuesto de fabricación
 
 | Archivo | Dónde se usa |

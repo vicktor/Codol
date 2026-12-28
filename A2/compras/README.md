@@ -2,6 +2,10 @@
 
 Abrir [Calculadora.html](Calculadora.html) en un navegador tras descargarla. El [inventario de compra](Componentes_A2.csv) contiene 44 referencias con posición, cantidad, precio en dólares, condiciones y enlaces. Las primeras 39 corresponden a las 79 piezas montadas en fábrica. Las otras cinco son el panel, el pack, el altavoz, la antena y el pulsador. Para encargar el montaje usar [la BOM de JLCPCB](../JLCPCB/Codol_A2_BOM.csv) y [el CPL](../JLCPCB/Codol_A2_CPL.csv).
 
+## Cotización de cinco placas
+
+El [comparador de lotes](Presupuesto_Codol_A2.html) parte del presupuesto de 32,00 USD por las placas y 221,79 USD por el montaje y piezas. Los 253,79 USD equivalen a 50,76 USD por placa montada, antes de añadir los accesorios. Preparación, plantilla y carga de alimentadores suman 94,47 USD del lote (18,89 USD por unidad). Con el cambio y los accesorios del comparador se llega a unos 72,43 € por equipo, aún sin carcasa, transporte ni impuestos. Los otros tamaños de lote requieren nueva cotización.
+
 ## Estimación del 28 de diciembre de 2026
 
 El cálculo emplea 1,0677 USD/EUR como [cambio de referencia](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/eurofxref-graph-usd.es.html). Los precios proceden de distintos proveedores. En las filas sin tramo publicado se ha usado el precio anunciado «desde». Todos los importes son estimaciones, pendientes de verificar en el carro y con el fabricante.

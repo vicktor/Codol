@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Còdol | Comparación de lotes</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1070px;padding:4vw 3vw;background:#f5f6f1;color:#182f33;font:15px/1.53 system-ui}h1{font-size:clamp(30px,5vw,47px);letter-spacing:-.04em;margin:.2em 0;line-height:1.2}small,b{font-weight:650;color:#00725e}p{max-width:84ch}h2{font-size:20px;margin-top:1.4em}header,form{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:16px}header{background:#183c38;margin:25px 0;color:#d4ede6;padding:24px;border-radius:14px}strong{display:block;color:white;font-size:26px}form{background:white;border:1px solid #d5dfd9;padding:16px;border-radius:10px;font-size:13px}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;background:white;font-size:14px}th,td{text-align:right;border-bottom:1px solid #dee4df;padding:11px 13px}th:first-child,td:first-child{text-align:left}th{background:#dcece4}tr:last-child{font-weight:650}input,button,textarea{width:100%;margin-top:5px;border:1px solid #b1c6be;padding:9px 10px;border-radius:6px;color:inherit;background:#f7fbfa;font:inherit}button{background:#184440;color:white;cursor:pointer}textarea{background:white;min-height:180px}#msg{color:#953f20;font-weight:650}.scroll{overflow:auto}a{color:#00634e}
+</style>
+<small>CÒDOL &nbsp; / &nbsp; BAUBER 2027 &nbsp; / &nbsp; 28 DIC 2026</small>
+<h1>Cuánto cuestan los cinco prototipos</h1>
+<p>El carrito recoge cinco placas con montaje superior. Las dos líneas pertenecen a los mismos cinco equipos. El envío y los impuestos quedan fuera hasta incluirlos con su importe real.</p>
+<header><div>Carrito JLCPCB<strong>253,79 USD</strong></div><div>Placa montada<strong id="pcba">47,54 €</strong></div><div>Equipo estimado<strong id="total">72,43 €</strong></div><div>Diferencia sobre 40 €<strong id="diff">32,43 €</strong></div></header>
+<div class="scroll"><table><thead><tr><th>Concepto del carrito</th><th>Lote · USD</th><th>Unidad · USD</th></tr></thead><tbody>
+<tr><td>PCB desnudas</td><td>32,00</td><td>6,400</td></tr>
+<tr><td>Componentes</td><td>122,55</td><td>24,510</td></tr>
+<tr><td>Preparación</td><td>25,75</td><td>5,150</td></tr>
+<tr><td>Plantilla</td><td>8,27</td><td>1,654</td></tr>
+<tr><td>Carga de alimentadores</td><td>60,45</td><td>12,090</td></tr>
+<tr><td>Montaje SMT</td><td>4,12</td><td>0,824</td></tr>
+<tr><td>Embalaje y piezas especiales</td><td>0,65</td><td>0,130</td></tr>
+<tr><td>Placas y montaje</td><td>253,79</td><td>50,758</td></tr>
+</tbody></table></div>
+<p><b>94,47 USD del lote</b> corresponden a preparación, plantilla y carga de alimentadores. A cinco unidades equivalen a 18,89 USD por equipo. Incluso al descontarlos por completo, el resto de esta oferta más los accesorios seguiría por encima de 40 € por unidad. Hace falta mejorar el coste de las piezas y la fabricación.</p>
+<h2>Qué cambia con el volumen</h2>
+<p>Compara el presupuesto de cinco con otros lotes. La tabla mantiene constantes los costes unitarios del carrito salvo las tres partidas de preparación y los tramos publicados de pantalla y pack. Cambia las cifras al recibir otra oferta. Cada fabricante puede recalcular todos los conceptos.</p>
+<form onsubmit="return false">
+<label>USD por euro<input id="fx" type=number min=.01 step=any value=1.0677></label>
+<label>Carcasa y mazos · €/ud.<input id="case" type=number min=0 step=any placeholder="Pendiente"></label>
+<label>Extras del pack · €/ud.<input id="ntc" type=number min=0 step=any placeholder="Pendiente"></label>
+<label>Portes e impuestos · €/lote<input id="fees" type=number min=0 step=any placeholder="Pendiente"></label>
+<label>Nuevo lote · uds.<input id="n" type=number min=1 value=100></label>
+<label>PCB y PCBA · lote USD<input id="quote" type=number min=0 step=any placeholder="Simular si vacío"></label>
+<label>Otros · €/ud.<input id="others" type=number min=0 step=any placeholder="Pendiente"></label>
+<button type="reset">Restablecer</button>
+</form>
+<p id="msg"></p>
+<div class="scroll"><table><thead><tr><th>Lote y origen</th><th>Placa montada</th><th>Accesorios</th><th>Equipo</th><th>Total</th></tr></thead><tbody id="results"></tbody></table></div>
+<p>Los accesorios incluyen la <a href="https://www.buydisplay.com/catalog/product/view/id/1987/s/480x480-round-ips-tft-lcd-display-2-1-inch-capacitive-touch-circle-screen/category/210/">pantalla con táctil</a> y la <a href="https://liter-energy-battery.com/product/3-7v-2500mah-804060/">batería base</a>, a 20,87 y 5,12 USD en el lote de cinco. También se estiman 0,2325 USD de altavoz, 0,34 de antena y 0,0114 de pulsador por equipo. Se mantienen los tres últimos importes en todos los lotes para aislar el efecto de los otros tramos. La batería continúa pendiente de cualificación. La simulación no acredita compatibilidad ni disponibilidad.</p>
+<h2>Consulta de fabricación para JLCPCB</h2>
+<p>Copiar al chat de soporte o a la revisión técnica del presupuesto. No se ha enviado ninguna consulta ni efectuado ningún pedido desde este documento.</p>
+<textarea readonly aria-label="Consulta para JLCPCB">Before I pay, please confirm the 60 mm round PCB is 6-layer FR-4, 1.6 mm, JLC06161H-3313, with USB 90 ohm differential impedance. The cart shows OSP. Will ALL 21 plated 0.20 mm T2 holes marked ComponentDrill in Codol-PTH.drl under U1, U2, U3 and U7 be resin filled, planarized and copper capped (POFV)? If ENIG is required, please quote it first. Leave the four T3 USB shield slots and three NPTH holes open, including the 0.50 mm microphone port. Please review the four modified USB4105 outer pads and confirm panel rails, fiducials, top-only assembly of all 79 positions and a placement review before assembly.</textarea>
+<p>Carrito transcrito de la cotización. <a href="https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/eurofxref-graph-usd.es.html">Cambio de referencia</a> editable. Todos los cálculos se realizan localmente.</p>
+<script>
+const $=s=>document.getElementById(s),val=s=>Number($(s).value),eur=x=>x.toLocaleString('es-ES',{style:'currency',currency:'EUR'}),extras=['case','ntc','fees','others'];
+function run(){
+ const fx=val('fx'),n=val('n');
+ if(fx<=0||!Number.isInteger(n)||n<1||Array.from(document.querySelectorAll('input')).some(i=>!i.validity.valid)){
+  $('msg').textContent='Comprueba las cantidades y el tipo de cambio.';$('results').innerHTML='';for(const id of ['total','diff','pcba'])$(id).textContent='—';return;
+ }
+ $('msg').textContent=extras.some(id=>$(id).value==='')?'Estimación parcial. Los campos pendientes no están incluidos.':'Se incluyen todos los campos introducidos.';
+ let html='';
+ for(const [q,personal] of [[5,false],[10,false],[25,false],[50,false],[100,false],[n,true]]){
+  const entered=personal&&$('quote').value!=='', base=q===5&&!personal;
+  const usd=entered?val('quote')/q:base?253.79/5:159.32/5+94.47/q;
+  const panel=q>=100?18.67:q>=50?19.22:q>=30?19.77:q>=10?20.32:20.87;
+  const battery=q>=100?3.20:q>=50?3.84:q>=10?4.48:q>=4?5.12:6.40;
+  const acc=(panel+battery+.2325+.34+.0114)/fx, tot=usd/fx+acc+val('case')+val('ntc')+val('others')+val('fees')/q;
+  if(base){$('pcba').textContent=eur(usd/fx);$('total').textContent=eur(tot);$('diff').textContent=eur(tot-40)}
+  const src=base?'carrito':entered?'oferta introducida':personal?'simulación editable':'simulación';
+  html+='<tr><td>'+q+' · '+src+'</td><td>'+eur(usd/fx)+'</td><td>'+eur(acc)+'</td><td>'+eur(tot)+'</td><td>'+eur(q*tot)+'</td></tr>';
+ }
+ $('results').innerHTML=html;
+}
+document.querySelector('form').oninput=run;document.querySelector('form').onreset=()=>setTimeout(run,0);run();
+</script></html>
