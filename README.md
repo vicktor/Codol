@@ -12,6 +12,8 @@ Prototipo de asistente de voz con ESP32-S3, pantalla circular táctil y un perfi
 
 El simulador usa las mismas rutinas de dibujo, detección de voz y comparación de frases que el ESP32. El audio se procesa en el Mac de forma predeterminada. El [servidor de IA](relay/README.md) es opcional. Para probar una conversación, [Con_IA.command](prototipo/mac/Con_IA.command) arranca la app y el servidor juntos y solicita la clave solo para la sesión. Para descargar el proyecto completo, usa el [ZIP de la rama principal](https://github.com/vicktor/Codol/archive/refs/heads/main.zip).
 
+La versión 1.1 incluye sensibilidad ajustable y un contador de coincidencias. Consulta los [resultados y las pruebas reproducibles de activación](pruebas/README.md).
+
 ## Placa A2
 
 **Revisión para presupuesto y pruebas de banco.** Mantener JP1 y JP2 abiertos. Usar un simulador de batería y una fuente limitada según el [protocolo eléctrico](A2/potencia/BANCO.md). Aún hay que validar el encaje del flex, el cargador y el pack. No conectar la LiPo real ni encargar una serie.
