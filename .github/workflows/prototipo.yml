@@ -1,5 +1,12 @@
 name: Còdol BOX V2
-on: [push, workflow_dispatch]
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'firmware/main/**'
+      - 'prototipo/**'
+      - '!prototipo/mac/**'
+      - '.github/workflows/prototipo.yml'
 permissions:
   contents: read
 jobs:

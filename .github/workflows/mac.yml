@@ -1,0 +1,44 @@
+name: Simulador de Còdol en macOS
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'prototipo/mac/**'
+      - 'firmware/main/face.*'
+      - 'firmware/main/kws.*'
+      - 'firmware/main/vad.*'
+      - 'firmware/graficos/hola.png'
+      - '.github/workflows/mac.yml'
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compilar y probar con audio sintético
+        working-directory: prototipo/mac
+        run: |
+          ./Abrir.command --test
+          codesign --verify --strict build/Codol.app
+      - name: Comprobar expresiones y errores sin activar el micrófono
+        working-directory: prototipo/mac
+        run: |
+          ./Abrir.command --preview
+          test -s build/preview.png
+      - name: Empaquetar simulador
+        working-directory: prototipo/mac/build
+        run: |
+          ditto -c -k --keepParent --norsrc Codol.app Codol-macOS.zip
+          shasum -a 256 Codol-macOS.zip > SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Codol-macOS
+          if-no-files-found: error
+          path: |
+            prototipo/mac/build/Codol-macOS.zip
+            prototipo/mac/build/preview.png
+            prototipo/mac/build/SHA256.txt

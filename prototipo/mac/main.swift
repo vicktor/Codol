@@ -1,0 +1,626 @@
+import AppKit
+import AVFoundation
+
+let states = [REST, READY, LISTENING, THINKING, SPEAKING, LEARNING, FAILURE]
+let titles = ["Descanso", "Saludo", "Escucha", "Pensando", "Voz", "Aprendizaje", "Error"]
+let palette: [UInt32] = [0x79aafb, 0x2cc8fe, 0x31ebcb, 0xc3a3ff, 0xffac63, 0xe6ca73, 0xff657a]
+func color(_ hex: UInt32, _ alpha: Double = 1) -> NSColor {
+    NSColor(srgbRed: CGFloat(hex >> 16) / 255, green: CGFloat((hex >> 8) & 255) / 255,
+            blue: CGFloat(hex & 255) / 255, alpha: alpha)
+}
+
+final class Frame {
+    private var pixels = [UInt16](repeating: 0, count: 480*480)
+    private var rgba = [UInt32](repeating: 0, count: 480*480)
+    func draw(_ state: Int, _ ms: UInt32, _ energy: UInt32) -> CGImage {
+        face_draw(&pixels, states[state], ms, energy, codol_kws_count())
+        for i in pixels.indices {
+            let p = UInt32(pixels[i])
+            let r = ((p >> 11) * 255) / 31
+            let g = (((p >> 5) & 63) * 255) / 63
+            let b = ((p & 31) * 255) / 31
+            rgba[i] = 0xff000000 | (b << 16) | (g << 8) | r
+        }
+        let bytes = rgba.withUnsafeBytes { Data($0) }
+        let provider = CGDataProvider(data: bytes as CFData)!
+        return CGImage(width: 480, height: 480, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 1920,
+                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)!
+    }
+}
+
+func wav(_ pcm: Data) -> Data {
+    var out = Data()
+    func put<T: FixedWidthInteger>(_ x: T) {
+        var value = x.littleEndian
+        withUnsafeBytes(of: &value) { out.append(contentsOf: $0) }
+    }
+    out.append(contentsOf: "RIFF".utf8)
+    put(UInt32(36 + pcm.count))
+    out.append(contentsOf: "WAVEfmt ".utf8)
+    put(UInt32(16)); put(UInt16(1)); put(UInt16(1)); put(UInt32(16000))
+    put(UInt32(32000)); put(UInt16(2)); put(UInt16(16))
+    out.append(contentsOf: "data".utf8)
+    put(UInt32(pcm.count)); out.append(pcm)
+    return out
+}
+
+enum Problem: Error { case input, output }
+final class Capture {
+    private let lock = NSLock()
+    private var pcm = Data()
+    private var energy: UInt32 = 0
+    private var invalid = false
+    private let converter: AVAudioConverter
+    private let target: AVAudioFormat
+    init(_ input: AVAudioFormat) throws {
+        guard input.sampleRate > 0, input.channelCount > 0,
+              let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: false),
+              let conv = AVAudioConverter(from: input, to: format) else { throw Problem.input }
+        target = format
+        converter = conv
+    }
+    func accept(_ buffer: AVAudioPCMBuffer) {
+        let n = ceil(Double(buffer.frameLength) * 16000 / buffer.format.sampleRate) + 32
+        guard let converted = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: AVAudioFrameCount(n)) else { return }
+        var sent = false
+        var error: NSError?
+        let status = converter.convert(to: converted, error: &error) { _, flag in
+            if sent { flag.pointee = .noDataNow; return nil }
+            sent = true; flag.pointee = .haveData; return buffer
+        }
+        lock.lock(); defer { lock.unlock() }
+        guard status != .error, let samples = converted.int16ChannelData?[0] else { invalid = true; return }
+        let frames = min(Int(converted.frameLength), (256000 - pcm.count) / 2)
+        guard frames > 0 else { return }
+        var total = 0.0
+        for i in 0..<frames { total += Double(samples[i]) * Double(samples[i]) }
+        energy = UInt32(min(100, sqrt(total / Double(frames)) / 65))
+        pcm.append(UnsafeRawPointer(samples).assumingMemoryBound(to: UInt8.self), count: 2 * frames)
+    }
+    func snapshot() -> (Data, UInt32, Bool) {
+        lock.lock(); defer { lock.unlock() }
+        return (pcm, energy, invalid)
+    }
+}
+
+// Only a user-confirmed POST to the companion process on this Mac is allowed.
+final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+func makeRequest(_ pcm: Data, _ token: String, _ port: Int) -> URLRequest? {
+    guard (8000...256000).contains(pcm.count), pcm.count % 2 == 0,
+          (1...65535).contains(port), token.range(of: #"^[a-zA-Z0-9._~-]{32,128}$"#, options: .regularExpression) != nil,
+          !token.contains("\n"), !token.contains("\r"),
+          let url = URL(string: "http://127.0.0.1:\(port)/voice") else { return nil }
+    var req = URLRequest(url: url, timeoutInterval: 35)
+    req.httpMethod = "POST"
+    req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+    req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+    req.setValue(String(pcm.count), forHTTPHeaderField: "Content-Length")
+    req.httpBody = pcm
+    return req
+}
+func validReply(_ d: Data, _ r: HTTPURLResponse) -> Bool {
+    r.statusCode == 200 && r.mimeType == "application/octet-stream" &&
+    (2...640000).contains(d.count) && d.count % 2 == 0 &&
+    r.value(forHTTPHeaderField: "Content-Length") == String(d.count)
+}
+
+func segment(_ data: Data, flush: Bool) -> [Int16] {
+    var output = [Int16](repeating: 0, count: 128000)
+    let n = data.withUnsafeBytes { src in
+        codol_segment(src.baseAddress, src.count, &output, 128000, flush)
+    }
+    return Array(output.prefix(n))
+}
+
+func verify() throws {
+    let source = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
+    let capture = try Capture(source)
+    let signal = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 4800)!
+    signal.frameLength = 4800
+    for i in 0..<4800 { signal.floatChannelData![0][i] = sin(Float(i) * 0.052) * 0.12 }
+    for _ in 0..<5 { capture.accept(signal) }
+    let (data, level, failed) = capture.snapshot()
+    precondition(!failed && level > 0 && (15000...16000).contains(data.count))
+    let clip = wav(data)
+    precondition(clip.count == data.count + 44 && clip.suffix(data.count) == data)
+    let dummy = String(repeating: "x", count: 32)
+    let req = makeRequest(data, dummy, 8787)!
+    precondition(req.url!.host == "127.0.0.1" && req.httpBody == data)
+    precondition(makeRequest(Data(), dummy, 8787) == nil && makeRequest(data, dummy, 0) == nil)
+    let response = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil,
+               headerFields: ["Content-Type":"application/octet-stream","Content-Length":String(data.count)])!
+    precondition(validReply(data, response) && !validReply(data + Data([1]), response))
+    for _ in 0..<90 { capture.accept(signal) }
+    precondition(capture.snapshot().0.count == 256000)
+    precondition(segment(Data(count: 64000), flush:true).isEmpty)
+    var changing = Data(count: 6400)
+    for i in 0..<16000 {
+        let t = Double(i)/16000
+        var sample = Int16(7000*sin(6.2831853*(150*t+1150*t*t))).littleEndian
+        withUnsafeBytes(of: &sample) { changing.append(contentsOf:$0) }
+    }
+    precondition(segment(changing, flush: false).isEmpty)
+    let example = segment(changing, flush:true)
+    precondition((4800...32000).contains(example.count))
+    for _ in 0..<3 { precondition(codol_kws_train(example,example.count)) }
+    var score: Float = 0
+    precondition(codol_kws_match(example,example.count,&score) && score > 0.99)
+    codol_kws_clear()
+    precondition(codol_kws_count() == 0)
+    let frame = Frame()
+    let pictures = states.indices.map { frame.draw($0, 1700, 55).dataProvider!.data! as Data }
+    precondition(Set(pictures).count == 7 && pictures[1] != frame.draw(1, 2830, 0).dataProvider!.data! as Data)
+    print("Còdol OK · 7 expresiones, parpadeo, PCM a 16 kHz, límite de 8 s, VAD, tres tomas, coincidencia, borrado, WAV y contrato del relay. Sin micrófono ni red.")
+}
+
+final class FaceView: NSView {
+    let frameSource = Frame()
+    var state = 1
+    var energy: UInt32 = 0
+    var onClick: (() -> Void)?
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    override func mouseDown(with event: NSEvent) { onClick?() }
+    override func draw(_ dirtyRect: NSRect) {
+        let clock = UInt32(truncatingIfNeeded: UInt64(ProcessInfo.processInfo.systemUptime * 1000))
+        let image = frameSource.draw(state, clock, energy)
+        let circle = bounds.insetBy(dx: 25, dy: 25)
+        let ctx = NSGraphicsContext.current!.cgContext
+        let accent = color(palette[state])
+        ctx.saveGState()
+        ctx.setShadow(offset: .zero, blur: 20, color: color(palette[state], 0.30).cgColor)
+        ctx.setFillColor(color(0x040a14).cgColor)
+        ctx.fillEllipse(in: circle.insetBy(dx: -6, dy: -6))
+        ctx.restoreGState()
+        ctx.setStrokeColor(accent.withAlphaComponent(0.65).cgColor)
+        ctx.setLineWidth(1.25)
+        ctx.strokeEllipse(in: circle.insetBy(dx: -6, dy: -6))
+        ctx.addEllipse(in: circle); ctx.clip()
+        ctx.draw(image, in: circle)
+    }
+}
+
+final class Pill: NSButton {
+    var accent: UInt32? { didSet { needsDisplay = true } }
+    override func resetCursorRects() {
+        if isEnabled { addCursorRect(bounds, cursor: .pointingHand) }
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        let radius = bounds.height / 2
+        let shape = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
+        let base = color(accent ?? 0x20324a)
+        base.withAlphaComponent(isHighlighted ? 0.75 : (isEnabled ? 1 : 0.45)).setFill()
+        shape.fill()
+        let ink = color(accent == nil ? 0xe9f3ff : 0x071627, isEnabled ? 1 : 0.42)
+        let text = NSAttributedString(string: title, attributes: [
+            .font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: ink])
+        text.draw(at: NSPoint(x: (bounds.width - text.size().width)/2, y: (bounds.height - text.size().height)/2))
+    }
+}
+
+func chime() -> Data {
+    var pcm = Data()
+    for note in [523.25, 659.25, 783.99] {
+        for i in 0..<3840 {
+            let t = Double(i) / 16000
+            let env = min(1.0, t * 80) * exp(-12*t) * min(1, (0.24-t)*50)
+            var v = Int16(4600 * sin(t*2*Double.pi*note) * env).littleEndian
+            withUnsafeBytes(of: &v) { pcm.append(contentsOf: $0) }
+        }
+    }
+    return pcm
+}
+
+enum Mode { case echo, learn, match }
+let failures = [
+    ("Micrófono bloqueado", "Concede acceso en Privacidad y seguridad."),
+    ("Silencio", "Sin actividad de voz durante la captura."),
+    ("Frase muy larga", "La activación admite hasta dos segundos."),
+    ("Toma rechazada", "Repite la frase sin ruido o saturación."),
+    ("Sin coincidencia", "La frase no alcanza el umbral de similitud."),
+    ("Sin conexión", "El servidor local no responde."),
+    ("Límite de consultas", "El servidor ha rechazado la petición por cuota."),
+    ("Tiempo agotado", "El proveedor no respondió a tiempo."),
+    ("Audio inválido", "Respuesta vacía o con formato incorrecto.")
+]
+
+final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private var window: NSWindow!
+    private let face = FaceView(frame: NSRect(x: 55, y: 231, width: 350, height: 350))
+    private let status = NSTextField(labelWithString: "")
+    private let detail = NSTextField(labelWithString: "")
+    private let privacy = NSTextField(labelWithString: "")
+    private let record = Pill(), replay = Pill(), erase = Pill(), send = Pill(), tone = Pill()
+    private let learn = Pill(), match = Pill(), reset = Pill()
+    private let mood = NSPopUpButton(), fault = NSPopUpButton()
+    private let takes = NSTextField(labelWithString: "")
+    private var mode = Mode.echo
+    private var engine: AVAudioEngine?
+    private var capture: Capture?
+    private var player: AVAudioPlayer?
+    private var clip = Data()
+    private var timer: Timer?
+    private var waiting = false
+    private var request: URLSessionDataTask?
+    private var began = Date()
+    private var clicked = 1
+    private let token = ProcessInfo.processInfo.environment["CODOL_TOKEN"] ?? ""
+    private let port = Int(ProcessInfo.processInfo.environment["CODOL_PORT"] ?? "8787") ?? 0
+    private var idle: Bool { engine == nil && player == nil && !waiting && request == nil }
+
+    func applicationDidFinishLaunching(_ note: Notification) {
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 742, height: 650),
+                          styleMask: [.titled,.closable,.miniaturizable,.fullSizeContentView],
+                          backing: .buffered, defer: false)
+        window.title = "Còdol"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = color(0x0b1626)
+        window.delegate = self
+        let page = window.contentView!
+        func label(_ field: NSTextField, _ rect: NSRect, _ size: CGFloat, _ weight: NSFont.Weight,
+                   _ paint: UInt32, _ align: NSTextAlignment = .center) {
+            field.frame = rect; field.font = NSFont.systemFont(ofSize: size, weight: weight)
+            field.textColor = color(paint); field.alignment = align
+            field.maximumNumberOfLines = 2; field.lineBreakMode = .byWordWrapping
+            page.addSubview(field)
+        }
+        label(NSTextField(labelWithString: "Còdol"), NSRect(x: 30,y: 574,width: 152,height: 38), 29, .bold, 0xf3f8ff, .left)
+        label(privacy, NSRect(x: 180,y: 581,width: 250,height: 19), 13,.semibold,0x68e4d3,.right)
+        page.addSubview(face)
+        face.onClick = { [weak self] in self?.nextState() }
+        face.setAccessibilityLabel("Cambiar expresión de prueba")
+        label(status, NSRect(x: 10,y: 207,width: 440,height: 29), 22,.semibold,0xf3f8ff)
+        label(detail, NSRect(x: 14,y: 163,width: 432,height: 40), 14,.regular,0xb6cadd)
+        func control(_ button: Pill, _ title: String, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ action: Selector) {
+            button.frame = NSRect(x:x,y:y,width:w,height:43)
+            button.isBordered = false; button.setButtonType(.momentaryPushIn)
+            button.title = title; button.target = self; button.action = action
+            page.addSubview(button)
+        }
+        control(record,"Grabar mi voz",30,115,192,#selector(mic))
+        control(replay,"Reproducir",232,115,198,#selector(repeatClip))
+        control(tone,"Probar audio",30,61,126,#selector(testSound))
+        control(erase,"Borrar",166,61,85,#selector(clear))
+        control(send,"Enviar a la IA…",261,61,169,#selector(ask))
+        let help = NSTextField(labelWithString: "Toca la cara para recorrer las 7 expresiones")
+        label(help,NSRect(x: 10,y: 19,width: 440,height: 22),13,.regular,0x92abc5)
+        let sidebar = NSView(frame: NSRect(x:460, y:0, width:282, height:650))
+        sidebar.wantsLayer = true; sidebar.layer?.backgroundColor = color(0x101f33).cgColor
+        page.addSubview(sidebar)
+        func caption(_ text: String, y: CGFloat, heading: Bool = false) {
+            label(NSTextField(labelWithString:text), NSRect(x:482,y:y,width:240,height:heading ? 28 : 42),
+                  heading ? 18 : 13,heading ? .semibold : .regular,heading ? 0xf3f8ff : 0xb6cadd,.left)
+        }
+        caption("Frase de activación",y:578,heading:true)
+        caption("Repite «Hola, Còdol» tres veces.\nGraba una toma con cada clic.",y:531)
+        label(takes, NSRect(x:482,y:501,width:238,height:25),15,.semibold,0x68e4d3,.left)
+        control(learn,"Grabar toma 1",482,444,238,#selector(trainMode))
+        control(match,"Probar frase",482,392,139,#selector(matchMode))
+        control(reset,"Borrar",630,392,90,#selector(forget))
+        reset.toolTip = "Borra solo el perfil de activación."
+        erase.toolTip = "Borra la última grabación de voz."
+        caption("Las tomas se procesan en el Mac.\nEl perfil se borra al salir.",y:335)
+        let separator = NSBox(frame:NSRect(x:482,y:322,width:238,height:1))
+        separator.boxType = .separator; page.addSubview(separator)
+        caption("Simulaciones",y:276,heading:true)
+        caption("Cambia la expresión o prueba un\nfallo sin grabar ni usar la red.",y:229)
+        for (box, y, options, action) in [
+            (mood, 184, ["Elegir expresión"] + titles, #selector(pickMood)),
+            (fault, 138, ["Simular error"] + failures.map { $0.0 }, #selector(pickFault))] {
+            box.frame = NSRect(x:480, y:y, width:242, height:34)
+            box.addItems(withTitles:options); box.target = self; box.action = action
+            box.controlSize = .large; page.addSubview(box)
+        }
+        caption("La voz se queda aquí salvo que\nconfirmes un envío a la IA.",y:65)
+        label(NSTextField(labelWithString:"BAUBER    /    SIMULADOR MAC"),NSRect(x:482,y:18,width:238,height:22),
+              11,.semibold,0x92abc5,.left)
+        update(1,"Hola, soy Còdol","Graba una frase y escucha tu voz en este Mac.")
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in self?.tick() }
+        let menu = NSMenu(), appItem = NSMenuItem(), submenu = NSMenu()
+        submenu.addItem(withTitle: "Cerrar Còdol", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = submenu; menu.addItem(appItem); NSApp.mainMenu = menu
+        if CommandLine.arguments.contains("--preview") {
+            window.setFrameOrigin(NSPoint(x:-30000,y:-30000))
+            window.orderBack(nil)
+            page.layoutSubtreeIfNeeded(); page.display()
+            let shot = page.bitmapImageRepForCachingDisplay(in:page.bounds)!
+            page.cacheDisplay(in:page.bounds,to:shot)
+            try! shot.representation(using:.png,properties:[:])!.write(to:Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("preview.png"))
+            for i in states.indices {
+                mood.selectItem(at:i+1); pickMood(); precondition(face.state == i)
+            }
+            for i in failures.indices {
+                fault.selectItem(at:i+1); pickFault(); precondition(face.state == 6)
+            }
+            precondition(engine == nil && player == nil && request == nil && !waiting && clip.isEmpty)
+            print("Interfaz comprobada · 7 expresiones y 9 errores. Vista en build/preview.png.")
+            NSApp.terminate(nil)
+            return
+        }
+        window.center(); window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func update(_ state: Int, _ title: String, _ line: String) {
+        face.state = state; face.energy = 0; face.needsDisplay = true
+        status.stringValue = title; detail.stringValue = line
+        privacy.stringValue = engine != nil ? "●  Micrófono activo" : (request != nil ? "●  Consulta en red" : "●  Micrófono apagado")
+        privacy.textColor = color(engine != nil ? 0xff8292 : request != nil ? 0xc3a3ff : 0x68e4d3)
+        record.isEnabled = !waiting
+        record.title = idle ? "Grabar mi voz" : waiting ? "Permiso…" : request != nil ? "Cancelar espera" : "Detener"
+        record.accent = idle ? 0x60e5d6 : 0xff8696
+        replay.isEnabled = idle && !clip.isEmpty
+        tone.isEnabled = idle; erase.isEnabled = replay.isEnabled
+        send.isEnabled = replay.isEnabled
+        let n = Int(codol_kws_count())
+        takes.stringValue = String(repeating:"●  ",count:n) + String(repeating:"○  ",count:3-n) + "   " + String(n) + " de 3 tomas"
+        learn.title = n == 3 ? "Perfil listo" : "Grabar toma " + String(n + 1)
+        learn.accent = n == 3 ? nil : 0x9fe0ff
+        learn.isEnabled = idle && n < 3
+        match.isEnabled = idle && n == 3
+        reset.isEnabled = idle && n > 0
+        mood.isEnabled = idle; fault.isEnabled = idle
+        mood.selectItem(at:0); fault.selectItem(at:0)
+        if engine != nil && mode != .echo { record.title = "Terminar toma" }
+    }
+    private func nextState() {
+        guard idle else { return }
+        clicked = (clicked + 1) % states.count
+        update(clicked, titles[clicked], "Prueba visual · Expresión \(clicked+1) de 7")
+    }
+    @objc private func pickMood() {
+        let index = mood.indexOfSelectedItem - 1
+        guard idle && titles.indices.contains(index) else { return }
+        clicked = index-1
+        nextState()
+    }
+    @objc private func pickFault() {
+        let index = fault.indexOfSelectedItem - 1
+        guard idle && failures.indices.contains(index) else { return }
+        let item = failures[index]
+        update(6,item.0,"Simulación · " + item.1)
+    }
+    @objc private func trainMode() {
+        guard idle && codol_kws_count() < 3 else { return }
+        start(.learn)
+    }
+    @objc private func matchMode() {
+        guard idle && codol_kws_count() == 3 else { return }
+        start(.match)
+    }
+    @objc private func forget() {
+        guard idle else { return }
+        codol_kws_clear()
+        update(1,"Perfil borrado","Puedes aprender otra frase de activación.")
+    }
+    private func evaluate(_ data: Data) {
+        let spoken = segment(data,flush:true)
+        guard !spoken.isEmpty else { update(6,"Sin voz detectable","Prueba otra vez cerca del micrófono."); return }
+        guard (4800...32000).contains(spoken.count) else {
+            update(6,"Duración fuera de rango","Di la frase en un tiempo de 0,3 a 2 segundos.")
+            return
+        }
+        if mode == .learn {
+            guard codol_kws_train(spoken,spoken.count) else {
+                update(6,"Toma rechazada","Repite la frase sin ruido ni saturación.")
+                return
+            }
+            let n = Int(codol_kws_count())
+            if n == 3 { update(1,"Perfil listo","Pulsa Probar frase y di «Hola, Còdol» otra vez.") }
+            else { update(5,"Toma " + String(n) + " guardada","Graba otra toma de la misma frase cuando quieras.") }
+        } else {
+            var score:Float = 0
+            let hit = codol_kws_match(spoken,spoken.count,&score)
+            update(hit ? 1 : 6, hit ? "¡Te he oído!" : "Sin coincidencia",
+                   String(format:"Similitud %.3f  ·  Umbral %.2f",score,CODOL_KWS_THRESHOLD))
+        }
+    }
+    private func tick() {
+        if let source = capture {
+            let (data, level, failed) = source.snapshot()
+            if mode != .echo && (!segment(data,flush:false).isEmpty || Date().timeIntervalSince(began) > 5.0) {
+                finishRecording(); return
+            }
+            if failed || data.count >= 256000 || Date().timeIntervalSince(began) > 8.0 { finishRecording(); return }
+            face.energy = level
+            if mode != .echo { return }
+            detail.stringValue = String(format: "%.1f / 8 s  ·  Pulsa Detener para escuchar tu frase.",Double(data.count)/32000)
+        } else if let p = player {
+            if !p.isPlaying { endPlayback(); return }
+            p.updateMeters()
+            face.energy = UInt32(max(0,min(100, (p.averagePower(forChannel: 0) + 60)*2)))
+        }
+        if window.isVisible && !window.isMiniaturized { face.needsDisplay = true }
+    }
+    @objc private func mic() {
+        if let task = request {
+            request = nil; task.cancel()
+            update(1,"Espera cancelada","La grabación ya pudo salir del Mac.")
+        } else if player != nil { endPlayback() }
+        else if engine != nil { finishRecording() }
+        else if idle { start(.echo) }
+    }
+    private func start(_ selected: Mode) {
+            mode = selected
+            waiting = true
+            update(1,"Permiso de micrófono","La grabación dura como máximo ocho segundos.")
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] ok in
+                DispatchQueue.main.async {
+                    guard let self, self.waiting else { return }
+                    self.waiting = false
+                    if ok { self.beginRecording() }
+                    else { self.update(6,"Micrófono bloqueado","Revisa Ajustes del Sistema → Privacidad y seguridad → Micrófono.") }
+                }
+            }
+    }
+    private func beginRecording() {
+        let e = AVAudioEngine()
+        let input = e.inputNode
+        let format = input.outputFormat(forBus:0)
+        var tapped = false
+        do {
+            let c = try Capture(format)
+            #if compiler(>=6.4)
+            if #available(macOS 27.0, *) {
+                try input.installAudioTap(onBus:0,bufferSize:AVAudioFrameCount(format.sampleRate * 0.12),format:format) { b,_ in
+                    c.accept(AVAudioPCMBuffer(copying:b))
+                }
+            } else {
+                input.installTap(onBus:0,bufferSize:1024,format:format) { b,_ in c.accept(b) }
+            }
+            #else
+            input.installTap(onBus:0,bufferSize:1024,format:format) { b,_ in c.accept(b) }
+            #endif
+            tapped = true
+            e.prepare(); try e.start()
+            if mode == .echo { clip = Data() }
+            engine = e; capture = c; began = Date()
+            if mode == .echo { update(2,"Grabando en este Mac","Máximo ocho segundos.") }
+            else { update(mode == .learn ? 5 : 2,"Di «Hola, Còdol»","La toma termina al detectar una pausa o a los cinco segundos.") }
+        } catch {
+            if tapped { input.removeTap(onBus:0) }
+            e.stop()
+            update(6,"No puedo grabar","Comprueba el dispositivo de entrada de sonido.")
+        }
+    }
+    private func stopInput() {
+        engine?.inputNode.removeTap(onBus:0)
+        engine?.stop(); engine = nil
+    }
+    private func finishRecording() {
+        stopInput()
+        let result = capture?.snapshot()
+        capture = nil
+        guard let (audio,_,failed) = result, !failed, audio.count >= 8000 else {
+            update(6,"Sin audio suficiente","Comprueba el micrófono y graba al menos un segundo.")
+            return
+        }
+        if mode != .echo { evaluate(audio); return }
+        clip = audio
+        play(clip, name:"Tu voz", line:"Reproducción local · El micrófono está apagado.")
+    }
+    @objc private func repeatClip() {
+        if idle && !clip.isEmpty { play(clip, name:"Tu voz", line:"Reproducción local de tu última frase.") }
+    }
+    @objc private func clear() {
+        guard idle else { return }
+        clip = Data()
+        update(0,"Grabación borrada","Puedes volver a grabar cuando quieras.")
+    }
+    @objc private func testSound() {
+        if idle { play(chime(), name:"Prueba de sonido", line:"Tres notas generadas en este Mac.") }
+    }
+    private func play(_ pcm: Data, name: String, line: String) {
+        do {
+            let p = try AVAudioPlayer(data:wav(pcm), fileTypeHint: AVFileType.wav.rawValue)
+            p.isMeteringEnabled = true
+            guard p.prepareToPlay(), p.play() else { throw Problem.output }
+            player = p
+            update(4,name,line)
+        } catch { update(6,"Salida de audio no disponible","Comprueba el dispositivo de salida del Mac.") }
+    }
+    private func endPlayback() {
+        player?.stop(); player = nil
+        update(1,clip.isEmpty ? "Listo" : "Tu frase está en memoria",
+               clip.isEmpty ? "Puedes grabar o probar otra expresión." : "Reprodúcela, bórrala o elige si quieres enviarla a la IA.")
+    }
+    @objc private func ask() {
+        guard idle, !clip.isEmpty else { return }
+        guard let req = makeRequest(clip,token,port) else {
+            update(1,"Modo local","Configura CODOL_TOKEN y el servidor según README.md. Tu voz sigue aquí.")
+            return
+        }
+        let confirm = NSAlert()
+        confirm.messageText = "¿Enviar esta grabación a OpenAI?"
+        confirm.informativeText = "El servidor local enviará tu frase a OpenAI. La respuesta será voz generada por IA. Puede consumir crédito de API."
+        confirm.addButton(withTitle:"Cancelar")
+        confirm.addButton(withTitle:"Enviar una vez")
+        guard confirm.runModal() == .alertSecondButtonReturn else { return }
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
+        config.urlCache = nil; config.httpCookieStorage = nil
+        config.timeoutIntervalForResource = 35
+        let session = URLSession(configuration:config, delegate:NoRedirect(), delegateQueue:nil)
+        let id = UUID()
+        currentID = id
+        let task = session.dataTask(with:req) { [weak self] bytes, reply, _ in
+            DispatchQueue.main.async {
+                guard let self, self.request != nil, self.currentID == id else { return }
+                self.request = nil
+                guard let bytes, let http = reply as? HTTPURLResponse, validReply(bytes,http) else {
+                    self.update(6,"Sin respuesta de IA","Comprueba el servidor y su configuración. Puedes reproducir tu voz.")
+                    return
+                }
+                self.play(bytes, name:"Respuesta de IA", line:"Voz generada por inteligencia artificial.")
+            }
+        }
+        request = task
+        update(3,"Consultando a la IA","La petición se ha enviado al servidor local.")
+        task.resume(); session.finishTasksAndInvalidate()
+    }
+    private var currentID = UUID()
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationWillTerminate(_ note: Notification) {
+        timer?.invalidate(); waiting = false; request?.cancel(); request = nil
+        stopInput(); capture = nil; player?.stop(); clip = Data(); codol_kws_clear()
+    }
+}
+
+func writeIcon(_ source: String, _ path: String) throws {
+    let sourceURL = URL(fileURLWithPath: source)
+    guard let file = CGImageSourceCreateWithURL(sourceURL as CFURL, nil),
+          let image = CGImageSourceCreateImageAtIndex(file,0,nil) else { throw Problem.input }
+    func length(_ n: Int) -> Data {
+        var big = UInt32(n).bigEndian
+        return withUnsafeBytes(of: &big) { Data($0) }
+    }
+    var body = Data()
+    for (size,normal,retina) in [(16,"icp4","ic11"), (32,"icp5","ic12"), (128,"ic07","ic13"),
+                                  (256,"ic08","ic14"), (512,"ic09","ic10")] {
+        for scale in [1,2] {
+            let px = size * scale
+            let side = CGFloat(px)
+            guard let context = CGContext(data:nil,width:px,height:px,bitsPerComponent:8,bytesPerRow:4*px,
+                           space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { throw Problem.output }
+            let rect = CGRect(x:0,y:0,width:side,height:side).insetBy(dx:0.045*side,dy:0.045*side)
+            context.setFillColor(color(0x193855).cgColor)
+            context.fillEllipse(in:rect)
+            let faceRect = rect.insetBy(dx:side*0.022,dy:side*0.022)
+            context.addEllipse(in:faceRect); context.clip()
+            context.interpolationQuality = .high
+            context.draw(image,in:faceRect)
+            let bytes = NSMutableData()
+            guard let result = context.makeImage(),
+                  let destination = CGImageDestinationCreateWithData(bytes,"public.png" as CFString,1,nil)
+            else { throw Problem.output }
+            CGImageDestinationAddImage(destination,result,nil)
+            if !CGImageDestinationFinalize(destination) { throw Problem.output }
+            body.append(contentsOf:(scale == 1 ? normal : retina).utf8)
+            body.append(length(8+bytes.length)); body.append(bytes as Data)
+        }
+    }
+    try (Data("icns".utf8) + length(8+body.count) + body).write(to:URL(fileURLWithPath:path))
+}
+
+if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--icon" {
+    try writeIcon(CommandLine.arguments[2],CommandLine.arguments[3])
+} else if CommandLine.arguments.contains("--test") {
+    try verify()
+} else {
+    let app = NSApplication.shared
+    let preview = Preview()
+    app.setActivationPolicy(CommandLine.arguments.contains("--preview") ? .accessory : .regular)
+    app.delegate = preview
+    app.run()
+}

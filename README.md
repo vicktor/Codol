@@ -1,6 +1,18 @@
-# Còdol · A2
+# Còdol
 
 Prototipo de asistente de voz con ESP32-S3, pantalla circular táctil y un perfil de activación entrenable en el propio dispositivo. En el reverso de la placa figura **bauber.xyz 2027**.
+
+## Probar Còdol hoy
+
+| Para qué | Primer paso |
+|---|---|
+| Probar en Mac, sin placa | [Simulador de macOS](prototipo/mac/). Desde la raíz, ejecuta `./prototipo/mac/Abrir.command`. Haz clic en la cara, prueba tu voz o ensaya «Hola, Còdol». |
+| Probar en una unidad montada | [Waveshare 1.85C-BOX Rev 2.0](prototipo/README.md). Programa su firmware específico después de confirmar la versión. |
+| Revisar la placa propia | [Arquitectura de la A2](A2/ARQUITECTURA.md) y [colocación para JLCPCB](A2/JLCPCB/Codol_A2_JLCPCB_Placement_Review.pdf). |
+
+El simulador usa las mismas rutinas de dibujo, detección de voz y comparación de frases que el ESP32. El audio se procesa en el Mac de forma predeterminada. El [servidor de IA](relay/README.md) es opcional. Para descargar el proyecto completo, usa el [ZIP de la rama principal](https://github.com/vicktor/Codol/archive/refs/heads/main.zip).
+
+## Placa A2
 
 **Revisión para presupuesto y pruebas de banco.** Mantener JP1 y JP2 abiertos. Usar un simulador de batería y una fuente limitada según el [protocolo eléctrico](A2/potencia/BANCO.md). Aún hay que validar el encaje del flex, el cargador y el pack. No conectar la LiPo real ni encargar una serie.
 

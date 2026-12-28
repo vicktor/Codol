@@ -1,5 +1,12 @@
 name: Còdol A2
-on: [push, workflow_dispatch]
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'A2/**'
+      - 'firmware/**'
+      - 'relay/**'
+      - '.github/workflows/firmware.yml'
 permissions:
   contents: read
 jobs:

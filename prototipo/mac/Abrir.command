@@ -1,0 +1,47 @@
+#!/bin/sh
+set -eu
+umask 022
+token="${CODOL_TOKEN-}"
+unset CODOL_TOKEN OPENAI_API_KEY
+cd "$(dirname "$0")"
+case "${1-}" in
+  ""|--test|--preview|--build) ;;
+  *) echo 'Ejecuta ./Abrir.command, ./Abrir.command --build, ./Abrir.command --test o ./Abrir.command --preview' >&2; exit 2 ;;
+esac
+build="$PWD/build"
+app="$build/Codol.app"
+exe="$app/Contents/MacOS/Codol"
+fw="../../firmware/main"
+mkdir -p "$build"
+chmod 755 "$build"
+export MACOSX_DEPLOYMENT_TARGET=13.0
+for file in Abrir.command Info.plist main.swift Bridge.* ../../firmware/graficos/hola.png "$fw"/face.[ch] "$fw"/kws.[ch] "$fw"/vad.[ch]; do
+    if [ ! -x "$exe" ] || [ "$file" -nt "$exe" ] || [ "${1-}" = '--test' ]; then
+        echo 'Preparando Còdol para Mac…'
+        temp="$(mktemp -d "$build/tmp.XXXXXXXX")"
+        trap 'rm -rf "$temp"' EXIT
+        mkdir -p "$temp/Codol.app/Contents/MacOS"
+        cp Info.plist "$temp/Codol.app/Contents/Info.plist"
+        for name in face kws vad; do
+            xcrun clang -O2 -Wall -Wextra -std=c11 -c "$fw/$name.c" -o "$temp/$name.o"
+        done
+        xcrun clang -O2 -Wall -Wextra -std=c11 -c Bridge.c -o "$temp/Bridge.o"
+        xcrun swiftc -target "$(uname -m)-apple-macosx13.0" -swift-version 5 -O -module-cache-path "$build/Modules" \
+            -import-objc-header Bridge.h main.swift "$temp"/*.o -o "$temp/Codol.app/Contents/MacOS/Codol"
+        mkdir -p "$temp/Codol.app/Contents/Resources"
+        "$temp/Codol.app/Contents/MacOS/Codol" --icon ../../firmware/graficos/hola.png "$temp/Codol.app/Contents/Resources/Codol.icns"
+        /usr/bin/codesign --force --sign - "$temp/Codol.app" >/dev/null
+        if [ -e "$app" ]; then mv "$app" "$temp/previous.app"; fi
+        mv "$temp/Codol.app" "$app"
+        rm -rf "$temp"
+        trap - EXIT
+        break
+    fi
+done
+case "${1-}" in
+    --build) /usr/bin/codesign --verify --strict "$app"; echo "$app" ;;
+    --test) exec "$exe" --test ;;
+    --preview) exec /usr/bin/open -n -W -g "$app" --args --preview ;;
+    "") if [ -n "$token" ]; then export CODOL_TOKEN="$token"; exec "$exe"; fi
+        exec /usr/bin/open "$app" ;;
+esac

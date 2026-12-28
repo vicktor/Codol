@@ -1,0 +1,7 @@
+#pragma once
+#include "../../firmware/main/face.h"
+#include "../../firmware/main/kws.h"
+
+/* Process the first utterance exactly as the board, keeping Swift away from the
+   2D C buffer in vad_t. The caller owns PCM and decides when to stop. */
+size_t codol_segment(const void *bytes, size_t byte_count, int16_t *out, size_t capacity, bool flush);
