@@ -1,0 +1,395 @@
+/* Còdol. Local, speaker-dependent phrase templates. Single caller, no heap.
+ * Quantized log-mel spectra compared by band-limited dynamic time warping.
+ */
+#include "kws.h"
+#include <math.h>
+#include <string.h>
+
+enum {
+    WINDOW = 400, HOP = 320, FFT = 512, BANDS = 16,
+    MAX_FRAMES = 1 + (CODOL_KWS_MAX_SAMPLES - WINDOW) / HOP,
+    MIN_FRAMES = 8, NORM = 120, UNIT = 2 * NORM * NORM,
+    HEADER = 8, TRAILER = 4
+};
+_Static_assert(MAX_FRAMES < 256, "The format uses a single-byte frame count");
+_Static_assert(HEADER + TRAILER + CODOL_KWS_MAX_TAKES * (1 + BANDS * MAX_FRAMES)
+               == CODOL_KWS_MAX_BLOB, "Update the storage format");
+
+typedef struct {
+    uint8_t frames;
+    int8_t band[MAX_FRAMES][BANDS];
+} phrase_t;
+
+static phrase_t bank[CODOL_KWS_MAX_TAKES];
+static unsigned used;
+
+/* Keep DSP and DP scratch outside the audio task stack. */
+static struct {
+    phrase_t query;
+    float real[FFT], imag[FFT];
+    float energy[MAX_FRAMES];
+    uint32_t path[2][MAX_FRAMES + 1];
+} work;
+
+static struct {
+    float hann[WINDOW], cosine[FFT/2], sine[FFT/2];
+    float fraction[FFT/2 + 1];
+    uint8_t edge[FFT/2 + 1];
+    bool ready;
+} tables;
+
+static void prepare(void)
+{
+    if (tables.ready) return;
+    const float tau = 6.28318530718f;
+    for (int i = 0; i < WINDOW; ++i)
+        tables.hann[i] = 0.5f - 0.5f * cosf(tau * (float)i / (WINDOW - 1));
+    for (int i = 0; i < FFT/2; ++i) {
+        float a = -tau * (float)i / FFT;
+        tables.cosine[i] = cosf(a);
+        tables.sine[i] = sinf(a);
+    }
+    /* Each FFT bin contributes to at most two neighbouring mel triangles. */
+    const float low = logf(1.0f + 100.0f/700.0f);
+    const float high = logf(1.0f + 7000.0f/700.0f);
+    for (int i = 0; i <= FFT/2; ++i) {
+        float hz = (float)i * CODOL_KWS_RATE_HZ / FFT;
+        float pos = (BANDS + 1) * (logf(1.0f + hz/700.0f) - low) / (high - low);
+        if (pos <= 0.0f || pos >= BANDS + 1) {
+            tables.edge[i] = 255;
+        } else {
+            tables.edge[i] = (uint8_t)pos;
+            tables.fraction[i] = pos - tables.edge[i];
+        }
+    }
+    tables.ready = true;
+}
+
+static void fft(void)
+{
+    float *x = work.real, *y = work.imag;
+    /* Input is real, so the imaginary components are all zero at this point. */
+    for (int i = 1, j = 0; i < FFT; ++i) {
+        int bit = FFT/2;
+        while (j & bit) {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+        if (i < j) {
+            float t = x[i];
+            x[i] = x[j];
+            x[j] = t;
+        }
+    }
+    for (int len = 2; len <= FFT; len *= 2) {
+        for (int base = 0; base < FFT; base += len) {
+            for (int j = 0; j < len/2; ++j) {
+                int a = base + j, b = a + len/2, k = j * (FFT/len);
+                float c = tables.cosine[k], s = tables.sine[k];
+                float re = x[b]*c - y[b]*s, im = x[b]*s + y[b]*c;
+                x[b] = x[a] - re;
+                y[b] = y[a] - im;
+                x[a] += re;
+                y[a] += im;
+            }
+        }
+    }
+}
+
+static void spectrum(const int16_t *pcm, size_t start, int8_t *out)
+{
+    float prev = pcm[start ? start - 1 : 0];
+    memset(work.imag, 0, sizeof work.imag);
+    for (int i = 0; i < WINDOW; ++i) {
+        float v = pcm[start + (size_t)i];
+        work.real[i] = (v - 0.96f * prev) * tables.hann[i];
+        prev = v;
+    }
+    memset(work.real + WINDOW, 0, (FFT-WINDOW) * sizeof(float));
+    fft();
+
+    float mel[BANDS] = {0};
+    for (int k = 1; k <= FFT/2; ++k) {
+        int b = tables.edge[k];
+        if (b > BANDS) continue;
+        float p = work.real[k]*work.real[k] + work.imag[k]*work.imag[k];
+        float f = tables.fraction[k];
+        if (b > 0) mel[b-1] += p * (1.0f - f);
+        if (b < BANDS) mel[b] += p * f;
+    }
+    float peak = 0.0f;
+    for (int b = 0; b < BANDS; ++b)
+        if (mel[b] > peak) peak = mel[b];
+    if (peak <= 0.0f) return;
+    float mean = 0.0f;
+    for (int b = 0; b < BANDS; ++b) {
+        /* A relative floor limits sensitivity to noise in very weak bands. */
+        mel[b] = logf(mel[b] / peak + 0.0005f);
+        mean += mel[b];
+    }
+    float sq = 0.0f;
+    for (int b = 0; b < BANDS; ++b) {
+        mel[b] -= mean / BANDS;
+        sq += mel[b] * mel[b];
+    }
+    if (sq < 0.01f) return;
+    float gain = NORM / sqrtf(sq);
+    for (int b = 0; b < BANDS; ++b)
+        out[b] = (int8_t)lroundf(mel[b] * gain);
+}
+
+static bool valid_phrase(const phrase_t *p)
+{
+    if (p->frames < MIN_FRAMES || p->frames > MAX_FRAMES) return false;
+    int active = 0, sum[BANDS] = {0};
+    for (int f = 0; f < p->frames; ++f) {
+        int sq = 0, dc = 0;
+        for (int b = 0; b < BANDS; ++b) {
+            int v = p->band[f][b];
+            sq += v*v;
+            dc += v;
+            sum[b] += v;
+        }
+        if (!sq) continue;  /* short internal pause */
+        if (sq < 118*118 || sq > 122*122 || dc < -8 || dc > 8) return false;
+        ++active;
+    }
+    if (active < MIN_FRAMES) return false;
+    /* Reject essentially stationary spectra, including a sustained test tone. */
+    int32_t energy = 0;
+    for (int b = 0; b < BANDS; ++b) energy += sum[b]*sum[b];
+    return energy < (int32_t)active * active * (NORM * NORM * 95 / 100);
+}
+
+/* Suppress the spectral envelope shared by the whole utterance (microphone,
+ * channel, and voice). Retain some absolute shape to keep vowels distinct.
+ * Do this once per candidate, before DTW or persistence. */
+static bool emphasize_changes(phrase_t *p)
+{
+    if (!valid_phrase(p)) return false;
+    float mean[BANDS] = {0};
+    int active = 0;
+    for (int f = 0; f < p->frames; ++f) {
+        bool nonzero = false;
+        for (int b = 0; b < BANDS; ++b) {
+            mean[b] += p->band[f][b];
+            if (p->band[f][b]) nonzero = true;
+        }
+        active += nonzero;
+    }
+    for (int b = 0; b < BANDS; ++b) mean[b] *= 0.6f / active;
+    for (int f = 0; f < p->frames; ++f) {
+        float v[BANDS], avg = 0.0f, sq = 0.0f;
+        bool nonzero = false;
+        for (int b = 0; b < BANDS; ++b) {
+            if (p->band[f][b]) nonzero = true;
+            v[b] = p->band[f][b] - mean[b];
+            avg += v[b];
+        }
+        if (!nonzero) continue;
+        for (int b = 0; b < BANDS; ++b) {
+            v[b] -= avg / BANDS;
+            sq += v[b]*v[b];
+        }
+        if (sq < 1.0f) return false;
+        float gain = NORM / sqrtf(sq);
+        for (int b = 0; b < BANDS; ++b)
+            p->band[f][b] = (int8_t)lroundf(v[b] * gain);
+    }
+    return valid_phrase(p);
+}
+
+static bool extract(const int16_t *pcm, size_t n)
+{
+    if (!pcm || n < CODOL_KWS_MIN_SAMPLES || n > CODOL_KWS_MAX_SAMPLES)
+        return false;
+    size_t clipped = 0;
+    for (size_t i = 0; i < n; ++i)
+        clipped += pcm[i] >= 32760 || pcm[i] <= -32760;
+    if (clipped * 100 > n) return false;
+
+    const int frames = 1 + (int)(n - WINDOW) / HOP;
+    float peak = 0.0f;
+    for (int f = 0; f < frames; ++f) {
+        int32_t sum = 0;
+        int64_t sq = 0;
+        for (int i = 0; i < WINDOW; ++i) {
+            int32_t v = pcm[f*HOP+i];
+            sum += v;
+            sq += (int64_t)v*v;
+        }
+        int64_t ac = sq - (int64_t)sum*sum/WINDOW;
+        work.energy[f] = (float)ac / WINDOW;
+        if (work.energy[f] > peak) peak = work.energy[f];
+    }
+    if (peak < 64.0f*64.0f) return false;
+    float gate = peak * 0.0025f;
+    int first = 0, last = frames - 1;
+    while (first < last && work.energy[first] < gate) ++first;
+    while (last > first && work.energy[last] < gate) --last;
+    if (last - first + 1 < MIN_FRAMES) return false;
+
+    prepare();
+    memset(&work.query, 0, sizeof work.query);
+    work.query.frames = (uint8_t)(last - first + 1);
+    for (int f = first; f <= last; ++f) {
+        if (work.energy[f] >= gate)
+            spectrum(pcm, (size_t)f*HOP, work.query.band[f-first]);
+    }
+    return emphasize_changes(&work.query);
+}
+
+static uint32_t distance(const int8_t *x, const int8_t *y)
+{
+    uint32_t d = 0;
+    for (int i = 0; i < BANDS; ++i) {
+        int diff = x[i] - y[i];
+        d += (uint32_t)(diff*diff);
+    }
+    return d;
+}
+
+static float similarity(const phrase_t *p, const phrase_t *q)
+{
+    const int m = p->frames, n = q->frames;
+    if (3*m > 5*n || 3*n > 5*m) return 0.0f;
+    /* Local squared distances approximate 2*NORM^2*(1-cosine).
+     * Diagonal steps count twice to normalize by a fixed m+n path length.
+     */
+    const uint32_t inf = UINT32_MAX / 4, extra = UNIT / 25;
+    uint32_t *prev = work.path[0], *curr = work.path[1];
+    prev[0] = 0;
+    for (int j = 1; j <= n; ++j) prev[j] = inf;
+    const int width = 2 + n * 18 / 100;
+    for (int i = 1; i <= m; ++i) {
+        int center = (i*n + m/2)/m;
+        for (int j = 0; j <= n; ++j) curr[j] = inf;
+        for (int j = 1; j <= n; ++j) {
+            if (j < center - width || j > center + width) continue;
+            uint32_t d = distance(p->band[i-1], q->band[j-1]);
+            uint32_t diag = prev[j-1] + 2*d;
+            uint32_t side = (prev[j] < curr[j-1] ? prev[j] : curr[j-1]) + d + extra;
+            curr[j] = diag < side ? diag : side;
+        }
+        uint32_t *swap = prev;
+        prev = curr;
+        curr = swap;
+    }
+    float value = 1.0f - (float)prev[n] / (float)(UNIT*(m+n));
+    return value > 0.0f ? value : 0.0f;
+}
+
+bool codol_kws_train(const int16_t *pcm, size_t n)
+{
+    if (used == CODOL_KWS_MAX_TAKES) return false;
+    bool ok = extract(pcm, n);
+    if (ok) bank[used++] = work.query;
+    memset(&work, 0, sizeof work);
+    return ok;
+}
+
+bool codol_kws_match(const int16_t *pcm, size_t n, float *score)
+{
+    float best = 0.0f;
+    bool valid = used && extract(pcm, n);
+    if (valid) {
+        for (unsigned i = 0; i < used; ++i) {
+            float value = similarity(&work.query, &bank[i]);
+            if (value > best) best = value;
+        }
+    }
+    memset(&work, 0, sizeof work);
+    if (score) *score = best;
+    return valid && best >= CODOL_KWS_THRESHOLD;
+}
+
+int codol_kws_count(void)
+{
+    return (int)used;
+}
+
+void codol_kws_clear(void)
+{
+    used = 0;
+    memset(bank, 0, sizeof bank);
+    memset(&work, 0, sizeof work);
+}
+
+/* Versioned bytes with CRC-32 (accidental corruption only). */
+static uint32_t crc32_bytes(const uint8_t *bytes, size_t len)
+{
+    uint32_t crc = UINT32_MAX;
+    for (size_t i = 0; i < len; ++i) {
+        crc ^= bytes[i];
+        for (int bit = 0; bit < 8; ++bit)
+            crc = (crc >> 1) ^ ((crc & 1u) ? UINT32_C(0xedb88320) : 0u);
+    }
+    return ~crc;
+}
+
+size_t codol_kws_export(void *dst, size_t cap)
+{
+    size_t total = HEADER + TRAILER;
+    for (unsigned i = 0; i < used; ++i)
+        total += 1u + (size_t)bank[i].frames*BANDS;
+    if (!dst) return total;
+    if (cap < total) return 0;
+    uint8_t *p = dst;
+    memcpy(p, "CKWS", 4);
+    p[4] = 1;
+    p[5] = (uint8_t)used;
+    p[6] = BANDS;
+    p[7] = 0;
+    size_t at = HEADER;
+    for (unsigned i = 0; i < used; ++i) {
+        p[at++] = bank[i].frames;
+        for (int f = 0; f < bank[i].frames; ++f)
+            for (int b = 0; b < BANDS; ++b)
+                p[at++] = (uint8_t)(bank[i].band[f][b] + 128);
+    }
+    uint32_t crc = crc32_bytes(p, at);
+    for (int i = 0; i < TRAILER; ++i)
+        p[at++] = (uint8_t)(crc >> (8*i));
+    return at;
+}
+
+static bool parse(const uint8_t *p, size_t end, bool commit)
+{
+    size_t at = HEADER;
+    for (unsigned i = 0; i < p[5]; ++i) {
+        if (at >= end) return false;
+        uint8_t frames = p[at++];
+        if (frames < MIN_FRAMES || frames > MAX_FRAMES ||
+            (size_t)frames * BANDS > end - at) return false;
+        memset(&work.query, 0, sizeof work.query);
+        work.query.frames = frames;
+        for (int f = 0; f < frames; ++f)
+            for (int b = 0; b < BANDS; ++b)
+                work.query.band[f][b] = (int8_t)((int)p[at++] - 128);
+        if (!valid_phrase(&work.query)) return false;
+        if (commit) bank[i] = work.query;
+    }
+    return at == end;
+}
+
+bool codol_kws_import(const void *src, size_t len)
+{
+    if (!src || len < HEADER+TRAILER || len > CODOL_KWS_MAX_BLOB) return false;
+    const uint8_t *p = src;
+    if (memcmp(p, "CKWS", 4) || p[4] != 1 || p[5] > CODOL_KWS_MAX_TAKES ||
+        p[6] != BANDS || p[7] != 0) return false;
+    size_t end = len - TRAILER;
+    uint32_t crc = crc32_bytes(p, end);
+    for (int i = 0; i < TRAILER; ++i)
+        if (p[end + (size_t)i] != (uint8_t)(crc >> (8*i))) return false;
+    /* Validate the entire immutable input before replacing the live bank. */
+    bool ok = parse(p, end, false);
+    if (ok) {
+        codol_kws_clear();
+        ok = parse(p, end, true);
+        if (ok) used = p[5];
+    }
+    memset(&work, 0, sizeof work);
+    return ok;
+}

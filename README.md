@@ -1,0 +1,57 @@
+# Còdol · A2
+
+Prototipo de asistente de voz con ESP32-S3, pantalla circular táctil y un perfil de activación entrenable en el propio dispositivo. En el reverso de la placa figura **bauber.xyz 2027**.
+
+**Revisión para presupuesto y pruebas de banco.** Mantener JP1 y JP2 abiertos. Usar un simulador de batería y una fuente limitada según el [protocolo eléctrico](A2/potencia/BANCO.md). Aún hay que validar el encaje del flex, el cargador y el pack. No conectar la LiPo real ni encargar una serie.
+
+<img src="A2/KiCad/Codol_A2_Frontal.png" width="44%" alt="Cara superior con el ESP32 y los conectores"> <img src="A2/KiCad/Codol_A2_Bauber_2027.png" width="44%" alt="Serigrafía trasera bauber.xyz 2027">
+
+[Visor interactivo de la placa](A2/JLCPCB/Visor_A2.html) · [Esquema](A2/KiCad/Esquema.pdf) · [Plano de montaje](A2/KiCad/Montaje.svg) · [Carcasa y tolerancias](A2/mecanica/MECANICA.md)
+
+Para abrir los HTML, descargar con **Download raw file** y abrir la copia local en el navegador. Las imágenes de KiCad emplean cuerpos simplificados en algunas huellas.
+
+## Presupuesto de fabricación
+
+| Archivo | Dónde se usa |
+|---|---|
+| [Codol_A2_RS274X_Bauber_2027.zip](A2/JLCPCB/Codol_A2_RS274X_Bauber_2027.zip) | Entrada Gerber, sin descomprimir. Incluye seis capas de cobre y el contorno de Ø60 mm |
+| [Codol_A2_BOM.csv](A2/JLCPCB/Codol_A2_BOM.csv) | BOM de montaje, 39 códigos de pieza |
+| [Codol_A2_CPL.csv](A2/JLCPCB/Codol_A2_CPL.csv) | Posición, cara y giro de las 79 piezas de fábrica |
+| [Componentes_A2.csv](A2/compras/Componentes_A2.csv) | Lista de compra completa con enlaces, accesorios y referencias de precio |
+| [Calculadora.html](A2/compras/Calculadora.html) | Presupuesto editable, series y costes pendientes |
+
+En el [presupuesto de JLCPCB](https://cart.jlcpcb.com/quote) seleccionar una placa única FR-4 de 60 × 60 mm, 1,6 mm de espesor y seis capas. El archivo de perfil define el círculo. Verificar el apilado JLC06161H-3313 y el tratamiento de vías bajo pad. Activar **PCB Assembly → Standard → Top Side**, cargar BOM y CPL, procesar y revisar asignaciones y colocación. El ZIP del repositorio completo no se usa como Gerber. Leer la [guía de montaje y soldadura](A2/JLCPCB/MONTAJE.md) antes de aceptar cambios.
+
+Después del montaje de fábrica quedan siete soldaduras en la placa para los mazos de alimentación, altavoz y pulsador. Se enchufan pantalla y antena. El panel, el pack, el pulsador, la antena y el altavoz se compran por separado.
+
+## Objetivos y evidencia
+
+| Requisito | Estado |
+|---|---|
+| Pantalla | EastRising ER-TFT021-1 de 2,1 pulgadas, 480 × 480 y táctil. [40 contactos de J1](A2/pantalla/J1_40_contactos.csv) y [plantilla 1:1](A2/pantalla/J1_plantilla_1a1.pdf). Validar contactos, tensión, secuencia de encendido y paso sobre USB. |
+| Carcasa | [64 × 70 × 24 mm](A2/mecanica/Cotas_A2.svg) con transición de esquinas de radio 8 a 4 mm en el frontal. Margen calculado vertical de 0,59 mm. Hace falta maqueta con flex y galga inerte de batería. |
+| Alimentación | [Liter 804060 de 2.500 mAh](A2/potencia/POTENCIA.md) como candidata con protección y sonda NTC. Falta resolver por escrito el límite de 4,20 V frente a 4,23 V máximos del cargador, la terminación y la ventana térmica. |
+| 72 h | Presupuesto de 29,51 mA de media con 15 % de reserva. Con 60 s de verificación y 60 s de uso por hora, la [simulación](A2/autonomia/LEEME.md) da 76,26 h con 24 mA en espera y 53,84 h con 36 mA. Pendiente de medida. |
+| 20–40 € | [Coste orientativo a 100 equipos](A2/compras/README.md) de 35,99 € en material y 37,38 € con montaje estimado. Faltan placa, carcasa, extras y logística. El precio final sigue abierto. |
+| USB | [Modelo 2D](A2/usb/USB.md) de 91,13 Ω diferenciales. Confirmar con fábrica y medir en prototipo. |
+
+## Código y gráficos
+
+![Expresiones del firmware](firmware/graficos/expresiones.png)
+
+- [Firmware y compilación](firmware/README.md) en C para ESP-IDF v5.4.2. El modo inicial mantiene desactivados el panel experimental y la red.
+- [Activación local](firmware/ACTIVACION.md), [motor gráfico RGB565](firmware/main/face.c) y [generador de imágenes](firmware/host/render.py).
+- [Servidor de voz opcional](relay/README.md) en Python. Requiere configuración privada, certificado y proveedor de audio. No hay credenciales en el repositorio.
+
+## Reproducción de las pruebas
+
+Abrir [Codol.kicad_pro](A2/KiCad/Codol.kicad_pro) con KiCad 10. Los informes [ERC](A2/KiCad/ERC.txt) y [DRC](A2/KiCad/DRC.txt) enumeran también las reglas omitidas. Con Python 3, compiladores C y C++17 y KiCad CLI disponibles, ejecutar desde la raíz en una copia limpia.
+
+```sh
+sh A2/validar.sh
+sh firmware/test.sh
+(cd relay && python3 -B -m unittest -v)
+python3 -B A2/JLCPCB/exportar.py /tmp/Codol_nuevo_RS274X.zip
+```
+
+El exportador requiere una ruta de salida nueva. Si se mueve una pieza, actualizar también posiciones, BOM, CPL, renders, visor y pruebas. Los controles digitales no sustituyen la revisión del fabricante ni las pruebas físicas.

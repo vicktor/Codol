@@ -1,0 +1,14 @@
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+enum { FRAME=320, PRE=6 };
+typedef struct {
+    int16_t ring[PRE][FRAME];
+    unsigned index,used,hot,quiet,noise,energy;
+    size_t size;
+    bool active;
+} vad_t;
+void vad_reset(vad_t *v);
+/* Returns the number of captured samples at the end of one utterance. */
+size_t vad_feed(vad_t *v, const int16_t *block, int16_t *capture, size_t capacity);

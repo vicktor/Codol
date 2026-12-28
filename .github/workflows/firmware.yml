@@ -1,0 +1,39 @@
+name: Còdol A2
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sh firmware/test.sh
+      - run: cd relay && python3 -B -m unittest -v
+      - run: cd A2/autonomia && python3 -B -m unittest -v
+      - run: cd A2 && python3 -B verificar_placa.py && python3 -B pantalla/comprobar_j1.py && python3 -B potencia/verificar_potencia.py KiCad/Codol.kicad_pcb
+  build:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.4.2
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [base, experimental]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compilar ESP32-S3
+        shell: bash
+        run: |
+          . /opt/esp/idf/export.sh
+          cd firmware
+          if [[ "${{ matrix.profile }}" == experimental ]]; then
+            printf '\nCONFIG_CODOL_PANEL_EXPERIMENTAL=y\nCONFIG_CODOL_VOICE=y\n' >> sdkconfig.defaults
+          fi
+          idf.py set-target esp32s3
+          idf.py build
+          if [[ "${{ matrix.profile }}" == experimental ]]; then
+            grep -Fx CONFIG_CODOL_VOICE=y sdkconfig
+          fi
