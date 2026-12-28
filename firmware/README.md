@@ -20,7 +20,7 @@ Antes de conectar una placa, leer [el protocolo de alimentación](../A2/potencia
 idf.py -p /dev/cu.usbmodemXXXX flash monitor
 ```
 
-Si la aplicación no arranca, comprobar EN, BOOT y el estado de GPIO46. El proyecto trata los errores graves de inicialización como fallos de banco. Detener la alimentación si hay reinicios o consumo anómalo. En el menú Còdol A2, activar la pantalla únicamente tras verificar el flex, la tensión VLCD, los niveles, el encendido y el apagado. El controlador y las secuencias de inicialización requieren ensayos en el panel concreto.
+Si la aplicación no arranca, comprobar EN, BOOT y el estado de GPIO46. El proyecto trata los errores graves de inicialización como fallos de banco. Detener la alimentación si hay reinicios o consumo anómalo. En el menú Còdol A2, activar la pantalla únicamente tras verificar el flex, la tensión VLCD, los niveles, el encendido y el apagado. El [controlador y las secuencias de inicialización](PANEL.md) requieren ensayos en el panel concreto.
 
 ## Interacción
 
