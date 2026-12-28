@@ -1,0 +1,4 @@
+DP   suma de pistas 23.90685 mm, vías 2, anchos [0.15] mm
+DM   suma de pistas 25.01249 mm, vías 2, anchos [0.15] mm
+UDP   suma de pistas 11.61396 mm, vías 0, anchos [0.15] mm
+UDM   suma de pistas 10.42193 mm, vías 2, anchos [0.15] mm

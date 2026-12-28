@@ -1,0 +1,11 @@
+DP   suma de pistas 1.67500 mm, vías 0, anchos [0.17] mm
+DM   suma de pistas 1.67500 mm, vías 0, anchos [0.17] mm
+UDP   suma de pistas 41.79244 mm, vías 0, anchos [0.17] mm
+UDM   suma de pistas 41.79275 mm, vías 0, anchos [0.17] mm
+Redes verificadas contra Conexiones.csv 77 terminales vinculados 321
+Coinciden CAD, fichero de posición KiCad, BOM y CPL para las 72 piezas de montaje. 13 posiciones auxiliares.
+Puerto acústico y ambos centradores de USB conformes a sus coordenadas previstas. Polaridades USB, pines MK1 y resistencias contrastados.
+DP muestras sin GND bajo cobre 0 de 204 primera None
+DM muestras sin GND bajo cobre 0 de 204 primera None
+UDP muestras sin GND bajo cobre 0 de 5094 primera None
+UDM muestras sin GND bajo cobre 0 de 5076 primera None

@@ -1,0 +1,41 @@
+﻿Pin J1,X local A2 (mm),Red PCB A2,ER-TFT021-1 p. 7,Coincidencia funcional,Condición pendiente o detalle
+1,-9.75,LEDA,LEDA,Sí,Cuatro LED en paralelo. R10 de 33 Ω limita la corriente. Medir corriente y temperatura.
+2,-9.25,LEDK,LEDK,Sí,Cátodo común a Q1. Máximo de 80 mA en total.
+3,-8.75,LEDK,LEDK,Sí,Cátodo común a Q1. Máximo de 80 mA en total.
+4,-8.25,GND,GND,Sí,Masa común.
+5,-7.75,VLCD,VCC,Sí,"VDD de 2,5 a 3,6 V. Confirmar VDDI interno y límite de 3,3 V."
+6,-7.25,LCD_RST,RESET,Sí,Comprobar niveles y secuencia al conmutar VLCD.
+7,-6.75,NC,NC,Sí,Conservar sin conexión.
+8,-6.25,NC,NC,Sí,Conservar sin conexión.
+9,-5.75,LCD_SDA,SDA,Sí,Comprobar niveles y secuencia al conmutar VLCD.
+10,-5.25,LCD_SCK,SCK,Sí,Comprobar niveles y secuencia al conmutar VLCD.
+11,-4.75,LCD_CS,CS,Sí,Comprobar niveles y secuencia al conmutar VLCD.
+12,-4.25,PCLK,PCLK,Sí,Comprobar niveles y secuencia al conmutar VLCD.
+13,-3.75,DE,DE,Sí,Comprobar niveles y secuencia al conmutar VLCD.
+14,-3.25,VSYNC,VSYNC,Sí,GPIO3 de arranque. Verificar durante el reset.
+15,-2.75,HSYNC,HSYNC,Sí,Comprobar niveles y secuencia al conmutar VLCD.
+16,-2.25,GND,DB0 (B0),Adaptación RGB565,Bit menos significativo fijado a cero para RGB565.
+17,-1.75,B1,DB1 (B1),Sí,Comprobar niveles y secuencia al conmutar VLCD.
+18,-1.25,B2,DB2 (B2),Sí,Comprobar niveles y secuencia al conmutar VLCD.
+19,-0.75,B3,DB3 (B3),Sí,Comprobar niveles y secuencia al conmutar VLCD.
+20,-0.25,B4,DB4 (B4),Sí,Comprobar niveles y secuencia al conmutar VLCD.
+21,0.25,B5,DB5 (B5),Sí,Comprobar niveles y secuencia al conmutar VLCD.
+22,0.75,G0,DB6 (G0),Sí,Comprobar niveles y secuencia al conmutar VLCD.
+23,1.25,G1,DB7 (G1),Sí,Comprobar niveles y secuencia al conmutar VLCD.
+24,1.75,G2,DB8 (G2),Sí,Comprobar niveles y secuencia al conmutar VLCD.
+25,2.25,G3,DB9 (G3),Sí,GPIO45 de arranque con R20 a GND. Verificar durante el reset.
+26,2.75,G4,DB10 (G4),Sí,GPIO38. Comprobar niveles al conmutar VLCD.
+27,3.25,G5,DB11 (G5),Sí,Comprobar niveles y secuencia al conmutar VLCD.
+28,3.75,GND,DB12 (R0),Adaptación RGB565,Bit menos significativo fijado a cero para RGB565.
+29,4.25,R1,DB13 (R1),Sí,Comprobar niveles y secuencia al conmutar VLCD.
+30,4.75,R2,DB14 (R2),Sí,Comprobar niveles y secuencia al conmutar VLCD.
+31,5.25,R3,DB15 (R3),Sí,Comprobar niveles y secuencia al conmutar VLCD.
+32,5.75,R4,DB16 (R4),Sí,UART0 compartida. Verificar durante el arranque.
+33,6.25,R5,DB17 (R5),Sí,UART0 compartida. Verificar durante el arranque.
+34,6.75,GND,GNS,Sí,El fabricante imprime GNS y describe masa.
+35,7.25,TP_IRQ,TP_INT,Sí,P7 de U8 como entrada. R14 a VLCD. Verificar al arrancar.
+36,7.75,TP_SDA,TP_SDA,Sí,"Q2 y R26 a VLCD. Medir fuga al apagar, nivel bajo y subida."
+37,8.25,TP_SCL,TP_SCL,Sí,"Q3 y R27 a VLCD. Medir fuga al apagar, nivel bajo y subida."
+38,8.75,TP_RST,TP_RESET,Sí,Mantener en bajo durante la rampa y comprobar la temporización del controlador entregado.
+39,9.25,VLCD,TP_VCI,Sí,"VLCD común. Verificar FT3267, conexiones internas e IOVCC."
+40,9.75,GND,GND,Sí,Masa común.

@@ -1,0 +1,20 @@
+Valores nominales contrastados 39.
+Ángulos físicos en PCB, en grados módulo 360 D1=180.0 D2=0.0 L1=270.0
+Centros y dimensiones locales de muestra contrastados 16.
+Placa Codol.kicad_pcb. Terminales fijos contrastados 212. Diferencias totales 0.
+Configuración variable de U2, pines CE, EN1, TMR, ITERM CHG_OFF SEL_500 TMR unconnected-(U2-ITERM-Pad15)
+U2.17 GND, EP 1.68 × 1.68 mm. Centros de vía o PTH del integrado en EP sin rotar 4. Distancia centro-centro mínima 0.820 mm.
+U3.11 GND, EP 1.65 × 2.4 mm. Centros de vía o PTH del integrado en EP sin rotar 4. Distancia centro-centro mínima 1.110 mm.
+U7.17 GND, EP 1.23 × 1.23 mm. Centros de vía o PTH del integrado en EP sin rotar 1. Distancia centro-centro mínima 0.000 mm.
+Red    vías    anchos en mm y suma de segmentos por ancho en mm
+VBUS      4   0.15 → 10.465  0.2 → 9.875  0.25 → 15.050  0.35 → 12.037
+BAT       2   0.2 → 0.566  0.25 → 6.643  0.35 → 9.724
+SYS       7   0.15 → 7.920  0.2 → 18.601  0.25 → 26.633  0.35 → 32.791
+V33      27   0.35 → 21.050
+V18       0   0.15 → 35.683
+VLCD      2   0.15 → 56.437
+LX1       0   0.29 → 2.563
+LX2       0   0.29 → 2.563
+LEDA      2   0.15 → 7.520
+LEDK      2   0.15 → 9.464
+Se omiten áreas vertidas, arcos y longitudes de vías. Esta tabla no prueba DRC ni capacidad térmica.

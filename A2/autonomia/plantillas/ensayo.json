@@ -1,0 +1,14 @@
+{
+  "origen": "PLANTILLA",
+  "placa": "",
+  "pack": "",
+  "firmware": "",
+  "modelo_hola_codol": "",
+  "instrumento_y_calibracion": "",
+  "perfil_y_ambiente": "",
+  "inicio_utc": "",
+  "capacidad_nominal_mAh": 2500,
+  "minimo_pack_V": null,
+  "error_relativo_pct": null,
+  "error_absoluto_mA": null
+}

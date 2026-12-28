@@ -1,0 +1,4 @@
+(footprint "WIRE3" (version 20221018)(generator pcbnew)(layer "F.Cu")(attr smd)(fp_text reference "REF**" (at 0 0)(layer "F.Fab")(effects (font (size 0.65 0.65)) ))(fp_text value "WIRE3" (at 0 4.35)(layer "F.Fab") hide (effects (font (size 0.65 0.65)) )) (pad "1" smd rect (at 0 -2.5)(size 2 1.7)(layers "F.Cu" "F.Mask"))
+(pad "2" smd rect (at 0 0.0)(size 2 1.7)(layers "F.Cu" "F.Mask"))
+(pad "3" smd rect (at 0 2.5)(size 2 1.7)(layers "F.Cu" "F.Mask"))
+(fp_rect(start -1.22 -3.57)(end 1.22 3.57)(stroke(width .05)(type default))(fill none)(layer "F.CrtYd")))

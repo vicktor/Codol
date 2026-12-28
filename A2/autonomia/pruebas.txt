@@ -1,0 +1,14 @@
+test_deteccion_y_falsas (test_autonomia.Autonomia.test_deteccion_y_falsas) ... ok
+test_duplicados_y_tolerancia (test_autonomia.Autonomia.test_duplicados_y_tolerancia) ... ok
+test_huecos_solapamientos_y_final_prematuro (test_autonomia.Autonomia.test_huecos_solapamientos_y_final_prematuro) ... ok
+test_media_ponderada_72h (test_autonomia.Autonomia.test_media_ponderada_72h) ... ok
+test_presupuesto (test_autonomia.Autonomia.test_presupuesto) ... ok
+test_registros_invalidos (test_autonomia.Autonomia.test_registros_invalidos) ... ok
+test_sin_placa_no_hay_ensayo (test_autonomia.Autonomia.test_sin_placa_no_hay_ensayo) ... ok
+test_supera_presupuesto_por_error_y_hay_alarmas (test_autonomia.Autonomia.test_supera_presupuesto_por_error_y_hay_alarmas) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 1.149s
+
+OK
+D1 y D2: 34 tramas lógicas verificadas. Sin mediciones físicas.

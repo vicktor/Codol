@@ -1,0 +1,6 @@
+origen,perfil,mAh_nom,espera_mA,verifica_mA,uso_mA,verifica_s_h,uso_s_h,media_mA,mAh_72h,limite_mA,holgura_mA,horas_teoricas,mAh_nom_necesarios
+SIMULACION,D2_ambiente_tranquilo,2500,1,60,220,60,60,5.6333,405.6,29.5139,23.8806,377.2189,477.1765
+SIMULACION,D2_ambiente_ruidoso,2500,1,60,220,1800,60,34.15,2458.8,29.5139,-4.6361,62.2255,2892.7059
+SIMULACION,D1_buffer_optimista,2500,24,60,220,60,60,27.8667,2006.4,29.5139,1.6472,76.256,2360.4706
+SIMULACION,D1_buffer_carga_alta,2500,36,60,220,60,60,39.4667,2841.6,29.5139,-9.9528,53.8429,3343.0588
+SIMULACION,KWS_continuo,2500,45,45,220,0,60,47.9167,3450.0,29.5139,-18.4028,44.3478,4058.8235

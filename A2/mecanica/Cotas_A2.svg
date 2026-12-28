@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="253mm" viewBox="0 0 210 253">
+<title>Còdol A2 · Galga de integración y montaje</title>
+<desc>Dos planos de montaje a escala real desde la cara superior de PCB y un corte del paso del flex a escala 5:1. Las cotas de los volúmenes son provisionales.</desc>
+<style>
+text{font-family:Helvetica,Arial,sans-serif;fill:#122942;font-size:3.1px}
+.b{font-weight:bold}.t{font-size:4px;font-weight:bold}.g{fill:#006963}.o{fill:#AB4212}.s{font-size:2.65px}
+.c{stroke:#122942;stroke-width:.35;fill:none}.d{stroke:#72889A;stroke-width:.23;stroke-dasharray:1.2 .9;fill:none}
+.p{stroke:#006963;fill:#E5F6F4;stroke-width:.35}.a{stroke:#AB4212;fill:#FFECDC;stroke-width:.35}
+.l{stroke:#122942;stroke-width:.22;fill:none}.u{stroke:#006963;stroke-width:.42;fill:none}
+</style>
+<rect width="210" height="253" fill="white"/>
+<text x="12" y="12" class="b g">CÒDOL   /   A2     ·     MECÁNICA</text>
+<text x="198" y="12" class="b" text-anchor="end">ESTUDIO DE AJUSTE   /   mm</text>
+<text x="12" y="21" class="b" style="font-size:6.5px">Montaje en una carcasa de 64 × 70 × 24</text>
+<text x="12" y="30" class="t">01   ·   Bajo la PCB, escala 1:1</text>
+<text x="111" y="30" class="t">02   ·   Sobre la PCB, escala 1:1</text>
+<!-- proyecciones en misma orientación -->
+<g transform="translate(53 75)">
+<rect x="-32" y="-35" width="64" height="70" rx="8" class="c"/>
+<rect x="-30.4" y="-33.4" width="60.8" height="66.8" rx="6.4" class="d"/>
+<rect x="-16.5" y="-31.5" width="41" height="63" class="p"/>
+<circle r="30" class="d"/>
+<rect x="-29.5" y="-5" width="12" height="20" rx=".8" class="l"/>
+<rect x="-28.6" y="-2.6" width="10.2" height="15.2" rx="4" class="a"/>
+<text x="-23.5" y="6" text-anchor="middle" class="s b">8 Ω</text>
+<circle cx="-20.708" cy="-16.72" r="2" class="a"/>
+<circle cx="-20.708" cy="-16.72" r=".25" fill="#122942"/>
+<text x="-23" y="-12" text-anchor="middle" class="s b">MK1</text>
+<text x="4" y="-6" class="g b" text-anchor="middle">Liter 804060</text>
+<text x="4" y="-1" text-anchor="middle">41 × 63 × 8,1</text>
+<text x="4" y="4" text-anchor="middle">Centro a X +4</text>
+<text x="4" y="10" class="s g" text-anchor="middle">Cuna a 1,00</text>
+<path d="M-32 -36v-2m0 1h64m0 1v-2 M34 -35h2m-1 0v70m1 0h-2" class="l"/>
+<text x="0" y="-38.5" text-anchor="middle">64</text>
+<text x="37" y="1">70</text>
+</g>
+<g transform="translate(153 75)">
+<rect x="-32" y="-35" width="64" height="70" rx="8" class="c"/>
+<circle r="30" class="d"/>
+<rect x="-22.5" y="-33.8" width="25" height="1" class="p"/>
+<rect x="-9" y="-22.25" width="18" height="19.5" class="a"/>
+<path d="M-10 -33.15H16.5a6.5 6.5 0 0 1 6.5 6.5V-1.67686a5.25 5.25 0 0 1 -10.5 0V-13.29a6.5 6.5 0 0 0 -6.5 -6.5" class="u"/>
+<circle cx="6" cy="-19.79" r="1" fill="#006963"/>
+<text x="-18" y="-29.3" text-anchor="middle" class="s b">RF</text>
+<text x="0" y="-26" text-anchor="middle" class="s g">100 mm</text>
+<text x="0" y="-10" text-anchor="middle" class="b">U1</text>
+<text x="0" y="4" text-anchor="middle" class="s">Centro de PCB</text>
+<path d="M-1.6 0h3.2M0 -1.6v3.2" class="l"/>
+<rect x="-12.25" y="9.45" width="24.5" height="7" class="p"/>
+<rect x="-4.47" y="22.65" width="8.94" height="7.35" class="a"/>
+<path d="M-10.25 11.45V33.12H10.25V11.45Z" class="d"/>
+<text x="0" y="14" text-anchor="middle" class="b g">J1</text>
+<text x="0" y="27.5" text-anchor="middle" class="b o">J2</text>
+<path d="M14 12.25h3 M14 26.325h3" class="l"/>
+<text x="18" y="13.25" class="s">+12,25</text>
+<text x="18" y="27.325" class="s">+26,325</text>
+</g>
+<text x="12" y="117">Ambas vistas miran desde la pantalla. Y crece hacia el USB. El círculo a trazos indica la PCB de Ø60.</text>
+<text x="12" y="122" class="o">El pack incluye protección. Validar las cotas con el NTC y el mazo definitivos antes de fijar la cuna.</text>
+<path d="M12 128H198" class="d"/>
+<text x="12" y="137" class="t">03   ·   Cruce del flex con el USB, sección teórica 5:1</text>
+<text x="12" y="143">Boca de J1 a Z +1,50, salida a Z +5,10 y radio 1,00. La franja naranja representa el saliente posible.</text>
+<!-- origen y=0 en x=16, F.Cu en y=182; J1 boca 16.45, punta 11.45; LCD salida +31.62 -->
+<rect x="16" y="182" width="150" height="8" class="p"/>
+<rect x="63.25" y="172" width="35" height="10" class="c"/>
+<rect x="129.25" y="165.45" width="36.75" height="16.55" class="c"/>
+<rect x="129.25" y="157.70" width="36.75" height="6.75" fill="#ffdbbf"/>
+<path d="M16 156.5H176.6a5 5 0 0 1 0 10a5.392 5.392 0 0 1 -5.3 -4.4a5.392 5.392 0 0 0 -5.3 -4.4H129.25a18.501 18.501 0 0 0 -15.5 8.4a18.501 18.501 0 0 1 -15.5 8.4H73.25" stroke="#AB4212" stroke-width=".58" fill="none"/>
+<path d="M183 148V190" class="d"/>
+<path d="M191 148V190" class="c"/>
+<text x="17" y="153.5" class="o b">Salida de pantalla</text>
+<text x="125" y="153.5" class="o b">Giro R1,00</text>
+<text x="80.5" y="180" text-anchor="middle" class="b">J1</text>
+<text x="147.6" y="172.8" text-anchor="middle" class="b">J2</text>
+<text x="147.6" y="178" text-anchor="middle" class="s">USB4105</text>
+<text x="170" y="174" class="s">Paso</text>
+<text x="170" y="178" class="s">USB</text>
+<text x="18" y="187" class="g b">PCB</text>
+<text x="160" y="187" class="g" text-anchor="end">Y +30</text>
+<path d="M44 156.5v25.5m-1 0h2m0-25.5h-2" class="l"/>
+<text x="46" y="169">5,10</text>
+<path d="M166 192v2m0-1h25m0 1v-2" class="l"/>
+<text x="178.5" y="197.5" text-anchor="middle" class="s">5,00</text>
+<text x="12" y="198" class="b o">Trayecto teórico de 25,83 mm con el centro de la pantalla en Y +0,50.</text>
+<text x="12" y="203" class="s">Verificar los radios reales, el resalte, la holgura sobrante, la clavija y el cierre en maqueta.</text>
+<path d="M12 209H198" class="d"/>
+<text x="12" y="218" class="t">04   ·   Presupuesto de altura</text>
+<rect x="12" y="223" width="34.875" height="6" fill="#467984"/>
+<rect x="46.875" y="223" width="38.25" height="6" fill="#B2D8D6"/>
+<rect x="85.125" y="223" width="22.2" height="6" fill="#42786B"/>
+<rect x="107.325" y="223" width="68.25" height="6" fill="#8CC4C0"/>
+<rect x="175.575" y="223" width="12" height="6" fill="#42786B"/>
+<rect x="187.575" y="223" width="4.425" height="6" fill="#DF6426"/>
+<text x="29.4" y="234" text-anchor="middle" class="s">Frente 4,65</text>
+<text x="66" y="234" text-anchor="middle" class="s">Hueco 5,10</text>
+<text x="96" y="234" text-anchor="middle" class="s">PCB y aisl. 2,96</text>
+<text x="141" y="234" text-anchor="middle" class="s">Pack 9,10</text>
+<text x="182" y="234" text-anchor="middle" class="s">Cierre 1,60</text>
+<text x="12" y="243" class="b g">Total previsto de 23,41 mm con 0,59 mm de reserva.</text>
+</svg>

@@ -1,0 +1,14 @@
+magnitud,mm
+margen_caja_pack,1.8723
+margen_caja_pcb_X,0.4
+margen_caja_cara_sup_R4,0.4223
+margen_caja_altavoz_con_cuna,0.9
+margen_pack_al_centro_del_micro,4.208
+margen_pack_al_conducto_diametro4,2.208
+margen_pack_a_cuna_altavoz,1.0
+margen_conducto_a_cuna,9.72
+altura_total,23.41
+reserva_vertical,0.59
+coax_radio_eje_minimo,5.25
+coax_Y_maximo,3.5731
+coax_largo_plano,100.0
