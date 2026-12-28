@@ -1,0 +1,21 @@
+menu "Codol BOX Rev2.0"
+config CODOL_VOICE
+    bool "Send utterances after activation to the configured HTTPS server"
+    default n
+config CODOL_WIFI_SSID
+    string "Wi-Fi SSID (local sdkconfig only)"
+    depends on CODOL_VOICE
+    default ""
+config CODOL_WIFI_PASSWORD
+    string "Wi-Fi password"
+    depends on CODOL_VOICE
+    default ""
+config CODOL_RELAY_URL
+    string "Full HTTPS endpoint including /voice"
+    depends on CODOL_VOICE
+    default ""
+config CODOL_RELAY_TOKEN
+    string "Per-device relay token (never use an AI provider key)"
+    depends on CODOL_VOICE
+    default ""
+endmenu

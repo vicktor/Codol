@@ -1,0 +1,49 @@
+name: Còdol BOX V2
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sh prototipo/test.sh
+  build:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.4.2
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [eco, voz]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compilar los controladores y el firmware BOX
+        shell: bash
+        run: |
+          . /opt/esp/idf/export.sh
+          cd prototipo
+          if [[ "${{ matrix.profile }}" == voz ]]; then
+            printf '\nCONFIG_CODOL_VOICE=y\n' >> sdkconfig.defaults
+          fi
+          idf.py set-target esp32s3
+          idf.py build
+          if [[ "${{ matrix.profile }}" == voz ]]; then
+            grep -Fx CONFIG_CODOL_VOICE=y sdkconfig
+          else
+            if grep -q '^CONFIG_CODOL_VOICE=y' sdkconfig; then exit 1; fi
+            cd build
+            esptool.py --chip esp32s3 merge_bin -o Codol-BOX-V2-Eco.bin @flash_args
+            sha256sum Codol-BOX-V2-Eco.bin > SHA256.txt
+          fi
+      - uses: actions/upload-artifact@v4
+        if: matrix.profile == 'eco'
+        with:
+          name: Codol-BOX-V2-Eco
+          if-no-files-found: error
+          path: |
+            prototipo/build/Codol-BOX-V2-Eco.bin
+            prototipo/build/SHA256.txt

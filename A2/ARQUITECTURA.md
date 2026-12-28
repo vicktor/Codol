@@ -10,7 +10,7 @@ El ESP32-S3 ejecuta la animación, lee el tacto, detecta la voz, compara la pala
 | Salida de voz | U7 | Convierte audio digital I²S y entrega potencia al altavoz. |
 | Pantalla y control | J1, U8, U9 | Flex de 40 contactos, expansión de señales auxiliares y corte de alimentación del panel. El bus RGB ya ocupa 20 GPIO del ESP. |
 | USB-C | J2, D1, D2 | Conector y protección de las dos líneas de datos frente a descargas electrostáticas. |
-| Conmutación | Q1 a Q4 | Control de retroiluminación y señales de habilitación de carga. |
+| Conmutación | Q1 a Q4 | Control de retroiluminación (Q1), aislamiento del bus táctil (Q2 y Q3) y habilitación de carga (Q4). |
 | Polarización y filtrado | 33 resistencias y 26 condensadores | Fijan niveles, corrientes y umbrales, filtran ruido y amortiguan picos de consumo junto a cada circuito. |
 
 La [BOM](JLCPCB/Codol_A2_BOM.csv) agrupa 79 posiciones en 39 códigos. Las 59 resistencias y condensadores suponen un 74,7 % del montaje. En el [modelo de compra](compras/Componentes_A2.csv) suman 0,8348 USD por equipo. El coste real del montaje depende también del número de referencias distintas y de la preparación de la línea.

@@ -1,0 +1,43 @@
+# Còdol · Banco de interacción
+
+Esta variante de desarrollo está pensada para ensayar el tacto, las expresiones, la activación local y el diálogo de voz antes de fabricar la A2. Se compila como proyecto separado. **Pendiente de pruebas con la placa física.**
+
+## Hardware previsto
+
+[Waveshare ESP32-S3-Touch-LCD-1.85C-BOX, Rev 2.0](https://docs.waveshare.com/ESP32-S3-Touch-LCD-1.85C). Confirmar la etiqueta V2 de la caja o la indicación Rev2.0 del programa de fábrica **antes** de instalar nada. La V1 usa un sistema de sonido distinto. Comprobar que incluye caja y altavoz. Para las pruebas de mesa usar USB-C de datos. Conservar el firmware de recuperación del fabricante.
+
+| Prueba | Qué se comparte con la A2 |
+|---|---|
+| Animación | Mismo motor en C con siete expresiones. La BOX adapta 480 × 480 a 360 × 360 y añade el modo de voz. |
+| Audio | Mismo PCM mono de 16 kHz, detector de voz y comparación de tres tomas. La BOX usa ES7210 y ES8311, con MIC1 y reproducción por turnos. |
+| Diálogo | Misma petición HTTPS y [servidor opcional](../relay/README.md). Cada consulta es independiente. |
+| Hardware | El panel, el amplificador, la geometría, los micrófonos y la alimentación son diferentes. El consumo, la acústica, la seguridad de carga y el encaje de la A2 se comprueban en la A2. |
+
+## Uso
+
+1. **ECO LOCAL** es el modo predeterminado. Tocar y soltar, esperar el tono, hablar y guardar silencio. El dispositivo reproduce la frase y anima la cara con su nivel de audio. No usa wifi ni envía grabaciones.
+2. Mantener pulsada la pantalla unos dos segundos y soltar. Repetir una frase breve tras cada uno de los tres tonos. Solo se guardan las plantillas en la memoria del equipo. Las tomas válidas duran de 0,30 a 2 segundos. Para borrar las tres, mantener pulsado siete segundos y soltar. BOOT permite el mismo control una vez arrancado.
+3. Tras el aprendizaje, pronunciar la frase y esperar al tono para la consulta. También se puede tocar la pantalla. Un toque durante la escucha la cancela. La cara se atenúa en espera. El detector local sigue funcionando con las tres tomas.
+4. **VOZ A IA** requiere la configuración privada descrita abajo. Tras la activación, la consulta se envía al servidor. Mientras espera, Còdol sigue animado. La respuesta por el altavoz está generada por IA. Un fallo muestra una cara de error y permite reintentar. No hay escucha simultánea durante la reproducción.
+
+## Compilación
+
+Desde este directorio, con ESP-IDF 5.4.2 activo y un ordenador con acceso a los componentes de Espressif, ejecutar primero las pruebas y compilar. El firmware de la A2 es incompatible con la BOX.
+
+```sh
+sh test.sh
+idf.py set-target esp32s3
+idf.py build
+```
+
+Para voz por red, configurar **Codol BOX Rev2.0** en `idf.py menuconfig`. Introducir wifi, URL HTTPS terminada en /voice y token propio del dispositivo. Guardar y volver a compilar. Nunca publicar sdkconfig, binarios personalizados ni credenciales. La clave del proveedor solo se usa en el servidor.
+
+Una vez confirmada la revisión y guardada una copia recuperable del firmware de fábrica, conectar únicamente la placa de prueba y ejecutar `idf.py -p "$PUERTO" flash monitor` con PUERTO definido para la BOX. La programación reemplaza la aplicación instalada. Revisar por USB el [identificador del panel](PANEL.md) y la detección de los dos códecs antes de evaluar el sonido.
+
+## Criterios para enseñar el prototipo
+
+- Comprobar arranque en frío, primera imagen, color y orientación. Hacer diez toques cortos y verificar una única reacción por toque, también al salir del reposo.
+- Grabar y reproducir diez frases en silencio y con ruido habitual. Comprobar que no corta el principio, que se entiende y que no se activa con su propia voz.
+- Aprender tres veces, reiniciar, medir aciertos y falsas activaciones y verificar el borrado. Comparar distintos niveles de ruido y distancias.
+- Probar cinco consultas completas en el modo de voz real. Registrar desde el final de cada frase hasta el primer sonido de respuesta. Cortar la red, confirmar aviso y repetir al recuperarla. Una prueba de eco por sí sola no acredita el diálogo.
+- Medir autonomía por separado en la A2. El objetivo de 72 horas sigue pendiente.
