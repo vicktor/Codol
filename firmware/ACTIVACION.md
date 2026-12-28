@@ -36,7 +36,9 @@ Cada 20 ms se analiza una ventana de 25 ms con preénfasis, ventana de Hann, FFT
 
 Se rechazan fragmentos con más del 1 % de muestras prácticamente saturadas, potencia de señal alterna insuficiente, menos de ocho tramas activas o espectro casi estacionario. Estos controles filtran casos sencillos. Hace falta detección de actividad vocal antes de invocar el motor.
 
-El alineamiento temporal dinámico, DTW, permite variaciones de ritmo. Se limita la diferencia de duración a una proporción entre 0,60 y 1,67 y la búsqueda a una franja aproximada del 18 % más dos tramas. La puntuación mide semejanza y carece de interpretación probabilística. El umbral inicial `CODOL_KWS_THRESHOLD` es 0,84 y se puede ajustar al compilar. Un valor mayor exige más parecido. Usar muestras distintas de las de alta para decidir el umbral.
+El alineamiento temporal dinámico, DTW, permite variaciones de ritmo. Se limita la diferencia de duración a una proporción entre 0,60 y 1,67 y la búsqueda a una franja aproximada del 18 % más dos tramas. La puntuación mide semejanza y carece de interpretación probabilística. El límite estricto es 0,84. Con tres tomas, el modo automático calcula la mediana de las tres similitudes por parejas y le resta 0,075, con límites 0,74 y 0,84. Para un intento por debajo de 0,84 se requiere también que la segunda mejor coincidencia llegue al umbral menos 0,08. Al entrenar se rechaza una nueva muestra si su parecido con todas las anteriores es inferior a 0,60. El simulador permite probar también 0,72 y 0,84. El ESP32 conserva la calibración automática.
+
+Desde la versión 1.1, la captura de activación espera 600 ms de pausa, rechaza impulsos breves y conserva un máximo de dos tramas de silencio consecutivas durante la comparación. La escucha de consultas conserva el cierre a 360 ms. El filtro estima el fondo por banda en hasta ocho ventanas de baja energía. El formato CKWS y su tamaño siguen siendo compatibles. Conviene repetir el alta al cambiar de micrófono o de versión del detector.
 
 ## Prueba reproducible
 
@@ -52,12 +54,12 @@ El ensayo sintético pasó también con los sanitizadores de memoria y comportam
 | Señal sintética | Similitud | Resultado |
 |---|---:|---|
 | Patrón original | 1,0000 | Aceptado |
-| Volumen menor y silencios añadidos | 0,9943 | Aceptado |
-| Ritmo lento y ruido | 0,9895 | Aceptado |
-| Ritmo rápido y tono diferente | 0,9881 | Aceptado |
-| Secuencia de resonancias en orden inverso | 0,7629 | Rechazado |
+| Volumen menor y silencios añadidos | 0,9937 | Aceptado |
+| Ritmo lento y ruido | 0,9854 | Aceptado |
+| Ritmo rápido y tono diferente | 0,9819 | Aceptado |
+| Secuencia de resonancias en orden inverso | 0,7465 | Rechazado |
 | Otras resonancias, ruido blanco, tono constante o silencio | 0,0000 | Rechazado |
-| Patrón tras restaurar las tres tomas | 0,9872 | Aceptado |
+| Patrón tras restaurar las tres tomas | 0,9860 | Aceptado |
 
 También se prueban los dos límites de duración, un cuarto intento de alta, restauración de la capacidad máxima, bloque truncado, datos corruptos, estructuras inválidas aun con CRC correcto y conservación del banco tras error.
 

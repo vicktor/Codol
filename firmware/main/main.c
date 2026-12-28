@@ -190,7 +190,7 @@ void app_main(void) {
         if(gpio_get_level(KEY)) { vad_reset(&vad); continue; }
         if(mood==REST||mood==READY||mood==LEARNING||mood==LISTENING) {
             size_t cap=mood==LISTENING?ASK_FRAMES:CODOL_KWS_MAX_SAMPLES;
-            size_t n=vad_feed(&vad,block,utterance,cap);
+            size_t n=(mood==LISTENING?vad_feed:vad_feed_wake)(&vad,block,utterance,cap);
             if(n) {
                 handle_voice(n);
                 memset(utterance,0,cap*sizeof(*utterance));

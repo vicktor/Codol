@@ -147,11 +147,30 @@ func verify() throws {
         withUnsafeBytes(of: &sample) { changing.append(contentsOf:$0) }
     }
     precondition(segment(changing, flush: false).isEmpty)
+    var interrupted = Data(changing.prefix(6400+16000))
+    interrupted.append(Data(count: 12800)) // 400 ms in the middle
+    precondition(segment(interrupted, flush:false).isEmpty)
+    interrupted.append(changing.suffix(16000))
+    interrupted.append(Data(count: 19840))
+    let complete = segment(interrupted,flush:false)
+    precondition(complete.count >= 22000)
+    var withClick = Data(changing.prefix(6400+1920))
+    withClick.append(Data(count:22400))
+    precondition(segment(withClick,flush:false).isEmpty)
+    withClick.append(changing)
+    precondition(segment(withClick,flush:true).count >= 16000)
     let example = segment(changing, flush:true)
     precondition((4800...32000).contains(example.count))
     for _ in 0..<3 { precondition(codol_kws_train(example,example.count)) }
     var score: Float = 0
     precondition(codol_kws_match(example,example.count,&score) && score > 0.99)
+    precondition(codol_kws_threshold() <= CODOL_KWS_THRESHOLD)
+    precondition(codol_kws_match(complete,complete.count,&score))
+    codol_kws_sensitivity(CODOL_STRICT)
+    precondition(codol_kws_threshold() == CODOL_KWS_THRESHOLD)
+    codol_kws_sensitivity(CODOL_SENSITIVE)
+    precondition(abs(codol_kws_threshold() - 0.72) < 0.001)
+    codol_kws_sensitivity(CODOL_AUTO)
     codol_kws_clear()
     precondition(codol_kws_count() == 0)
     let frame = Frame()
@@ -240,6 +259,20 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let learn = Pill(), match = Pill(), reset = Pill()
     private let mood = NSPopUpButton(), fault = NSPopUpButton()
     private let takes = NSTextField(labelWithString: "")
+    private let sensitivity = NSPopUpButton()
+    private let stats = NSTextField(labelWithString:"")
+    private var attempts = 0, hits = 0
+    private func showStats() {
+        stats.stringValue = codol_kws_count() < 3 ? "El perfil se borra al salir." :
+            String(format:"Umbral %.3f   ·   Coinciden %d/%d", codol_kws_threshold(),hits,attempts)
+    }
+    @objc private func changeSensitivity() {
+        guard idle else { return }
+        let choice = sensitivity.indexOfSelectedItem
+        codol_kws_sensitivity(choice == 1 ? CODOL_SENSITIVE : choice == 2 ? CODOL_STRICT : CODOL_AUTO)
+        hits = 0; attempts = 0
+        update(1,"Sensibilidad actualizada","Prueba la misma frase y después otra distinta.")
+    }
     private var mode = Mode.echo
     private var engine: AVAudioEngine?
     private var capture: Capture?
@@ -309,11 +342,16 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         control(reset,"Borrar",630,392,90,#selector(forget))
         reset.toolTip = "Borra solo el perfil de activación."
         erase.toolTip = "Borra la última grabación de voz."
-        caption("Las tomas se procesan en el Mac.\nEl perfil se borra al salir.",y:335)
-        let separator = NSBox(frame:NSRect(x:482,y:322,width:238,height:1))
+        sensitivity.frame = NSRect(x:480, y:344, width:242, height:34)
+        sensitivity.addItems(withTitles:["Sensibilidad automática","Más sensible · 0,72","Estricta · 0,84"])
+        sensitivity.controlSize = .large
+        sensitivity.target = self; sensitivity.action = #selector(changeSensitivity)
+        page.addSubview(sensitivity)
+        label(stats,NSRect(x:482,y:317,width:244,height:23),13,.medium,0x9fe0ff,.left)
+        let separator = NSBox(frame:NSRect(x:482,y:305,width:238,height:1))
         separator.boxType = .separator; page.addSubview(separator)
-        caption("Simulaciones",y:276,heading:true)
-        caption("Cambia la expresión o prueba un\nfallo sin grabar ni usar la red.",y:229)
+        caption("Simulaciones",y:263,heading:true)
+        caption("Cambia la expresión o prueba un\nfallo sin grabar ni usar la red.",y:218)
         for (box, y, options, action) in [
             (mood, 184, ["Elegir expresión"] + titles, #selector(pickMood)),
             (fault, 138, ["Simular error"] + failures.map { $0.0 }, #selector(pickFault))] {
@@ -322,7 +360,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             box.controlSize = .large; page.addSubview(box)
         }
         caption("La voz se queda aquí salvo que\nconfirmes un envío a la IA.",y:65)
-        label(NSTextField(labelWithString:"BAUBER    /    SIMULADOR MAC"),NSRect(x:482,y:18,width:238,height:22),
+        label(NSTextField(labelWithString:"BAUBER    /    SIMULADOR MAC  1.1"),NSRect(x:482,y:18,width:238,height:22),
               11,.semibold,0x92abc5,.left)
         update(1,"Hola, soy Còdol","Graba una frase y escucha tu voz en este Mac.")
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in self?.tick() }
@@ -341,6 +379,9 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             for i in failures.indices {
                 fault.selectItem(at:i+1); pickFault(); precondition(face.state == 6)
+            }
+            for i in [2,1,0] {
+                sensitivity.selectItem(at:i); changeSensitivity()
             }
             precondition(engine == nil && player == nil && request == nil && !waiting && clip.isEmpty)
             print("Interfaz comprobada · 7 expresiones y 9 errores. Vista en build/preview.png.")
@@ -369,6 +410,8 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         learn.isEnabled = idle && n < 3
         match.isEnabled = idle && n == 3
         reset.isEnabled = idle && n > 0
+        sensitivity.isEnabled = idle && n == 3
+        showStats()
         mood.isEnabled = idle; fault.isEnabled = idle
         mood.selectItem(at:0); fault.selectItem(at:0)
         if engine != nil && mode != .echo { record.title = "Terminar toma" }
@@ -401,6 +444,9 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func forget() {
         guard idle else { return }
         codol_kws_clear()
+        sensitivity.selectItem(at:0)
+        codol_kws_sensitivity(CODOL_AUTO)
+        hits = 0; attempts = 0
         update(1,"Perfil borrado","Puedes aprender otra frase de activación.")
     }
     private func evaluate(_ data: Data) {
@@ -412,7 +458,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         if mode == .learn {
             guard codol_kws_train(spoken,spoken.count) else {
-                update(6,"Toma rechazada","Repite la frase sin ruido ni saturación.")
+                update(6,"Repite la toma","Usa la misma frase completa, a una distancia y volumen parecidos.")
                 return
             }
             let n = Int(codol_kws_count())
@@ -421,8 +467,15 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else {
             var score:Float = 0
             let hit = codol_kws_match(spoken,spoken.count,&score)
-            update(hit ? 1 : 6, hit ? "¡Te he oído!" : "Sin coincidencia",
-                   String(format:"Similitud %.3f  ·  Umbral %.2f",score,CODOL_KWS_THRESHOLD))
+            let limit = codol_kws_threshold()
+            let other = codol_kws_runner_up()
+            attempts += 1
+            if hit { hits += 1 }
+            let title = hit ? "¡Te he oído!" : score == 0 ? "Revisa la toma" :
+                score >= limit ? "Solo coincide una toma" : "Sin coincidencia"
+            let detail = score == 0 ? "Comprueba la duración, el ruido y el volumen." :
+                String(format:"Mejor %.3f   ·   Segunda %.3f   ·   Umbral %.3f",score,other,limit)
+            update(hit ? 1 : 6,title,detail + String(format:"\nFrase de %.2f s",Double(spoken.count)/16000))
         }
     }
     private func tick() {
@@ -433,7 +486,11 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             if failed || data.count >= 256000 || Date().timeIntervalSince(began) > 8.0 { finishRecording(); return }
             face.energy = level
-            if mode != .echo { return }
+            if mode != .echo {
+                face.needsDisplay = true
+                detail.stringValue = String(format: "Escuchando  %.1f s   ·   Haz una pausa al terminar.", Double(data.count)/32000)
+                return
+            }
             detail.stringValue = String(format: "%.1f / 8 s  ·  Pulsa Detener para escuchar tu frase.",Double(data.count)/32000)
         } else if let p = player {
             if !p.isPlaying { endPlayback(); return }
@@ -542,7 +599,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         let confirm = NSAlert()
         confirm.messageText = "¿Enviar esta grabación a OpenAI?"
-        confirm.informativeText = "El servidor local enviará tu frase a OpenAI. La respuesta será voz generada por IA. Puede consumir crédito de API."
+        confirm.informativeText = "Se enviará la última grabación de «Grabar mi voz» a OpenAI. Las tomas de activación quedan en el Mac. La respuesta será voz generada por IA. Puede consumir crédito de API."
         confirm.addButton(withTitle:"Cancelar")
         confirm.addButton(withTitle:"Enviar una vez")
         guard confirm.runModal() == .alertSecondButtonReturn else { return }
@@ -622,5 +679,5 @@ if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--icon" {
     let preview = Preview()
     app.setActivationPolicy(CommandLine.arguments.contains("--preview") ? .accessory : .regular)
     app.delegate = preview
-    app.run()
+    withExtendedLifetime(preview) { app.run() }
 }

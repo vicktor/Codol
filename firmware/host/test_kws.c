@@ -156,6 +156,15 @@ int main(int argc, char **argv)
     CHECK(codol_kws_train(pcm, token(0, 17700, 0, 145, 3000, 11)));
     CHECK(codol_kws_count() == 3);
     CHECK(!codol_kws_train(pcm, 17700));
+    float learned = codol_kws_threshold();
+    CHECK(learned >= 0.74f && learned <= CODOL_KWS_THRESHOLD);
+    codol_kws_sensitivity(CODOL_SENSITIVE);
+    CHECK(fabsf(codol_kws_threshold()-0.72f) < 0.0001f);
+    codol_kws_sensitivity(CODOL_STRICT);
+    CHECK(codol_kws_threshold()==CODOL_KWS_THRESHOLD);
+    codol_kws_sensitivity(CODOL_AUTO);
+    CHECK(codol_kws_threshold()==learned);
+    CHECK(codol_kws_match(pcm,17700,NULL) && codol_kws_runner_up()>0.80f);
     size_t len = codol_kws_export(NULL, 0);
     CHECK(len > 12 && len <= CODOL_KWS_MAX_BLOB);
     memset(copy, 0xa5, sizeof copy);
@@ -186,6 +195,7 @@ int main(int argc, char **argv)
     CHECK(codol_kws_import(blob, len));
     CHECK(codol_kws_count() == 3);
     CHECK(codol_kws_export(copy, len) == len && !memcmp(copy, blob, len));
+    CHECK(fabsf(codol_kws_threshold()-learned)<0.00001f);
     evaluate("Tras restaurar tres tomas", token(0, 15400, 350, 141, 2650, 27), true);
     codol_kws_clear();
     CHECK(codol_kws_train(pcm, token(0, 4800, 0, 140, 4000, 0)));

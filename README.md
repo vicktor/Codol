@@ -10,7 +10,7 @@ Prototipo de asistente de voz con ESP32-S3, pantalla circular táctil y un perfi
 | Probar en una unidad montada | [Waveshare 1.85C-BOX Rev 2.0](prototipo/README.md). Programa su firmware específico después de confirmar la versión. |
 | Revisar la placa propia | [Arquitectura de la A2](A2/ARQUITECTURA.md) y [colocación para JLCPCB](A2/JLCPCB/Codol_A2_JLCPCB_Placement_Review.pdf). |
 
-El simulador usa las mismas rutinas de dibujo, detección de voz y comparación de frases que el ESP32. El audio se procesa en el Mac de forma predeterminada. El [servidor de IA](relay/README.md) es opcional. Para descargar el proyecto completo, usa el [ZIP de la rama principal](https://github.com/vicktor/Codol/archive/refs/heads/main.zip).
+El simulador usa las mismas rutinas de dibujo, detección de voz y comparación de frases que el ESP32. El audio se procesa en el Mac de forma predeterminada. El [servidor de IA](relay/README.md) es opcional. Para probar una conversación, [Con_IA.command](prototipo/mac/Con_IA.command) arranca la app y el servidor juntos y solicita la clave solo para la sesión. Para descargar el proyecto completo, usa el [ZIP de la rama principal](https://github.com/vicktor/Codol/archive/refs/heads/main.zip).
 
 ## Placa A2
 

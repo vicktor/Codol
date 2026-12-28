@@ -22,6 +22,8 @@ typedef struct {
 
 static phrase_t bank[CODOL_KWS_MAX_TAKES];
 static unsigned used;
+static float calibrated = CODOL_KWS_THRESHOLD, second;
+static enum codol_sensitivity sensitivity;
 
 /* Keep DSP and DP scratch outside the audio task stack. */
 static struct {
@@ -97,7 +99,7 @@ static void fft(void)
     }
 }
 
-static void spectrum(const int16_t *pcm, size_t start, int8_t *out)
+static void analyze(const int16_t *pcm, size_t start, float *mel)
 {
     float prev = pcm[start ? start - 1 : 0];
     memset(work.imag, 0, sizeof work.imag);
@@ -109,7 +111,7 @@ static void spectrum(const int16_t *pcm, size_t start, int8_t *out)
     memset(work.real + WINDOW, 0, (FFT-WINDOW) * sizeof(float));
     fft();
 
-    float mel[BANDS] = {0};
+    memset(mel, 0, BANDS*sizeof(float));
     for (int k = 1; k <= FFT/2; ++k) {
         int b = tables.edge[k];
         if (b > BANDS) continue;
@@ -118,6 +120,12 @@ static void spectrum(const int16_t *pcm, size_t start, int8_t *out)
         if (b > 0) mel[b-1] += p * (1.0f - f);
         if (b < BANDS) mel[b] += p * f;
     }
+}
+static void spectrum(const int16_t *pcm, size_t start, int8_t *out,const float *noise)
+{
+    float mel[BANDS];
+    analyze(pcm,start,mel);
+    for (int b=0;b<BANDS;++b) mel[b]=fmaxf(0,mel[b]-1.5f * noise[b]);
     float peak = 0.0f;
     for (int b = 0; b < BANDS; ++b)
         if (mel[b] > peak) peak = mel[b];
@@ -224,18 +232,37 @@ static bool extract(const int16_t *pcm, size_t n)
         if (work.energy[f] > peak) peak = work.energy[f];
     }
     if (peak < 64.0f*64.0f) return false;
-    float gate = peak * 0.0025f;
+    prepare();
+    /* Estimate weak background bands from up to eight quiet windows.
+     * Gate at frame level before applying spectral subtraction. */
+    float noise[BANDS]={0}, floor=0;
+    int count=0;
+    for (int f=0;f<frames && count<8;++f) {
+        if(work.energy[f]>peak*0.012f) continue;
+        float values[BANDS];
+        analyze(pcm,(size_t)f*HOP,values);
+        for(int b=0;b<BANDS;++b) noise[b]+=values[b];
+        floor+=work.energy[f];
+        ++count;
+    }
+    if(count>=3) {
+       for(int b=0;b<BANDS;++b) noise[b]/=count;
+       floor/=count;
+    } else {
+       memset(noise,0,sizeof noise);
+       floor=0;
+    }
+    float gate = fmaxf(peak * 0.0025f, floor * 1.8f);
     int first = 0, last = frames - 1;
     while (first < last && work.energy[first] < gate) ++first;
     while (last > first && work.energy[last] < gate) --last;
     if (last - first + 1 < MIN_FRAMES) return false;
 
-    prepare();
     memset(&work.query, 0, sizeof work.query);
     work.query.frames = (uint8_t)(last - first + 1);
     for (int f = first; f <= last; ++f) {
         if (work.energy[f] >= gate)
-            spectrum(pcm, (size_t)f*HOP, work.query.band[f-first]);
+            spectrum(pcm, (size_t)f*HOP, work.query.band[f-first],noise);
     }
     return emphasize_changes(&work.query);
 }
@@ -250,14 +277,30 @@ static uint32_t distance(const int8_t *x, const int8_t *y)
     return d;
 }
 
+/* Keep a pause marker but give a long break between words the same
+ * alignment weight as a short one. Stored v1 features stay untouched. */
+static int compact(const phrase_t *p, uint8_t *map)
+{
+    int count = 0, gap = 0;
+    for (int i = 0; i < p->frames; ++i) {
+        bool signal = false;
+        for (int k = 0; k < BANDS; ++k)
+            if (p->band[i][k]) { signal = true; break; }
+        gap = signal ? 0 : gap + 1;
+        if (gap <= 2) map[count++] = (uint8_t)i;
+    }
+    return count;
+}
+
 static float similarity(const phrase_t *p, const phrase_t *q)
 {
-    const int m = p->frames, n = q->frames;
+    uint8_t a[MAX_FRAMES], b[MAX_FRAMES];
+    const int m = compact(p, a), n = compact(q, b);
     if (3*m > 5*n || 3*n > 5*m) return 0.0f;
     /* Local squared distances approximate 2*NORM^2*(1-cosine).
      * Diagonal steps count twice to normalize by a fixed m+n path length.
      */
-    const uint32_t inf = UINT32_MAX / 4, extra = UNIT / 25;
+    const uint32_t inf = UINT32_MAX / 4, extra = UNIT / 10;
     uint32_t *prev = work.path[0], *curr = work.path[1];
     prev[0] = 0;
     for (int j = 1; j <= n; ++j) prev[j] = inf;
@@ -267,7 +310,7 @@ static float similarity(const phrase_t *p, const phrase_t *q)
         for (int j = 0; j <= n; ++j) curr[j] = inf;
         for (int j = 1; j <= n; ++j) {
             if (j < center - width || j > center + width) continue;
-            uint32_t d = distance(p->band[i-1], q->band[j-1]);
+            uint32_t d = distance(p->band[a[i-1]], q->band[b[j-1]]);
             uint32_t diag = prev[j-1] + 2*d;
             uint32_t side = (prev[j] < curr[j-1] ? prev[j] : curr[j-1]) + d + extra;
             curr[j] = diag < side ? diag : side;
@@ -280,11 +323,42 @@ static float similarity(const phrase_t *p, const phrase_t *q)
     return value > 0.0f ? value : 0.0f;
 }
 
+static void calibrate(void)
+{
+    calibrated = CODOL_KWS_THRESHOLD;
+    if (used != CODOL_KWS_MAX_TAKES) return;
+    const float a = similarity(bank, bank+1);
+    const float b = similarity(bank, bank+2);
+    const float c = similarity(bank+1, bank+2);
+    float median = a + b + c - fminf(a, fminf(b,c)) - fmaxf(a, fmaxf(b,c));
+    /* Never learn an arbitrarily permissive cutoff from mismatched examples. */
+    if (median < 0.60f) return;
+    calibrated = fminf(CODOL_KWS_THRESHOLD, fmaxf(0.74f, median - 0.075f));
+}
+
+void codol_kws_sensitivity(enum codol_sensitivity mode) { sensitivity = mode; }
+float codol_kws_runner_up(void) { return second; }
+float codol_kws_threshold(void)
+{
+    if (sensitivity == CODOL_STRICT || used < CODOL_KWS_MAX_TAKES) return CODOL_KWS_THRESHOLD;
+    if (sensitivity == CODOL_SENSITIVE) return 0.72f;
+    return calibrated;
+}
+
 bool codol_kws_train(const int16_t *pcm, size_t n)
 {
     if (used == CODOL_KWS_MAX_TAKES) return false;
     bool ok = extract(pcm, n);
-    if (ok) bank[used++] = work.query;
+    if (ok && used) {
+        float nearest = 0;
+        for (unsigned i = 0; i < used; ++i)
+            nearest = fmaxf(nearest, similarity(&work.query, &bank[i]));
+        if (nearest < 0.60f) ok = false;
+    }
+    if (ok) {
+        bank[used++] = work.query;
+        calibrate();
+    }
     memset(&work, 0, sizeof work);
     return ok;
 }
@@ -292,16 +366,21 @@ bool codol_kws_train(const int16_t *pcm, size_t n)
 bool codol_kws_match(const int16_t *pcm, size_t n, float *score)
 {
     float best = 0.0f;
+    second = 0;
     bool valid = used && extract(pcm, n);
     if (valid) {
         for (unsigned i = 0; i < used; ++i) {
             float value = similarity(&work.query, &bank[i]);
-            if (value > best) best = value;
+            if (value > best) { second = best; best = value; }
+            else if (value > second) second = value;
         }
     }
     memset(&work, 0, sizeof work);
     if (score) *score = best;
-    return valid && best >= CODOL_KWS_THRESHOLD;
+    /* Borderline matches need evidence from a second training take. */
+    float cutoff = codol_kws_threshold();
+    return valid && best >= cutoff &&
+        (best >= CODOL_KWS_THRESHOLD || second >= cutoff - 0.08f);
 }
 
 int codol_kws_count(void)
@@ -312,6 +391,8 @@ int codol_kws_count(void)
 void codol_kws_clear(void)
 {
     used = 0;
+    calibrated = CODOL_KWS_THRESHOLD;
+    second = 0;
     memset(bank, 0, sizeof bank);
     memset(&work, 0, sizeof work);
 }
@@ -388,7 +469,7 @@ bool codol_kws_import(const void *src, size_t len)
     if (ok) {
         codol_kws_clear();
         ok = parse(p, end, true);
-        if (ok) used = p[5];
+        if (ok) { used = p[5]; calibrate(); }
     }
     memset(&work, 0, sizeof work);
     return ok;

@@ -26,6 +26,12 @@ extern "C" {
 bool codol_kws_train(const int16_t *pcm, size_t n);
 /* Optional score is a similarity in [0,1], not a probability. */
 bool codol_kws_match(const int16_t *pcm, size_t n, float *score);
+/* AUTO compares the three examples. STRICT retains the original threshold.
+ * SENSITIVE is for explicit sensitivity tests in the simulator. */
+enum codol_sensitivity { CODOL_AUTO, CODOL_STRICT, CODOL_SENSITIVE };
+void codol_kws_sensitivity(enum codol_sensitivity mode);
+float codol_kws_threshold(void);
+float codol_kws_runner_up(void);
 int codol_kws_count(void);
 void codol_kws_clear(void);
 /* A NULL destination queries exact size. A short buffer returns 0 unchanged. */

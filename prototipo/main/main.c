@@ -147,7 +147,7 @@ static void run(void) {
         if(mood==FAILURE) continue;
         if((mood==REST||mood==READY)&&codol_kws_count()!=CODOL_KWS_MAX_TAKES) continue;
         size_t cap=mood==LISTENING?ASK:CODOL_KWS_MAX_SAMPLES;
-        size_t n=vad_feed(&vad,block,utterance,cap);
+        size_t n=(mood==LISTENING?vad_feed:vad_feed_wake)(&vad,block,utterance,cap);
         if(n) {
             process(n);
             memset(utterance,0,cap*sizeof *utterance);

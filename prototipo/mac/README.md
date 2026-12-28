@@ -10,7 +10,13 @@ Si recibiste **Codol.app**, ábrela con doble clic. Si tienes el código fuente,
 ./prototipo/mac/Abrir.command
 ```
 
-Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de comandos de Xcode con Swift. Si faltan, se instalan con `xcode-select --install`. El script compila para la arquitectura del Mac y deja una app con firma local en `prototipo/mac/build/Codol.app`. No requiere paquetes adicionales. Una copia compilada en Apple Silicon necesita un Mac compatible. La firma local carece de notarización de Apple.
+Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de comandos de Xcode con Swift. Si faltan, se instalan con `xcode-select --install`. El script compila para la arquitectura del Mac y deja una app con firma local en `prototipo/mac/build/1.1/Codol.app`. No requiere paquetes adicionales. Una copia compilada en Apple Silicon necesita un Mac compatible. La firma local carece de notarización de Apple.
+
+## Sensibilidad en la versión 1.1
+
+Tras las tres tomas se habilita el selector. **Automática** usa la similitud entre las muestras para calcular un umbral entre 0,74 y 0,84. **Más sensible** baja el umbral a 0,72 para ensayar condiciones difíciles. **Estricta** recupera 0,84. Si la mejor coincidencia está por debajo de 0,84, otra toma también debe acercarse al límite. Cambiar el modo conserva el perfil y reinicia el contador. Una puntuación de 0,788 es una similitud, no un porcentaje de certeza.
+
+Haz cinco pruebas diciendo tu frase y anota cuántas la activan. Después, prueba cinco frases similares que deberían ignorarse. El contador acumula las coincidencias de todas las pruebas, incluidas las negativas. Cambia de modo y vuelve al anterior si quieres ponerlo a cero. Si se confunde con palabras habituales, usa una frase más distintiva. La expresión se actualiza durante toda la toma. El detector espera 600 ms de silencio antes de darla por terminada.
 
 ## Primera prueba
 
@@ -26,7 +32,13 @@ La última frase grabada y el perfil de tres tomas son independientes. Se conser
 
 ## Respuesta de IA opcional
 
-Para usar la IA hace falta arrancar en este mismo Mac el [servidor de voz](../../relay/README.md) con su configuración privada. El servidor gestiona la clave de OpenAI. La app solo necesita el token que comparte con ese servidor. Cierra la app y, desde la raíz del proyecto en otra terminal, inicia una sesión con ese token.
+**Inicio en un solo paso.** Guarda lo que necesites antes de cerrar la sesión local, ya que el perfil y la última frase se borran al salir. Abre [Con_IA.command](Con_IA.command) con doble clic. Requiere Python 3.11 o posterior. La terminal pide la clave de API de OpenAI de forma oculta. No se guarda en el proyecto ni se pasa a la app. Se crea un token nuevo para esa sesión y se arranca el servidor en el mismo Mac. Si ya hay otro servidor en el puerto 8787, usa otro puerto con `CODOL_PORT=8788 ./prototipo/mac/Con_IA.command` desde la raíz.
+
+En Còdol, pulsa **Grabar mi voz**, habla, detén la grabación y elige **Enviar a la IA…**. Confirma la consulta si quieres enviarla. El audio del aprendizaje se procesa siempre en local. Cuando cierres esta segunda aplicación también se detendrá su servidor. Las consultas son independientes y pueden consumir crédito de API.
+
+### Configuración manual
+
+Para usar la IA con un servidor gestionado por separado hace falta arrancar en este mismo Mac el [servidor de voz](../../relay/README.md) con su configuración privada. El servidor gestiona la clave de OpenAI. La app solo necesita el token que comparte con ese servidor. Cierra la app y, desde la raíz del proyecto en otra terminal, inicia una sesión con ese token.
 
 ```sh
 export CODOL_TOKEN="$(python3 -c 'from getpass import getpass; print(getpass("Token local de Còdol > "))')"
@@ -52,5 +64,7 @@ Desde la raíz del proyecto, el primer comando genera el paquete sin abrirlo. El
 ./prototipo/mac/Abrir.command --build
 ./prototipo/mac/Abrir.command --test
 ```
+
+Si hay voces instaladas en macOS, `python3 prototipo/mac/voces.py` ejecuta también un ensayo con voces sintéticas. Genera las muestras en una carpeta temporal sin reproducir sonido.
 
 Se comprueban las siete expresiones, el parpadeo, la conversión PCM, el límite de ocho segundos, el formato WAV, el detector de actividad, el alta de tres muestras, la similitud, el borrado y la validación del intercambio con el servidor. La prueba interactiva de voz real requiere el permiso del usuario.

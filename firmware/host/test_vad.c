@@ -17,5 +17,26 @@ int main(void) {
     pcm[32000]=71;
     for(int i=0;i<99;i++) assert(!vad_feed(&v,block,pcm,32000));
     assert(vad_feed(&v,block,pcm,32000)==32000 && pcm[32000]==71);
+    /* 400 ms between words must not finish the wake phrase. */
+    vad_reset(&v);
+    for(int i=0;i<FRAME;++i) block[i]=(i/20)%2?-1250:1250;
+    for(int i=0;i<17;i++) assert(!vad_feed_wake(&v,block,pcm,32000));
+    memset(block,0,sizeof block);
+    for(int i=0;i<20;i++) assert(!vad_feed_wake(&v,block,pcm,32000));
+    for(int i=0;i<FRAME;++i) block[i]=(i/20)%2?-1250:1250;
+    for(int i=0;i<18;i++) assert(!vad_feed_wake(&v,block,pcm,32000));
+    memset(block,0,sizeof block);
+    for(int i=1;i<WAKE_QUIET;i++) assert(!vad_feed_wake(&v,block,pcm,32000));
+    assert(vad_feed_wake(&v,block,pcm,32000)==60*FRAME);
+    /* A tap followed by silence must never become a training example. */
+    for(int i=0;i<FRAME;++i) block[i]=(i/20)%2?-1100:1100;
+    for(int i=0;i<3;i++) assert(!vad_feed_wake(&v,block,pcm,32000));
+    memset(block,0,sizeof block);
+    for(int i=0;i<WAKE_QUIET;i++) assert(!vad_feed_wake(&v,block,pcm,32000));
+    assert(!v.active);
+    /* Step up to persistent broadband noise. */
+    for(int i=0;i<FRAME;++i) block[i]=i%2?-630:630;
+    for(int i=0;i<150;i++) assert(!vad_feed_wake(&v,block,pcm,32000));
+    assert(!v.active && pcm[32000]==71);
     puts("VAD. Silencio, pregrabación, fin de frase y límite de memoria correctos.");
 }
