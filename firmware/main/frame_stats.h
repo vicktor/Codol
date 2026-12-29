@@ -9,7 +9,7 @@
 /* Un solo propietario a la vez. Todos los tiempos son microsegundos. */
 typedef struct {
     enum codol_mood mood;
-    unsigned level, count, voiced_count;
+    unsigned level, count, voiced_count, mouth;
     int64_t previous, window, render, submit, peak, voiced_time;
     int64_t origin, started, deadline, hold_until;
     bool fast;
@@ -24,8 +24,9 @@ static inline bool frame_continues(const frame_stats_t *s, enum codol_mood mood,
 }
 
 /* En cuadros consecutivos se puede usar directamente el búfer del LCD. */
-static inline enum face_damage frame_render(frame_stats_t *s, uint16_t *pixels,
-                                enum codol_mood mood, int64_t start, unsigned energy, int takes) {
+static inline enum face_damage frame_render_with_mouth(frame_stats_t *s, uint16_t *pixels,
+                                enum codol_mood mood, int64_t start, unsigned energy, int takes,
+                                unsigned mouth) {
     if(energy>100) energy=100;
     bool same=frame_continues(s,mood,start);
     unsigned prev_level=s->level;
@@ -39,10 +40,26 @@ static inline enum face_damage frame_render(frame_stats_t *s, uint16_t *pixels,
     uint32_t prev_ms=same?(uint32_t)((s->started-s->origin)/1000):0;
     s->started=start;
     uint32_t ms=(uint32_t)((start-s->origin)/1000);
+    if(mood==SPEAKING && mouth<PELUSA_MOUTHS) {
+        unsigned previous=s->mouth;
+        s->mouth=mouth;
+        if(same) {
+            face_draw_halo(pixels,mood,ms,s->level);
+            if(previous==mouth) return FACE_HALO;
+        } else face_draw(pixels,mood,ms,s->level,takes);
+        face_draw_mouth(pixels,mouth);
+        return same?FACE_MOUTH:FACE_FULL;
+    }
     if(same && frame_voice(mood))
         return face_update_voice(pixels,mood,ms,s->level,prev_ms,prev_level);
     face_draw(pixels,mood,ms,s->level,takes);
     return FACE_FULL;
+}
+
+/* La simulación sin PCM conserva las cuatro aperturas de volumen. */
+static inline enum face_damage frame_render(frame_stats_t *s, uint16_t *pixels,
+                                enum codol_mood mood, int64_t start, unsigned energy, int takes) {
+    return frame_render_with_mouth(s,pixels,mood,start,energy,takes,PELUSA_MOUTHS);
 }
 
 /* El primer cuadro fija el origen. Las pausas entre entregas cuentan

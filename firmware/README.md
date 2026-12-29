@@ -89,11 +89,15 @@ El [motor en C](main/face.c) comparte los mismos gráficos con el simulador y la
 | Error | Expresa duda y pide repetir. |
 | Descanso | Cierra los ojos y alterna dos poses en el simulador y en la BOX atenuada. La A2 apaga la pantalla inmediatamente. |
 
-Los tiempos se cuentan desde el inicio de cada estado. Ningún gesto retrasa la captura o la reproducción. El [visor local](graficos/pelusa/Pelusa-visor.html) y el menú contextual del [Mac](../prototipo/mac/) permiten ensayar las 21 secuencias. Los gestos de calendario, correo, búsqueda y celebración son recursos gráficos. La versión actual carece de conexiones a esos servicios.
+Los tiempos se cuentan desde el inicio de cada estado. Ningún gesto retrasa la captura o la reproducción. El [visor local](graficos/pelusa/Pelusa-visor.html) y el selector **21 gestos** del [Mac](../prototipo/mac/) permiten ensayar las 21 secuencias. Los gestos de calendario, correo, búsqueda y celebración son recursos gráficos. La versión actual carece de conexiones a esos servicios.
 
-Las nueve bocas se ensayan en la secuencia de habla de ejemplo. En vivo se escogen las aperturas 0, 1, 2 y 3 con umbrales provisionales de 8, 32 y 62 sobre el medidor suavizado de 0 a 100. Para sincronizar vocales, el sintetizador tendría que proporcionar marcas temporales de visemas. La función `face_draw_mouth` admite los nueve índices en la postura frontal. Cada parche de 32 × 28 reemplaza la boca anterior y el pelo que la rodea en (224, 238).
+En la [prueba con voz sintética](graficos/Pelusa-voz.mp4) aparecen las nueve bocas. El [analizador de audio](main/viseme.c) estima un visema, la forma visible de la boca, cada vez que se dibuja la respuesta. Trabaja sobre PCM mono de 16 kHz. Para las vocales estima las dos primeras resonancias con predicción lineal. Distingue cierre (0), dos aperturas genéricas (1 y 2), A, E, I, O y U (3 a 7) y fricción labial aproximada (8). Usa aperturas genéricas si la señal es ambigua. El resultado depende de la voz y del contexto de cada sonido.
 
-[El halo](main/aurora.h) preserva un disco central de 344 píxeles de diámetro. Durante la escucha y la respuesta, [frame_render](main/frame_stats.h) indica si hay que actualizar todo, solo el borde, el borde con la boca o el borde con la postura. El primer cuadro tras cada transición es completo. Las pruebas comparan 400 cuadros con un redibujado completo y comprueban las posiciones del texto y la mascota.
+El Mac centra la ventana de 50 ms en el tiempo de reproducción. En A2 y BOX el [medidor de salida](main/output_meter.h) conserva hasta 128 ms del audio enviado por I2S en un búfer circular de 4096 bytes más tres contadores. El callback copia muestras y estima el nivel con enteros. La tarea de pantalla analiza las últimas 800 muestras durante la respuesta. Al parar se descarta la ventana. Queda por medir en placa el retardo audiovisual, la carga y el consumo de esta versión.
+
+La función `face_draw_mouth` admite los nueve índices en la postura frontal. Cada parche de 32 × 28 reemplaza la boca anterior y el pelo que la rodea en (224, 238).
+
+[El halo](main/aurora.h) preserva un disco central de 344 píxeles de diámetro. Durante la escucha y la respuesta, [frame_render_with_mouth](main/frame_stats.h) indica si hay que actualizar todo, solo el borde, el borde con la boca o el borde con la postura. El primer cuadro tras cada transición es completo. Las pruebas comparan 400 cuadros con un redibujado completo y comprueban las posiciones del texto y la mascota.
 
 ### Recursos y pruebas locales
 

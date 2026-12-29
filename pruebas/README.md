@@ -1,4 +1,26 @@
-# Reconocimiento de «Hola, Còdol» en la versión 1.2
+# Pruebas de voz y animación de Còdol 1.2.6
+
+Los tres ensayos usan voz sintética local, sensibilidad automática y tres tomas por voz. Los aciertos se cuentan antes de aplicar correcciones. Cada fila corresponde a una prueba distinta. Los resultados no estiman el rendimiento de una persona concreta ni las falsas activaciones por hora.
+
+| Ensayo | 1.2.5 | 1.2.6 |
+|---|---:|---:|
+| Frase objetivo en ocho voces, misma segmentación | 625/672 | 650/672 |
+| Falsas con frases parecidas, ocho voces | 38/432 | 25/432 |
+| Falsas con frases distintas, ocho voces | 0/384 | 0/384 |
+| Frase objetivo con captura y comparación, cuatro voces | 154/160 | 158/160 |
+| Falsas con frases parecidas, cuatro voces | 6/96 | 3/96 |
+| Falsas con frases distintas, cuatro voces | 0/96 | 0/96 |
+| Frase objetivo en escucha continua del Mac | 86/96 | 90/96 |
+| Falsas con frases parecidas en escucha continua | 9/48 | 10/48 |
+| Falsas con frases distintas en escucha continua | 0/48 | 0/48 |
+
+En escucha continua se separaron las 192 frases en ambas versiones. **Una frase parecida más activó el simulador por error.** En el ensayo independiente de cuatro voces las tres falsas activaciones fueron «Hola Coto». En la prueba adicional de corrección de la 1.2.6, confirmar un rechazo mejoró los aciertos de 138 a 157 de 160 y aumentó las falsas con frases parecidas de 8 a 10 de 144. Las distintas quedaron en 0 de 128.
+
+## Sincronía de Pelusa
+
+[La muestra con sonido](../firmware/graficos/Pelusa-voz.mp4) mezcla frases y vocales aisladas. Los 178 fotogramas usaron las nueve formas de boca. El audio lo genera eSpeak NG en local. La prueba C de vocales artificiales obtuvo 315 aciertos en 315 ventanas de laboratorio. Comprobar si cada boca se corresponde con el habla natural de OpenAI y medir el desfase en el altavoz de la placa requiere una prueba específica.
+
+## Resultados históricos de 1.1 y 1.2
 
 Con ocho voces sintéticas, la versión 1.2 reconoció **625 de 672 intentos** de la frase objetivo (93,0 %), frente a 527 de 672 (78,4 %) en [la versión 1.1](https://github.com/vicktor/Codol/tree/7bab644f9d3aa09dbd9f3684ea1e2dda1599bd0c). Las falsas activaciones con palabras parecidas bajaron de 66 a 38 entre 432 intentos. En otra prueba, el eco provocó dos fallos más que antes.
 
@@ -75,7 +97,7 @@ Corregir un rechazo puede aumentar las falsas activaciones. La versión 1.2.2 li
 
 ## Repetir las pruebas en macOS
 
-Ejecuta estos comandos desde la raíz de un clon Git de Còdol con la versión 1.2 y el historial de la 1.1. Necesitas Python 3 y las herramientas de compilación de Apple. El primer comando solo requiere un compilador C11. Los ensayos de voz usan un entorno de Python temporal con NumPy y eSpeak NG 1.52.0. El de escucha continua también usa Swift y AVFoundation.
+Ejecuta estos comandos desde la raíz de un clon Git de Còdol con la versión 1.2.6 y el historial de la 1.2.5. Necesitas Python 3 y las herramientas de compilación de Apple. El primer comando solo requiere un compilador C11. Los ensayos de voz usan un entorno de Python temporal con NumPy y eSpeak NG 1.52.0. El de escucha continua también usa Swift y AVFoundation.
 
 ```sh
 sh firmware/test.sh
@@ -83,12 +105,14 @@ tmp=$(mktemp -d)
 python3 -m venv "$tmp/env"
 "$tmp/env/bin/python" -m pip install numpy==2.5.5 espeakng-loader==0.2.4
 mkdir "$tmp/antes"
-git archive 7bab644f9d3aa09dbd9f3684ea1e2dda1599bd0c firmware/main prototipo/mac | tar -xf - -C "$tmp/antes"
+git archive 06244dd733c97dbbe56620bf27d39519b1277830 firmware/main prototipo/mac | tar -xf - -C "$tmp/antes"
 "$tmp/env/bin/python" pruebas/validar_voces.py --base "$tmp/antes"
 "$tmp/env/bin/python" pruebas/activacion.py --base "$tmp/antes"
 "$tmp/env/bin/python" pruebas/flujo_mac.py
 "$tmp/env/bin/python" pruebas/correccion.py
 ```
+
+Para reproducir el ensayo anterior de escucha continua, copia la carpeta `pruebas` a `"$tmp/antes/"` y ejecuta `"$tmp/env/bin/python" "$tmp/antes/pruebas/flujo_mac.py"`. Para regenerar el vídeo instala FFmpeg con libx264 y ejecuta `"$tmp/env/bin/python" pruebas/visemas.py`. El comando sustituye `firmware/graficos/Pelusa-voz.mp4`.
 
 Para evaluar solo el código actual, omite la extracción con Git y el argumento `--base "$tmp/antes"`. Esto también funciona con el ZIP del proyecto. La instalación de las dependencias puede requerir Internet. Los ensayos eliminan los archivos temporales al finalizar. Los resultados pueden variar con otras versiones del sintetizador o de sus voces.
 

@@ -16,13 +16,15 @@ El simulador usa las mismas rutinas de dibujo, detección de voz y comparación 
 
 ![Pelusa saluda, escucha, piensa y habla](firmware/graficos/expresiones.png)
 
-Abre la [demo de 12 segundos](firmware/graficos/Pelusa.mp4) o pulsa **Ver demo sin micrófono** en el simulador **1.2.5**. Con la app en espera, haz clic derecho en Pelusa para probar los **21 gestos** y las **9 formas de boca**. Durante la conversación, el borde reacciona al audio y la boca sigue el nivel de salida.
+En el [simulador 1.2.6](prototipo/mac/) encontrarás **21 gestos** y **9 bocas** debajo de Pelusa. Elige cualquiera de los dos menús o recorre las 30 opciones con las flechas. Toca a Pelusa para volver al saludo. La [demo de 12 segundos](firmware/graficos/Pelusa.mp4) muestra el ciclo de una conversación.
+
+En la [prueba con sonido](firmware/graficos/Pelusa-voz.mp4), Pelusa mueve la boca al ritmo de una voz sintética local. El simulador y las placas estiman la forma de la boca a partir del audio que reproducen, incluida la respuesta de OpenAI. El cálculo local es aproximado y no necesita otra petición al servidor.
 
 Para ensayar mensajes con cada gesto, abre [Pelusa-visor.html](firmware/graficos/pelusa/Pelusa-visor.html) desde la copia local del proyecto. Conserva la estructura de carpetas. Desmarca **Usar texto del gesto** para probar el espacio sin rótulo inferior. **Ver halo fijo** añade el borde de una captura del firmware. La [guía del motor gráfico](firmware/README.md#pelusa-v2) explica los estados y las actualizaciones parciales.
 
 El firmware de la A2 y la BOX ahora busca **30 fps con voz y 10 fps en las pausas**. El objetivo está pendiente de [medición en placa](firmware/README.md#medir-la-fluidez-en-el-esp32-s3). La [comparación de consumo de la A2](A2/autonomia/HALO.md) evalúa por separado la diferencia respecto a la versión anterior y el objetivo de 72 horas.
 
-Para probar varias veces «Hola, Còdol», graba tres tomas nuevas y pulsa **Escucha continua**. Tienes un minuto de prueba local. Si un intento falla, para la escucha y pulsa **Sí, era mi frase**. Si reconoce otra frase por error, pulsa **Era otra frase**. Las correcciones se conservan solo durante esa sesión. Consulta los [resultados y las pruebas reproducibles de activación](pruebas/README.md).
+Para probar varias veces «Hola, Còdol», graba tres tomas y pulsa **Escucha continua**. Si aparece **Tomas diferentes** con una variante guardada, repite la frase sin borrar el perfil. Dos tomas que coincidan entre sí pueden sustituir una primera toma atípica. Tienes un minuto de prueba local. Si un intento falla, para la escucha y pulsa **Sí, era mi frase**. Si reconoce otra frase por error, pulsa **Era otra frase**. Las correcciones se conservan solo durante esa sesión. Consulta los [resultados y las pruebas reproducibles de activación](pruebas/README.md).
 
 ## Placa A2
 

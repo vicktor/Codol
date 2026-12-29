@@ -47,7 +47,8 @@ static void animate(void *unused) {
         xQueuePeek(views,&v,portMAX_DELAY);
         unsigned level=v.mood==SPEAKING ? box_volume() : v.energy;
         int64_t begin=esp_timer_get_time();
-        enum face_damage damage=frame_render(&stats,pixels,v.mood,begin,level,v.takes);
+        unsigned mouth=v.mood==SPEAKING?codol_audio_mouth():0;
+        enum face_damage damage=frame_render_with_mouth(&stats,pixels,v.mood,begin,level,v.takes,mouth);
 #if CONFIG_CODOL_VOICE
         caption(pixels,v.mood,true);
 #else

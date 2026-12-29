@@ -1,5 +1,6 @@
 #pragma once
 #include "../../firmware/main/face.h"
+#include "../../firmware/main/viseme.h"
 #include "../../firmware/main/kws.h"
 
 /* Process the first utterance exactly as the board, keeping Swift away from the

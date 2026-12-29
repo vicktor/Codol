@@ -60,7 +60,8 @@ static esp_err_t draw_frame(enum codol_mood state,int takes,unsigned energy,bool
     bool direct=frame_voice(state) && frame_continues(&stats,state,start);
     uint16_t *target=direct?codol_display_buffer():pixels;
     if(!target) return ESP_ERR_INVALID_STATE;
-    frame_render(&stats,target,state,start,energy,takes);
+    unsigned mouth=state==SPEAKING?codol_audio_mouth():0;
+    frame_render_with_mouth(&stats,target,state,start,energy,takes,mouth);
     int64_t drawn=esp_timer_get_time();
     esp_err_t result=codol_display_draw(target);
     if(result==ESP_OK) {

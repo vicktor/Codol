@@ -91,7 +91,11 @@ static int clips(int argc, char **argv)
     for (int i = 1; i < argc; ++i) {
         size_t n = read_clip(argv[i]);
         if (!n || (i <= 3 && !codol_kws_train(pcm, n))) {
-            fprintf(stderr, "No se pudo leer o entrenar %s\n", argv[i]);
+            if (n) {
+                fprintf(stderr, "Alta rechazada %s, motivo %d, similitud %.4f, umbral %.4f\n",
+                        argv[i], (int)codol_kws_last_reason(), (double)codol_kws_last_score(),
+                        (double)codol_kws_last_cutoff());
+            } else fprintf(stderr, "No se pudo leer %s\n", argv[i]);
             return EXIT_FAILURE;
         }
         if (i > 3) {
@@ -114,6 +118,78 @@ static void refresh_crc(uint8_t *p, size_t len)
     }
     v = ~v;
     for (int j = 0; j < 4; ++j) p[len-4+(size_t)j] = (uint8_t)(v >> (8*j));
+}
+
+static void expect_reason(enum codol_kws_reason expected)
+{
+    CHECK(codol_kws_last_reason() == expected);
+    CHECK(codol_kws_last_score() == -1.0f && codol_kws_last_cutoff() == -1.0f);
+}
+
+/* Never let a first bad recording silently anchor the profile or replace
+ * it on the basis of a single contradictory example. */
+static void enrollment(void)
+{
+    codol_kws_clear();
+    CHECK(!codol_kws_match(pcm, 16000, NULL));
+    expect_reason(CODOL_KWS_EMPTY);
+    CHECK(!codol_kws_train(NULL, 16000));
+    expect_reason(CODOL_KWS_LENGTH);
+    memset(pcm, 0, sizeof pcm);
+    CHECK(!codol_kws_train(pcm, 16000));
+    expect_reason(CODOL_KWS_QUIET);
+    pcm[7000] = 20000;
+    CHECK(!codol_kws_train(pcm, 16000));
+    expect_reason(CODOL_KWS_SHORT_VOICE);
+    for (int i = 0; i < 16000; ++i) pcm[i] = INT16_MAX;
+    CHECK(!codol_kws_train(pcm, 16000));
+    expect_reason(CODOL_KWS_CLIPPED);
+    for (int i = 0; i < 16000; ++i) pcm[i] = (int16_t)(noise() * 6000);
+    CHECK(!codol_kws_train(pcm, 16000));
+    expect_reason(CODOL_KWS_NO_SPEECH);
+    CHECK(!codol_kws_count() && !codol_kws_pending());
+
+    CHECK(codol_kws_train(pcm, token(1, 15000, 0, 140, 3700, 0)));
+    expect_reason(CODOL_KWS_OK);
+    size_t len = codol_kws_export(blob, sizeof blob);
+    CHECK(len > 12);
+    CHECK(!codol_kws_train(pcm, token(0, 15000, 0, 140, 3700, 0)));
+    CHECK(codol_kws_count() == 1 && codol_kws_pending() && !codol_kws_recovered());
+    CHECK(codol_kws_last_reason() == CODOL_KWS_MISMATCH);
+    CHECK(codol_kws_last_score() >= 0.0f && codol_kws_last_score() < codol_kws_last_cutoff());
+    CHECK(codol_kws_export(copy, sizeof copy) == len && !memcmp(copy, blob, len));
+    CHECK(!codol_kws_match(pcm, 15000, NULL));
+    CHECK(codol_kws_pending());
+    CHECK(codol_kws_import(blob, len) && !codol_kws_pending());
+    CHECK(!codol_kws_train(pcm, 15000));
+    CHECK(!codol_kws_train(NULL, 0) && codol_kws_pending());
+    CHECK(codol_kws_train(pcm, token(0, 16200, 320, 145, 2100, 20)));
+    CHECK(codol_kws_recovered() && !codol_kws_pending() && codol_kws_count() == 2);
+    CHECK(codol_kws_last_score() >= codol_kws_last_cutoff());
+    CHECK(codol_kws_last_cutoff() == 0.72f);
+    CHECK(!codol_kws_train(pcm, token(1, 15000, 0, 140, 3700, 0)));
+    CHECK(!codol_kws_recovered() && !codol_kws_pending() && codol_kws_count() == 2);
+    CHECK(codol_kws_train(pcm, token(0, 14400, 0, 140, 3600, 0)));
+    CHECK(codol_kws_count() == 3 && !codol_kws_train(pcm, 14400));
+    expect_reason(CODOL_KWS_FULL);
+    float score = 0;
+    CHECK(codol_kws_match(pcm, 14400, &score));
+    CHECK(score == codol_kws_last_score() && codol_kws_last_cutoff() == codol_kws_threshold());
+    CHECK(!codol_kws_match(pcm, token(1, 15000, 0, 140, 3700, 0), &score));
+    CHECK(codol_kws_last_reason() == CODOL_KWS_MISMATCH && score == codol_kws_last_score());
+
+    /* A retry that agrees with the original keeps it. The previous duration
+     * gate rejected this valid pair before comparing any of the spectra. */
+    codol_kws_clear();
+    CHECK(codol_kws_train(pcm, token(0, 19500, 0, 140, 3200, 0)));
+    CHECK(!codol_kws_train(pcm, token(2, 15000, 0, 140, 3200, 0)));
+    CHECK(codol_kws_pending());
+    CHECK(codol_kws_train(pcm, token(0, 10500, 0, 140, 1800, 8)));
+    CHECK(codol_kws_count() == 2 && !codol_kws_pending() && !codol_kws_recovered());
+    CHECK(codol_kws_train(pcm, token(0, 14200, 0, 145, 3300, 15)));
+    evaluate("Ritmo variable tras el alta", token(0, 12500, 640, 143, 1900, 17), true);
+    codol_kws_clear();
+    CHECK(!codol_kws_pending() && !codol_kws_recovered());
 }
 
 int main(int argc, char **argv)
@@ -212,6 +288,7 @@ int main(int argc, char **argv)
     evaluate("Longitud máxima", n, true);
     codol_kws_clear();
     CHECK(codol_kws_count() == 0);
+    enrollment();
     puts("Pruebas sintéticas de activación superadas.");
     return 0;
 }

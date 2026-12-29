@@ -29,6 +29,9 @@ esp_err_t codol_audio_beep(void);
  */
 unsigned codol_audio_output_level(void);
 
+/** Visema estimado a partir de la salida de audio. Solo en la tarea de pantalla. */
+unsigned codol_audio_mouth(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -109,7 +109,24 @@ static void test_incremental(void) {
     assert(count[FACE_FULL]==4 && count[FACE_BODY]>=6 && count[FACE_MOUTH]>30 && count[FACE_HALO]>150);
 }
 
+/* El halo conserva su nivel aunque cambie la vocal. Un visema estable
+ * no debe volver a enviarse a la pantalla de la BOX. */
+static void test_spoken(void) {
+    frame_stats_t stats={0};
+    for(unsigned i=0;i<36;i++) {
+        unsigned mouth=i/2%9;
+        int64_t t=16000000+33333LL*i;
+        enum face_damage changed=frame_render_with_mouth(&stats,screen,SPEAKING,t,65,0,mouth);
+        assert(changed==(i==0?FACE_FULL:i%2?FACE_HALO:FACE_MOUTH));
+        face_draw(reference,SPEAKING,(uint32_t)((t-stats.origin)/1000),65,0);
+        face_draw_mouth(reference,mouth);
+        assert(!memcmp(reference,screen,sizeof screen));
+        frame_sample(&stats,t,t+1000,t+10000);
+    }
+}
+
 int main(void) {
+    test_spoken();
     test_layout();
     test_mouth();
     test_incremental();

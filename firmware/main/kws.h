@@ -22,6 +22,21 @@ extern "C" {
 #define CODOL_KWS_THRESHOLD 0.84f
 #endif
 
+/* Diagnostic for the last train or match. Both score and cutoff are -1
+ * if no comparison was possible (including the first successful take). */
+enum codol_kws_reason {
+    CODOL_KWS_OK, CODOL_KWS_LENGTH, CODOL_KWS_CLIPPED, CODOL_KWS_QUIET,
+    CODOL_KWS_SHORT_VOICE, CODOL_KWS_NO_SPEECH, CODOL_KWS_MISMATCH,
+    CODOL_KWS_FULL, CODOL_KWS_EMPTY, CODOL_KWS_EXCLUDED, CODOL_KWS_WEAK_SUPPORT
+};
+enum codol_kws_reason codol_kws_last_reason(void);
+float codol_kws_last_score(void);
+float codol_kws_last_cutoff(void);
+/* An inconsistent second take stays provisional in RAM. Two matching new
+ * takes can replace an outlying first. Provisional takes are never exported. */
+bool codol_kws_pending(void);
+bool codol_kws_recovered(void);
+
 /* Fails without changing the bank for poor input or a full bank. */
 bool codol_kws_train(const int16_t *pcm, size_t n);
 /* Optional score is a similarity in [0,1], not a probability. */

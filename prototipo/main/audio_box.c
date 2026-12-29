@@ -3,6 +3,7 @@
  * Una sola tarea es propietaria de la API de audio y de los bloques PCM.
  */
 #include "audio.h"
+#include "output_meter.h"
 #include "box.h"
 #include <stdbool.h>
 #include <stdatomic.h>
@@ -26,8 +27,18 @@ static int16_t block[FRAMES * 2];
 static volatile uint32_t overruns;
 static uint32_t seen_overruns;
 static bool ready;
-static atomic_uint meter;
-unsigned box_volume(void) { return atomic_load(&meter); }
+static DRAM_ATTR output_meter_t meter;
+unsigned box_volume(void) { return output_meter_level(&meter); }
+unsigned codol_audio_mouth(void) { return output_meter_mouth(&meter); }
+
+static bool IRAM_ATTR transmitted(i2s_chan_handle_t ch, i2s_event_data_t *event, void *ctx)
+{
+    (void)ch;
+    (void)ctx;
+    if(event && event->dma_buf && event->size==sizeof block)
+        output_meter_push(&meter,event->dma_buf,FRAMES,4,8);
+    return false;
+}
 
 /* La interrupción de RX es el único escritor de este contador. */
 static bool IRAM_ATTR overflow(i2s_chan_handle_t ch, i2s_event_data_t *event, void *ctx)
@@ -59,6 +70,8 @@ static esp_err_t start_i2s(void)
     if (e == ESP_OK) e = i2s_channel_init_std_mode(tx, &fmt);
     if (e == ESP_OK) e = i2s_channel_init_std_mode(rx, &fmt);
     if (e == ESP_OK) e = i2s_channel_register_event_callback(rx, &callbacks, NULL);
+    const i2s_event_callbacks_t tx_callbacks = { .on_sent = transmitted };
+    if (e == ESP_OK) e = i2s_channel_register_event_callback(tx, &tx_callbacks, NULL);
     if (e == ESP_OK) e = i2s_channel_enable(tx);
     if (e == ESP_OK) e = i2s_channel_enable(rx);
     return e;
@@ -254,6 +267,7 @@ static esp_err_t play(const int16_t *pcm, size_t frames)
     memset(block, 0, sizeof block);
     esp_err_t e = send_block();
     if (e == ESP_OK) e = gpio_set_level(PA_CTRL, 1);
+    if (e == ESP_OK) output_meter_start(&meter);
     for (size_t pos = 0; pos < frames && e == ESP_OK; ) {
         const size_t n = frames - pos > FRAMES ? FRAMES : frames - pos;
         memset(block, 0, sizeof block);
@@ -265,12 +279,6 @@ static esp_err_t play(const int16_t *pcm, size_t frames)
             const int sample = pcm ? pcm[p] / 4 : sine[p % 16];
             block[2*i] = block[2*i + 1] = (int16_t)(sample * gain / FADE);
         }
-        unsigned amplitude = 0;
-        for (size_t i = 0; i < n; ++i) {
-            int sample = block[i * 2];
-            amplitude += sample < 0 ? -sample : sample;
-        }
-        atomic_store(&meter, amplitude / (8 * n));
         e = send_block();
         if (e == ESP_OK) e = receive(FRAMES); /* Descartar el eco sin llenar RX. */
         pos += n;
@@ -278,7 +286,7 @@ static esp_err_t play(const int16_t *pcm, size_t frames)
     /* El bloque final de voz debe salir físicamente antes de apagar el PA. */
     memset(block, 0, sizeof block);
     for (unsigned i = 0; i < DESCRIPTORS + 1 && e == ESP_OK; ++i) e = send_block();
-    atomic_store(&meter, 0);
+    output_meter_stop(&meter);
     const esp_err_t off = gpio_set_level(PA_CTRL, 0);
     if (off != ESP_OK) return off;
     const esp_err_t drain = drain_rx();

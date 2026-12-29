@@ -1,4 +1,4 @@
-# Activación local por frase aprendida · 1.2
+# Activación local por frase aprendida · 1.2.6
 
 Còdol compara una frase breve con tres ejemplos de la misma voz. La activación funciona sin Internet. El ESP32 y el simulador usan el mismo motor en C. El Mac permite además corregir el último intento durante la sesión.
 
@@ -7,7 +7,7 @@ Còdol compara una frase breve con tres ejemplos de la misma voz. La activación
 ## Entrenar y comprobar el perfil
 
 1. Elige una frase de varias sílabas, como «Hola, Còdol». Graba tres veces la frase completa a un volumen cómodo, con pequeñas variaciones de ritmo. Espera al final del tono de aviso en las placas.
-2. Si el alta rechaza una toma, comprueba el ruido, el volumen y que se oigan ambos extremos de la frase. Una toma nueva debe alcanzar una similitud de 0,60 con al menos una anterior. Las tomas válidas se conservan.
+2. Si el alta rechaza una toma, comprueba el ruido, el volumen y que se oigan ambos extremos de la frase. Una toma nueva debe alcanzar una similitud de 0,60 con al menos una anterior. Si la segunda toma es válida pero queda por debajo de 0,60, el motor guarda su plantilla como provisional. Si la siguiente también difiere de la primera y alcanza 0,72 con la provisional, ambas sustituyen la primera y cuentan como dos tomas. Falta una más para completar el perfil. Una provisional no participa en el reconocimiento ni se exporta a NVS.
 3. En el [simulador del Mac](../prototipo/mac/), pulsa «Probar frase». Alterna la frase objetivo con palabras parecidas. Anota el resultado, las dos mejores similitudes y el umbral. La puntuación mide semejanza acústica y no equivale a una probabilidad.
 4. Si necesitas sustituir el perfil, pulsa «Borrar» en el Mac. En las placas, la pulsación larga de unos siete segundos borra la clave `wake` de NVS y limpia el banco en memoria. Sigue los controles de tu placa para repetir el alta.
 
@@ -17,7 +17,10 @@ Còdol compara una frase breve con tres ejemplos de la misma voz. La activación
 |---|---|---|
 | Sin voz detectable | La captura no produjo un segmento de voz. | Micrófono de entrada, nivel y ruido ambiente. |
 | Duración fuera de rango | El segmento dura menos de 0,30 s o más de 2,00 s. | Pronuncia una sola frase sin pausas largas. |
-| Revisa la toma | El motor no pudo extraer una plantilla válida. | Evita la saturación y los sonidos casi constantes. |
+| Voz muy baja | La amplitud útil fue insuficiente. | Acércate al micrófono. |
+| Audio saturado | Más del 1 % de las muestras alcanzó el límite. | Baja la ganancia o aléjate del micrófono. |
+| Frase incompleta o Voz poco clara | Hay poca voz útil o el espectro apenas cambia. | Evita golpes al empezar y completa la frase. |
+| Tomas diferentes | La toma quedó por debajo del mínimo mostrado. | Si la app conserva la variante, repítela sin borrar el perfil. |
 | Sin coincidencia | La mejor similitud quedó por debajo del umbral. | Si dijiste la frase completa, puedes confirmar ese intento. |
 | Solo coincide una toma | La mejor superó o igualó el umbral y la segunda quedó corta. | Comprueba si una toma de alta suena muy distinta del resto. |
 | Se parece a otra frase | Se parece a un ejemplo descartado durante esta sesión. | Revisa la última decisión si habías pronunciado la frase correcta. |
@@ -30,11 +33,11 @@ El simulador guarda en RAM hasta cuatro ejemplos positivos y cuatro negativos ad
 
 ## Cómo se toma la decisión
 
-La captura de activación procesa bloques de 20 ms y espera 600 ms de silencio para cerrar una frase. En la 1.2.1, si aumenta el ruido durante una frase, el detector busca cinco bloques de nivel bajo y estable respecto al pico de voz. Cuando también se cumple el criterio de cruces por cero o una caída de al menos diez veces en amplitud, actualiza el nivel de fondo al estimar la pausa. La escucha de una consulta usa 360 ms y conserva su umbral original. El detector de actividad vocal de [vad.c](main/vad.c) separa los fragmentos. La comparación de [kws.c](main/kws.c) se aplica una vez por fragmento. El sonido del propio altavoz debe quedar fuera de la captura de activación.
+La captura de activación procesa bloques de 20 ms y espera 600 ms de silencio para cerrar la frase. Si la primera palabra ha durado menos de 400 ms, deja hasta 760 ms para la siguiente. La versión 1.2.6 se adapta con más rapidez a un micrófono silencioso, identifica algunos zumbidos estables y descarta impulsos breves aislados antes de hablar. Si aumenta el ruido durante una frase, el detector busca cinco bloques de nivel bajo y estable respecto al pico de voz. Cuando también se cumple el criterio de cruces por cero o una caída de al menos diez veces en amplitud, actualiza el nivel de fondo al estimar la pausa. La escucha de una consulta usa 360 ms y conserva su umbral original. El detector de actividad vocal de [vad.c](main/vad.c) separa los fragmentos. La comparación de [kws.c](main/kws.c) se aplica una vez por fragmento. El sonido del propio altavoz debe quedar fuera de la captura de activación.
 
 Cada 20 ms se analiza una ventana de 25 ms con preénfasis de 0,65, ventana de Hann, FFT de 512 puntos y 16 bandas mel entre 100 y 7000 Hz. El motor estima el ruido por banda usando hasta ocho ventanas de baja energía. Antes del logaritmo añade 0,03 a la energía de cada banda dividida por el máximo de su trama. Después resta la media de cada banda sobre las tramas activas y normaliza los vectores, que se guardan en enteros de ocho bits.
 
-Se rechazan fragmentos con más del 1 % de muestras prácticamente saturadas, potencia de señal alterna insuficiente, menos de ocho tramas activas o espectro casi estacionario. El alineamiento temporal dinámico (DTW) conserva hasta dos tramas de silencio consecutivas y admite una relación de duraciones de 0,60 a 1,67 tras compactar las pausas. La búsqueda se limita a una franja aproximada del 18 % más dos tramas. Para distinguir mejor palabras parecidas, el coste local se incrementa en la parte que supera el 40 % de la unidad de distancia.
+Se rechazan fragmentos con más del 1 % de muestras prácticamente saturadas, potencia de señal alterna insuficiente, menos de ocho tramas activas o espectro casi estacionario. Antes de comparar se suaviza cada trama con las dos vecinas, asignando peso cuatro a la central y uno a cada vecina. Las plantillas CKWS 2 almacenadas siguen siendo válidas. El alineamiento temporal dinámico (DTW) conserva hasta dos tramas de silencio consecutivas y admite una relación de duraciones entre 0,5 y 2 tras compactar las pausas. Tolera hasta 40 ms de desfase inicial con penalización. La búsqueda se limita a una franja aproximada del 22 % más dos tramas a cada lado. El coste local aumenta en la parte que supera el 40 % de la unidad de distancia y se duplica cuando ambas secuencias llegan a su último 10 %. Así se da más peso a la terminación de frases que empiezan igual.
 
 ### Umbrales de la versión 1.2
 

@@ -17,7 +17,7 @@ Esta variante de desarrollo está pensada para ensayar el tacto, las expresiones
 
 ## Uso
 
-1. **ECO LOCAL** es el modo predeterminado. Tocar y soltar, esperar el tono, hablar y guardar silencio. El dispositivo reproduce la frase y anima la cara con su nivel de audio. No usa wifi ni envía grabaciones.
+1. **ECO LOCAL** es el modo predeterminado. Tocar y soltar, esperar el tono, hablar y guardar silencio. El dispositivo reproduce la frase. El volumen mueve el halo y el [análisis del audio enviado al altavoz](../firmware/README.md#pelusa-v2) elige una de las nueve bocas de Pelusa. No usa wifi ni envía grabaciones.
 2. Mantener pulsada la pantalla unos dos segundos y soltar. Repetir una frase breve tras cada uno de los tres tonos. Solo se guardan las plantillas en la memoria del equipo. Las tomas válidas duran de 0,30 a 2 segundos. Para borrar las tres, mantener pulsado siete segundos y soltar. BOOT permite el mismo control una vez arrancado.
 3. Tras el aprendizaje, pronunciar la frase y esperar al tono para la consulta. También se puede tocar la pantalla. Un toque durante la escucha la cancela. La cara se atenúa en espera. El detector local sigue funcionando con las tres tomas.
 4. **VOZ A IA** requiere la configuración privada descrita abajo. Tras la activación, la consulta se envía al servidor. Mientras espera, Còdol sigue animado. La respuesta por el altavoz está generada por IA. Un fallo muestra una cara de error y permite reintentar. No hay escucha simultánea durante la reproducción.

@@ -10,15 +10,16 @@ Si recibiste **Codol.app**, ábrela con doble clic. Si tienes el código fuente,
 ./prototipo/mac/Abrir.command
 ```
 
-Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de comandos de Xcode con Swift. Si faltan, se instalan con `xcode-select --install`. El script compila para la arquitectura del Mac y deja una app con firma local en `prototipo/mac/build/1.2.5/Codol.app`. No requiere paquetes adicionales. Una copia compilada en Apple Silicon necesita un Mac compatible. La firma local carece de notarización de Apple.
+Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de comandos de Xcode con Swift. Si faltan, se instalan con `xcode-select --install`. El script compila para la arquitectura del Mac y deja una app con firma local en `prototipo/mac/build/1.2.6/Codol.app`. No requiere paquetes adicionales. Una copia compilada en Apple Silicon necesita un Mac compatible. La firma local carece de notarización de Apple.
 
-## Probar «Hola, Còdol» en la versión 1.2.5
+## Probar «Hola, Còdol» en la versión 1.2.6
 
-1. Comprueba que la esquina inferior indica **SIMULADOR MAC 1.2.5**. El perfil se conserva en memoria durante una sesión. Cada sesión requiere tres tomas.
+1. Comprueba que la esquina inferior indica **SIMULADOR MAC 1.2.6**. El perfil se conserva en memoria durante una sesión. Cada sesión requiere tres tomas.
 2. Pulsa **Grabar toma 1**, espera a que se indique que el micrófono está activo y di «Hola, Còdol» a tu ritmo habitual. Deja una pausa. Repite con las dos tomas restantes, variando un poco el ritmo de forma natural. Se admite una frase de 0,3 a 2 segundos y se espera hasta cinco segundos por toma.
+   Si aparece **Tomas diferentes** y se ha guardado una variante, repite la frase con el mismo ritmo sin borrar el perfil. Si las dos últimas tomas coinciden entre sí y difieren de la primera, verás **Dos tomas coinciden**. En ese caso solo falta una toma válida. Si ves **Voz muy baja**, **Audio saturado** o **Frase incompleta**, corrige la causa indicada antes de volver a grabar.
 3. Pulsa **Probar frase** y repítela una vez. En cada intento verás la mejor similitud, la segunda y el umbral. Una coincidencia indica que las características acústicas se parecen a las de tus tomas. La puntuación carece de valor como probabilidad o identificación del hablante.
 4. Si el simulador rechaza una frase correcta, pulsa **Sí, era mi frase**. Para una activación equivocada, pulsa **Era otra frase**. Cada corrección utiliza el último intento válido una sola vez. No se repite la grabación. Si faltó voz, se recortó la señal o la duración quedó fuera de rango, vuelve a probar. El contador conserva las decisiones originales.
-5. Con **Escucha continua** puedes probar varias veces durante un minuto sin volver a pulsar el botón. Deja unos 600 ms de silencio entre frases. El simulador vuelve a escuchar tras cada resultado. Pulsa **Parar escucha** para salir antes de tiempo o corregir el último intento. Esta función solo comprueba la activación y nunca inicia una consulta de IA.
+5. Con **Escucha continua** puedes probar varias veces durante un minuto sin volver a pulsar el botón. Deja aproximadamente un segundo de silencio entre frases. El simulador vuelve a escuchar tras cada resultado. Pulsa **Parar escucha** para salir antes de tiempo o corregir el último intento. Esta función solo comprueba la activación y nunca inicia una consulta de IA.
 
 **Perfil local.** La app mantiene las tres tomas como plantillas espectrales. Durante la sesión puede conservar además cuatro ejemplos positivos y cuatro negativos. El micrófono de activación se cierra al terminar la prueba y las muestras de audio se descartan. Si quieres empezar de cero, pulsa **Borrar** en la sección de la frase. Al cerrar la ventana se borra el perfil entero, incluidas las correcciones. El firmware usa el mismo motor base con tres tomas. Las correcciones del simulador son una herramienta local y no se copian al ESP32.
 
@@ -30,8 +31,8 @@ Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de c
 
 - **Ver demo sin micrófono** muestra cómo Pelusa saluda al despertar, escucha, piensa, responde y se duerme. Son doce segundos de animación con volumen simulado, sin grabaciones, sonido ni red. Puedes salir en cualquier momento.
 - **Elegir expresión** permite repetir el saludo, ver a Pelusa dormida en el Mac o mantenerla hablando con volumen simulado en **Voz**. Toca a Pelusa para recorrer las siete expresiones. **Simular error** permite probar nueve casos de fallo.
-- **Clic derecho o Control + clic sobre Pelusa** permite explorar los 21 gestos de la tabla y las nueve bocas. Elige un gesto para verlo en bucle o una boca para verla fija. Haz clic sobre Pelusa para volver al saludo. Después del saludo respira y parpadea hasta que la necesites. El menú se desactiva durante la demo, la grabación, la consulta y la reproducción.
-- **Probar audio** reproduce tres notas locales. Durante la reproducción de estas notas, tu voz o la respuesta de IA, la boca de Pelusa elige entre cuatro grados de apertura según el volumen de salida. El halo cálido responde al mismo nivel. Al escuchar, el halo azul reacciona al micrófono.
+- **21 gestos** y **9 bocas** aparecen debajo de los controles de audio. Elige un gesto para verlo en bucle o una boca para verla fija. Las dos flechas recorren las 30 opciones y el contador indica cuál estás viendo. Toca a Pelusa para salir. El clic derecho sobre ella conserva la galería agrupada por temas. Estos controles quedan desactivados durante la demo, la grabación, la consulta y la reproducción.
+- **Probar audio** reproduce tres notas locales. Para probar la sincronía habla con **Grabar mi voz** o mira [Pelusa con sonido](../../firmware/graficos/Pelusa-voz.mp4). Durante la reproducción de tu voz o de la respuesta de IA, la app analiza 50 ms de audio alrededor de la posición del reproductor. El halo cálido sigue el volumen de salida y el azul sigue la entrada.
 - **Grabar mi voz** permite grabar hasta ocho segundos, de forma independiente al perfil. Pulsa **Detener** para reproducir antes. **Reproducir** repite la última frase y el botón **Borrar** situado debajo de la cara la descarta. Solo esa grabación se puede enviar a la IA tras confirmarlo.
 - El indicador superior muestra el estado del micrófono. Si deniegas el permiso, puedes revisarlo en Ajustes del Sistema → Privacidad y seguridad → Micrófono.
 
@@ -43,7 +44,7 @@ Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de c
 | Tareas | Calendario, correo y buscar |
 | Descanso | Parpadear, respirar y dormir |
 
-Las opciones de **Tareas** muestran únicamente gestos. **Conversación → Hablar** recorre las nueve formas de la boca en una secuencia de ejemplo. Las vocales y consonantes del menú **Bocas** sirven como referencias visuales. Durante la reproducción la animación responde al volumen y desconoce los fonemas.
+Las opciones de **Tareas** muestran únicamente gestos. **Conversación → Hablar** recorre las nueve formas de la boca en una secuencia de ejemplo. El audio real activa las nueve formas según el sonido. El [analizador](../../firmware/main/viseme.c) reconoce indicios de cierre, apertura, cinco vocales y fricción labial. Puede confundir sonidos rápidos o superpuestos. No transcribe lo que dices ni utiliza una llamada adicional a la IA.
 
 ## Respuesta de IA opcional
 

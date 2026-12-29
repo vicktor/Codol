@@ -39,23 +39,14 @@ static uint32_t seen_overruns;
  * El búfer ya incluye los fundidos y la atenuación, con dos canales iguales.
  * La ISR no conserva el puntero al descriptor ni accede a PSRAM o a I2C.
  */
-static atomic_uint meter_on, meter_level;
+#include "output_meter.h"
+static DRAM_ATTR output_meter_t meter;
 static bool IRAM_ATTR transmitted(i2s_chan_handle_t ch, i2s_event_data_t *event, void *ctx)
 {
     (void)ch;
     (void)ctx;
-    if (!atomic_load_explicit(&meter_on, memory_order_relaxed)) return false;
-    unsigned sum = 0;
-    if (event && event->dma_buf && event->size == BLOCK_BYTES) {
-        const uint8_t *p = event->dma_buf;
-        for (unsigned i = 0; i < FRAMES; ++i, p += FRAME_BYTES) {
-            const int sample = (int16_t)((uint16_t)p[1] | ((uint16_t)p[2] << 8));
-            sum += sample < 0 ? -sample : sample;
-        }
-    }
-    /* Envolvente digital. La media absoluta de 1600 equivale al nivel 100. */
-    const unsigned level = sum / (FRAMES * 16u);
-    atomic_store_explicit(&meter_level, level > 100 ? 100 : level, memory_order_relaxed);
+    if(event && event->dma_buf && event->size==BLOCK_BYTES)
+        output_meter_push(&meter,(const uint8_t *)event->dma_buf+1,FRAMES,FRAME_BYTES,16);
     return false;
 }
 #endif
@@ -63,10 +54,19 @@ static bool IRAM_ATTR transmitted(i2s_chan_handle_t ch, i2s_event_data_t *event,
 unsigned codol_audio_output_level(void)
 {
 #if CONFIG_CODOL_PANEL_EXPERIMENTAL
-    if (atomic_load_explicit(&meter_on, memory_order_relaxed))
-        return atomic_load_explicit(&meter_level, memory_order_relaxed);
-#endif
+    return output_meter_level(&meter);
+#else
     return 0;
+#endif
+}
+
+unsigned codol_audio_mouth(void)
+{
+#if CONFIG_CODOL_PANEL_EXPERIMENTAL
+    return output_meter_mouth(&meter);
+#else
+    return 0;
+#endif
 }
 
 /* Las interrupciones de RX son el único escritor de este contador. */
@@ -326,8 +326,7 @@ static esp_err_t play(const int16_t *pcm, size_t frames)
      */
     esp_err_t e = codol_amp_enable(true);
 #if CONFIG_CODOL_PANEL_EXPERIMENTAL
-    atomic_store_explicit(&meter_level, 0, memory_order_relaxed);
-    atomic_store_explicit(&meter_on, e == ESP_OK, memory_order_relaxed);
+    if (e == ESP_OK) output_meter_start(&meter);
 #endif
     memset(block, 0, BLOCK_BYTES);
     if (e == ESP_OK) e = send_block();
@@ -339,7 +338,7 @@ static esp_err_t play(const int16_t *pcm, size_t frames)
     memset(block, 0, BLOCK_BYTES);
     for (unsigned i = 0; i < DESCRIPTORS + 1 && e == ESP_OK; ++i) e = send_block();
 #if CONFIG_CODOL_PANEL_EXPERIMENTAL
-    atomic_store_explicit(&meter_on, 0, memory_order_relaxed);
+    output_meter_stop(&meter);
 #endif
     const esp_err_t off = codol_amp_enable(false);
     if (off != ESP_OK) {
