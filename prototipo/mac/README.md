@@ -1,6 +1,6 @@
 # Còdol en el Mac
 
-Conoce a Pelusa v2, la mascota de Còdol. Graba una frase y entrena la activación sin una placa. La app empieza con el micrófono apagado. Funciona en local sin cuenta ni conexión.
+Conoce a Pelusa v2, la mascota de Còdol. Prueba la activación sin una placa con el detector local o entrena tus propias tomas. La app empieza con el micrófono apagado. Funciona en local sin cuenta ni conexión.
 
 ## Abrir
 
@@ -10,11 +10,30 @@ Si recibiste **Codol.app**, ábrela con doble clic. Si tienes el código fuente,
 ./prototipo/mac/Abrir.command
 ```
 
-Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de comandos de Xcode con Swift. Si faltan, se instalan con `xcode-select --install`. El script compila para la arquitectura del Mac y deja una app con firma local en `prototipo/mac/build/1.2.8/Codol.app`. No requiere paquetes adicionales. Una copia compilada en Apple Silicon necesita un Mac compatible. La firma local carece de notarización de Apple.
+Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de comandos de Xcode con Swift. Si faltan, se instalan con `xcode-select --install`. El script compila para la arquitectura del Mac y deja una app con firma local en `prototipo/mac/build/1.2.9/Codol.app`. No requiere paquetes adicionales. Una copia compilada en Apple Silicon necesita un Mac compatible. La firma local carece de notarización de Apple.
 
-## Probar «Hola, Còdol» y «Còdol» en la versión 1.2.8
+## IA Mac
 
-1. Comprueba que la esquina inferior indica **SIMULADOR MAC 1.2.8**. Selecciona la frase que quieras probar. Cada perfil tiene sus propias tres tomas, correcciones, sensibilidad y resultados. El selector sirve para separarlos. El detector compara sonidos y no transcribe lo que dices.
+Con el codificador incluido, la 1.2.9 arranca en **IA Mac**. Pulsa **Probar frase** y di «Còdol» o «Hola, Còdol» una vez. No necesitas grabar ejemplos previos. Con **Escucha continua** puedes alternar las dos frases durante un minuto, con una pausa entre intentos. Prueba también otras palabras. El contador mide activaciones, incluidas las falsas. No conoce tu intención.
+
+**Historial** muestra los últimos doce resultados. Las tres puntuaciones son valores de comparación que pueden salir del intervalo de 0 a 1. Gana la más alta. No son porcentajes. Si falla, pulsa **Indicar qué dije…** y marca la frase correcta o **Ninguna**. Si estás en escucha continua, detenla antes de corregir. Se conserva solo la última toma revisable, como vector de rasgos. Una corrección modifica el resultado de tomas parecidas y el asterisco indica un cambio de decisión. Hasta 32 ejemplos explícitos se guardan en memoria. **Borrar** en este modo restablece los ejemplos y el historial de IA Mac. Al salir se pierden las correcciones.
+
+El detector usa el codificador multilingüe Whisper tiny y [un clasificador de tres salidas](../../pruebas/README.md). Clasifica sonidos en el Mac, sin transcribirlos, enviar grabaciones ni iniciar consultas. La prueba de voz del asistente es independiente. El detector neuronal no se ha trasladado al ESP32. Para ensayar el algoritmo de la placa usa los perfiles descritos más abajo.
+
+### Incluir el modelo al compilar
+
+Si la app ya muestra **IA Mac** activo, no hace falta descargar nada. El repositorio incluye el clasificador y el código, sin el archivo de pesos de Whisper. En un Mac sin el modelo, la compilación normal conserva los modos de tres tomas. Para habilitar el detector, descarga [model.bin de faster-whisper-tiny](https://huggingface.co/Systran/faster-whisper-tiny/resolve/d90ca5fe260221311c53c58e660288d3deb8d356/model.bin) y ejecuta desde la raíz, ajustando la ruta si es necesario.
+
+```sh
+CODOL_WHISPER_TINY="$HOME/Downloads/model.bin" ./prototipo/mac/Abrir.command --test
+./prototipo/mac/Abrir.command
+```
+
+[El conversor](acoustic_model.py) también detecta esa revisión en la caché local de Hugging Face. Comprueba el SHA-256 y extrae 15.266.304 bytes de pesos FP16 al paquete junto a [la licencia](WHISPER-LICENSE.txt). El modelo se expande a FP32 al abrir la app. Para recompilar en el futuro conserva la descarga y facilita de nuevo la ruta si queda fuera de la caché.
+
+## Probar el comparador de la placa
+
+1. Comprueba que la esquina inferior indica **SIMULADOR MAC 1.2.9**. Selecciona la frase que quieras probar. Cada perfil tiene sus propias tres tomas, correcciones, sensibilidad y resultados. El selector sirve para separarlos. El detector compara sonidos y no transcribe lo que dices.
 2. Pulsa **Grabar toma 1**, espera a que se indique que el micrófono está activo y di la frase elegida a tu ritmo habitual. Deja una pausa. Repite con las dos tomas restantes, variando un poco el ritmo de forma natural. Se admite una frase de 0,3 a 2 segundos y se espera hasta cinco segundos por toma.
    Si aparece **Tomas diferentes** y se ha guardado una variante, repite la frase con el mismo ritmo sin borrar el perfil. Si las dos últimas tomas coinciden entre sí y difieren de la primera, verás **Dos tomas coinciden**. En ese caso solo falta una toma válida. Si ves **Voz muy baja**, **Audio saturado** o **Frase incompleta**, corrige la causa indicada antes de volver a grabar.
 3. Para alternar las dos formas elige el otro perfil y graba también sus tres tomas. Activa **Ambas**. Aparece disponible cuando los dos perfiles están completos. Si solo quieres probar uno, basta con dejarlo seleccionado.
@@ -74,7 +93,7 @@ Tras grabar una frase elige **Enviar a la IA…**. Cada envío exige una confirm
 ## Qué se prueba
 
 - La imagen de 480 × 480 usa [face.c](../../firmware/main/face.c) a través de un puente C. Convierte el mismo RGB565 a color de pantalla del Mac.
-- El audio se convierte en memoria a PCM mono de 16 bits a 16 kHz. En estéreo se conserva el canal izquierdo si hay voz útil. Si está casi mudo y el derecho contiene voz claramente más fuerte, se selecciona el derecho durante la toma. Así se evitan cancelaciones por mezcla de canales en oposición de fase. El entrenamiento y la comparación usan [vad.c](../../firmware/main/vad.c) y [kws.c](../../firmware/main/kws.c). El modo continuo procesa las tramas que van llegando y conserva como máximo el segmento en curso y un fragmento de trama.
+- El audio se convierte en memoria a PCM mono de 16 bits a 16 kHz. En estéreo se conserva el canal izquierdo si hay voz útil. Si está casi mudo y el derecho contiene voz claramente más fuerte, se selecciona el derecho durante la toma. Así se evitan cancelaciones por mezcla de canales en oposición de fase. Los perfiles de tres tomas usan [vad.c](../../firmware/main/vad.c) y [kws.c](../../firmware/main/kws.c). El modo continuo procesa las tramas que van llegando y conserva como máximo el segmento en curso y un fragmento de trama.
 - La interfaz reproduce estados de producto y permite ensayar fallos. Las pruebas de sonido del Mac no miden el micrófono, altavoz, latencia, calor ni autonomía del equipo físico.
 
 ## Verificación

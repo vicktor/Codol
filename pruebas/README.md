@@ -1,4 +1,31 @@
-# Reconocimiento de Còdol 1.2.8
+# Reconocimiento de Còdol 1.2.9
+
+## IA Mac sin aprendizaje previo
+
+El clasificador opcional distingue «Hola, Còdol», «Còdol» y otras frases. Se usaron 2.400 ejemplos sintéticos de 12 voces de eSpeak NG. Las primeras 1.900 señales del conjunto de entrenamiento se emplearon para ajustar y las otras 500 para elegir capas y regularización. Con la configuración fijada se volvió a entrenar con las 2.400. El examen se reservó para ocho variantes de voz distintas del mismo sintetizador. No hay muestras humanas. Las grabaciones ya estaban segmentadas antes de entrar al clasificador.
+
+| 480 ejemplos de examen | Predice Hola, Còdol | Predice Còdol | Predice otra |
+|---|---:|---:|---:|
+| Hola, Còdol | 119 | 0 | 1 |
+| Còdol | 0 | 120 | 0 |
+| Otros sonidos del habla | 1 | 1 | 238 |
+
+El ejecutable de la app y el evaluador de Python dieron la misma matriz sin correcciones. Dos frases distintas activaron el detector. Este ensayo cerrado no estima el rendimiento con voz humana, la tasa de falsas alarmas por hora ni el rendimiento de la placa. Los ensayos de otros modos emplean muestras diferentes.
+
+El codificador de Whisper tiny trabaja con 2,4 segundos de contexto y agrupa la parte pronunciada en seis intervalos. La regresión lineal con penalización L2 usa 9.216 valores estandarizados de las cuatro capas de atención. El modelo base está en [Frases.f32](../prototipo/mac/Frases.f32). Las correcciones del usuario ajustan la decisión en memoria en función de su similitud de coseno. El ejemplo más parecido de cada clase cuenta una vez.
+
+### Repetir el examen
+
+En macOS, con las dependencias de voz indicadas al final y la app [compilada con el modelo](../prototipo/mac/#incluir-el-modelo-al-compilar), ejecuta desde la raíz del proyecto. Los archivos temporales se guardan fuera del repositorio. El primer examen evalúa el entrenamiento reproducido. El segundo mide la aplicación instalada directamente sobre las mismas 480 señales.
+
+```sh
+work=$(mktemp -d)
+app=prototipo/mac/build/1.2.9/Codol.app/Contents
+python3 -B pruebas/frases_base.py "$work/train"
+python3 -B pruebas/frases_base.py "$work/test" --examen
+python3 -B pruebas/aprender.py "$app/Resources/Encoder.f16" "$work" "$work/Frases.f32"
+"$app/MacOS/Codol" --verify-neural "$work/test"
+```
 
 ## Alternar las dos frases sin cambiar de perfil
 

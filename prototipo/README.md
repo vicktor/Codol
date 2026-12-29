@@ -8,6 +8,12 @@ Esta variante de desarrollo está pensada para ensayar el tacto, las expresiones
 
 [Waveshare ESP32-S3-Touch-LCD-1.85C-BOX, Rev 2.0](https://docs.waveshare.com/ESP32-S3-Touch-LCD-1.85C). Confirmar la etiqueta V2 de la caja o la indicación Rev2.0 del programa de fábrica **antes** de instalar nada. La V1 usa un sistema de sonido distinto. Comprobar que incluye caja y altavoz. Para las pruebas de mesa usar USB-C de datos. Conservar el firmware de recuperación del fabricante.
 
+La referencia de la BOX con altavoz y batería es **30684**. La **30685** incluye la caja acústica sin batería. La **30683** es la versión básica. La referencia por sí sola no identifica la revisión. Para la BOX, confirmar **ES7210 y ES8311** en la ficha y **V2** en el equipo. Consultar [las diferencias de audio](https://docs.waveshare.com/ESP32-S3-Touch-LCD-1.85C) y [las variantes del kit](https://openelab.io/es/products/waveshare-esp32-s3-1-85-round-lcd).
+
+Abre [Comparar.html](Comparar.html) desde el proyecto descargado para ver a Pelusa a escala en la BOX de 1,85 pulgadas y en la A2 de 2,1. El modo **Tamaño real** necesita una regla para ajustar la línea de 50 mm. Son medidas nominales del panel. La cámara acústica, la batería y el grosor de la carcasa quedan fuera de la simulación.
+
+El [flujo de compilación](https://github.com/vicktor/Codol/actions/workflows/prototipo.yml) genera un paquete **Codol-BOX-V2-Eco** en el apartado Artifacts de cada ejecución correcta. Incluye la imagen combinada y su SHA-256. Para descargarla inicia sesión en GitHub. Este paquete sirve para probar el tacto, Pelusa, el micrófono, la reproducción y una frase entrenada. La actualización completa puede borrar las tomas de la memoria de la BOX. Conserva una copia de fábrica antes de grabar. Para conversar con IA usa la compilación privada del apartado de compilación. **IA Mac** y sus correcciones se ejecutan exclusivamente en el ordenador.
+
 | Prueba | Qué se comparte con la A2 |
 |---|---|
 | Animación | [Pelusa v2](../firmware/README.md#pelusa-v2) con siete estados de conversación y 21 gestos disponibles. La BOX adapta 480 × 480 a 360 × 360 y añade el modo de voz. |

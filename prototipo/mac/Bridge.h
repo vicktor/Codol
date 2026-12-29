@@ -11,3 +11,5 @@ size_t codol_segment(const void *bytes, size_t byte_count, int16_t *out, size_t 
    The same output array must be supplied until an utterance completes. */
 void codol_stream_reset(void);
 size_t codol_stream_feed(const void *bytes, size_t length, int16_t *out, size_t capacity, size_t *consumed);
+
+#include "Acoustic.h"
