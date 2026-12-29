@@ -1,0 +1,22 @@
+#pragma once
+#include <stdbool.h>
+#include "driver/i2c_master.h"
+#include "esp_err.h"
+
+/* Waveshare ESP32-S3-Touch-AMOLED-1.75C only. Call once per boot before
+ * setting up the panel or codecs. The shared bus lives until reset. */
+esp_err_t power175_init(void);
+i2c_master_bus_handle_t power175_bus(void);
+
+/* USB input in use, including a full battery. An I2C error is not a
+ * battery-only reading: the caller must check the return value. */
+esp_err_t power175_usb(bool *connected);
+
+/* True for the GPIO11 wake pulse, including an aborted sleep transition. */
+bool power175_woke_touch(void);
+
+/* Stop workers and sleep the display and codecs first. Keep CST9217 running.
+ * Deep sleep restarts the CPU. ESP_OK here means a last-second touch or USB
+ * change: call esp_restart() to bring the stopped peripherals back up.
+ * A timer wake with no USB and no touch can go straight back to sleep. */
+esp_err_t power175_sleep(void);

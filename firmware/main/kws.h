@@ -41,6 +41,10 @@ bool codol_kws_recovered(void);
 bool codol_kws_train(const int16_t *pcm, size_t n);
 /* Optional score is a similarity in [0,1], not a probability. */
 bool codol_kws_match(const int16_t *pcm, size_t n, float *score);
+#ifdef CODOL_KWS_EMBEDDED
+/* Pool the same preprocessed utterance for a small speaker-independent model. */
+bool codol_kws_features(const int16_t *pcm, size_t n, int8_t out[256]);
+#endif
 /* AUTO compares the three examples. STRICT retains the original threshold.
  * SENSITIVE is for explicit sensitivity tests in the simulator. */
 enum codol_sensitivity { CODOL_AUTO, CODOL_STRICT, CODOL_SENSITIVE };

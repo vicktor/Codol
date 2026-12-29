@@ -1,6 +1,16 @@
 #include "sdkconfig.h"
 #include "voice.h"
-#if CONFIG_CODOL_VOICE
+#if CONFIG_CODOL_VOICE || defined(CODOL_RUNTIME_VOICE)
+#ifdef CODOL_RUNTIME_VOICE
+#include "settings175.h"
+#define CONFIG_CODOL_WIFI_SSID settings175.ssid
+#define CONFIG_CODOL_WIFI_PASSWORD settings175.password
+#define CONFIG_CODOL_RELAY_URL settings175.url
+#define CONFIG_CODOL_RELAY_TOKEN settings175.token
+#define VOICE_AUTH auth175
+#else
+#define VOICE_AUTH "Bearer " CONFIG_CODOL_RELAY_TOKEN
+#endif
 #include <stdio.h>
 #include <strings.h>
 #include <string.h>
@@ -58,7 +68,7 @@ static esp_err_t post_audio(const int16_t *in,size_t samples,int16_t *out,size_t
     esp_http_client_handle_t c=esp_http_client_init(&cfg);
     if(!c) return ESP_ERR_NO_MEM;
     esp_err_t err=ESP_FAIL;
-    if(esp_http_client_set_header(c,"Authorization","Bearer " CONFIG_CODOL_RELAY_TOKEN)!=ESP_OK ||
+    if(esp_http_client_set_header(c,"Authorization",VOICE_AUTH)!=ESP_OK ||
        esp_http_client_set_header(c,"Content-Type","application/octet-stream")!=ESP_OK ||
        esp_http_client_open(c,(int)samples*2)!=ESP_OK) goto done;
     for(size_t offset=0;offset<samples*2;) {

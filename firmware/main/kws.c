@@ -388,6 +388,30 @@ static int compact(const phrase_t *p, uint8_t *map)
     return count;
 }
 
+#ifdef CODOL_KWS_EMBEDDED
+bool codol_kws_features(const int16_t *pcm, size_t n, int8_t out[256])
+{
+    if (!out || extract(pcm,n) != CODOL_KWS_OK) return false;
+    uint8_t map[MAX_FRAMES];
+    int count = compact(&work.query,map);
+    if (count < MIN_FRAMES) return false;
+    /* Area resampling: integrate 16 equal time bins, including fractional
+     * frames. Each input frame has width 16 and each output bin width count. */
+    for (int t=0; t<16; ++t) {
+        int sums[BANDS] = {0};
+        for (int p=t*count; p<(t+1)*count; ) {
+            int end = (p/16+1)*16;
+            if (end > (t+1)*count) end = (t+1)*count;
+            for (int k=0; k<BANDS; ++k)
+                sums[k] += (end-p)*work.query.band[map[p/16]][k];
+            p = end;
+        }
+        for (int k=0; k<BANDS; ++k) out[t*BANDS+k]=(int8_t)(sums[k]/count);
+    }
+    return true;
+}
+#endif
+
 /* Short symmetric 1:4:1 smoothing reduces sensitivity to small shifts of
  * the analysis window. Preserve silent frames and normalize back to NORM.
  * Both persisted and new phrases are filtered only for comparison. */
