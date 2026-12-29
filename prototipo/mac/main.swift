@@ -157,11 +157,12 @@ struct VoiceDisclosure {
     }
 }
 
-func makeRequest(_ pcm: Data, _ token: String, _ port: Int) -> URLRequest? {
-    guard (8000...256000).contains(pcm.count), pcm.count % 2 == 0,
+func makeRequest(_ pcm: Data, _ token: String, _ port: Int, summary:Bool = false) -> URLRequest? {
+    let path = summary ? "summary" : "voice"
+    guard (summary ? pcm.isEmpty : (8000...256000).contains(pcm.count)), pcm.count % 2 == 0,
           (1...65535).contains(port), token.range(of: #"^[a-zA-Z0-9._~-]{32,128}$"#, options: .regularExpression) != nil,
           !token.contains("\n"), !token.contains("\r"),
-          let url = URL(string: "http://127.0.0.1:\(port)/voice") else { return nil }
+          let url = URL(string: "http://127.0.0.1:\(port)/\(path)") else { return nil }
     var req = URLRequest(url: url, timeoutInterval: 65)
     req.httpMethod = "POST"
     req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
@@ -216,6 +217,19 @@ func verify() throws {
     let req = makeRequest(data, dummy, 8787)!
     precondition(req.url!.host == "127.0.0.1" && req.httpBody == data)
     precondition(makeRequest(Data(), dummy, 8787) == nil && makeRequest(data, dummy, 0) == nil)
+    let summary = makeRequest(Data(),dummy,8787,summary:true)!
+    precondition(summary.url!.path == "/summary" && summary.httpMethod == "POST")
+    precondition(summary.value(forHTTPHeaderField:"Content-Length") == "0")
+    precondition(summary.httpBody?.isEmpty == true && makeRequest(data,dummy,8787,summary:true) == nil)
+    Press175.verify()
+    precondition(summaryText175("02,05,1430,0") == "Hoy · 2 citas pendientes · 5 correos\nPróxima cita a las 14:30")
+    precondition(summaryText175("00,00,----,1")?.contains("parcial") == true)
+    precondition(summaryText175("01,03,1234,1")?.contains("Una cita a las 12:34") == true)
+    for invalid in ["15,15,1445,1","00,00,2121,1","21,00,1215,0","01,99,1721,1","13,02,0099,0","12,04,2460,0","00,00,----,A", "02,05,1430,0\n"] {
+        precondition(summaryText175(invalid) == nil)
+    }
+    precondition(!segment(data+Data(count:16000),flush:false,question:true).isEmpty)
+    precondition(segment(Data(count:32000),flush:true,question:true).isEmpty)
     let response = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil,
                headerFields: ["Content-Type":"application/octet-stream","Content-Length":String(data.count)])!
     precondition(validReply(data, response) && !validReply(data + Data([1]), response))
@@ -432,7 +446,12 @@ let failures = [
 
 final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow!
-    private let face = FaceView(frame: NSRect(x: 28, y: 224, width: 404, height: 404))
+    private let face = FaceView(frame: NSRect(x: 15, y: 224, width: 400, height: 400))
+    private let buttons = Buttons175()
+    private let isPreview = CommandLine.arguments.contains("--preview")
+    private var manualMute = false, powered = true, direct = false
+    private var permissionTicket = UUID()
+    private var pending:(kind:Confirmation,deadline:Date)?
     private let status = NSTextField(labelWithString: "")
     private let detail = NSTextField(labelWithString: "")
     private let privacy = NSTextField(labelWithString: "")
@@ -704,7 +723,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                              personal:ProcessInfo.processInfo.environment["CODOL_PERSONAL"])
     private let token = ProcessInfo.processInfo.environment["CODOL_TOKEN"] ?? ""
     private let port = Int(ProcessInfo.processInfo.environment["CODOL_PORT"] ?? "8787") ?? 0
-    private var idle: Bool { webPanel == nil && motionPanel == nil && demoStart == nil && engine == nil && player == nil && !waiting && request == nil }
+    private var idle: Bool { powered && pending == nil && webPanel == nil && motionPanel == nil && demoStart == nil && engine == nil && player == nil && !waiting && request == nil }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 810, height: 694),
@@ -729,7 +748,10 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         label(NSTextField(labelWithString: "Còdol"), NSRect(x: 30,y: 619,width: 152,height: 38), 29, .bold, 0xf3f8ff, .left)
         label(privacy, NSRect(x: 180,y: 625,width: 250,height: 19), 13,.semibold,0x68e4d3,.right)
         page.addSubview(face)
-        face.onClick = { [weak self] in self?.nextState() }
+        face.onClick = { [weak self] in
+            if self?.pending != nil { self?.resolveConfirmation(false) }
+            else { self?.nextState() }
+        }
         face.setAccessibilityLabel("Pelusa. Clic para cambiar de expresión y clic derecho para explorar los gestos.")
         label(status, NSRect(x: 10,y: 207,width: 440,height: 29), 22,.semibold,0xf3f8ff)
         label(detail, NSRect(x: 14,y: 163,width: 432,height: 40), 14,.regular,0xb6cadd)
@@ -786,7 +808,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         page.addSubview(phrasePicker)
         label(takes, NSRect(x:485,y:548,width:300,height:24),14,.semibold,0x68e4d3,.left)
         control(learn,"Grabar toma 1",485,497,194,#selector(trainMode))
-        control(reset,"Borrar",687,497,98,#selector(forget))
+        control(reset,"Borrar",687,497,98,#selector(requestForget))
         control(match,"Probar frase",485,445,129,#selector(matchMode))
         control(live,"Escucha continua",622,445,163,#selector(liveMode))
         live.toolTip = "Un minuto de pruebas seguidas en este Mac. Pulsa de nuevo para parar."
@@ -828,7 +850,12 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         caption(notice + "\nSolo se envía la voz si lo confirmas.",y:33)
         label(NSTextField(labelWithString:"BAUBER    /    SIMULADOR MAC  1.4.0"),NSRect(x:485,y:7,width:300,height:22),
               11,.semibold,0x92abc5,.left)
-        update(1,"Hola, soy Còdol",boardHint)
+        buttons.perform = { [weak self] event in self?.physical(event) }
+        buttons.rehearse = { [weak self] sample in self?.beginConfirmation(.rehearse(sample)) }
+        buttons.attach(to:page,page:.home)
+        manualMute = !isPreview && UserDefaults.standard.bool(forKey:"manualMute175")
+        if manualMute { showPrivacy() }
+        else { update(1,"Hola, soy Còdol",boardHint) }
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in self?.tick() }
         if let timer { RunLoop.main.add(timer,forMode:.eventTracking) }
         let menu = NSMenu(), appItem = NSMenuItem(), submenu = NSMenu()
@@ -1027,12 +1054,197 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             precondition(engine == nil && !waiting && request == nil && player == nil)
             closeWebPanel()
             precondition(idle && webPanel == nil && window.contentView === page)
-            print("Interfaz comprobada · panel web, simulación de movimientos, 2 perfiles, historial, correcciones, 7 expresiones, 21 gestos, 9 bocas, demo y 9 errores.")
+            buttons.simulate(.mute)
+            precondition(manualMute && !record.isEnabled && !live.isEnabled && !match.isEnabled)
+            buttons.simulate(.talk)
+            precondition(engine == nil && !waiting && request == nil)
+            buttons.simulate(.powerOff)
+            precondition(!powered && face.screenOff && !maintenance.isEnabled)
+            buttons.simulate(.talk)
+            precondition(!powered)
+            buttons.simulate(.wake)
+            precondition(powered && manualMute && !face.screenOff)
+            buttons.simulate(.mute)
+            precondition(record.isEnabled && !manualMute)
+            buttons.simulate(.summary)
+            precondition(status.stringValue == "Resumen de ejemplo" && request == nil)
+            buttons.simulate(.gallery)
+            precondition(galleryIndex == 0)
+            for sample in Rehearsal175.allCases {
+                buttons.rehearse?(sample)
+                precondition(status.stringValue == sample.title && detail.stringValue.contains(sample.detail))
+                buttons.simulate(.talk)
+                precondition(pending != nil) // Too soon to confirm.
+                physical(Press175.talk.event) // A classified fresh tap, tested in Press175.verify().
+                precondition(idle && pending == nil && status.stringValue == "Confirmación simulada")
+                precondition(detail.stringValue.contains(sample.outcome) && request == nil && engine == nil)
+            }
+            beginConfirmation(.erase)
+            buttons.simulate(.wake)
+            precondition(idle && status.stringValue == "Cancelado")
+            buttons.simulate(.web)
+            precondition(webPanel != nil)
+            closeWebPanel()
+            precondition(idle && !waiting && engine == nil && request == nil)
+            print("Interfaz comprobada · PWR y BOOT, panel web, simulación de movimientos, 2 perfiles, historial, correcciones, 7 expresiones, 21 gestos, 9 bocas, demo y 9 errores.")
             NSApp.terminate(nil)
             return
         }
         window.center(); window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func cancelInput() {
+        waiting = false
+        permissionTicket = UUID()
+        direct = false
+        stopInput()
+        capture = nil
+        stream = nil
+        resumeAt = nil
+    }
+
+    private func switchOff() {
+        if webPanel != nil { closeWebPanel() }
+        if motionPanel != nil { closeMotionPanel() }
+        pending = nil
+        powered = false
+        cancelInput()
+        demoStart = nil
+        request?.cancel()
+        request = nil
+        player?.stop()
+        player = nil
+        playbackMouth = nil
+        clip = Data()
+        buttons.configure(.off)
+        update(0,"Còdol apagado","Pulsa PWR para encenderlo.")
+    }
+
+    private func showPrivacy() {
+        let title = manualMute ? "Micrófono silenciado" : "Pelusa en espera"
+        let line = manualMute ? "Haz doble clic en PWR para reactivar el micrófono." :
+                                "Un clic en BOOT para hablar, dos para el resumen."
+        update(1,title,line)
+        face.sample = .gesture(manualMute ? PELUSA_DORMIR : PELUSA_RESPIRAR)
+    }
+
+    private func changeMute() {
+        manualMute.toggle()
+        if !isPreview { UserDefaults.standard.set(manualMute,forKey:"manualMute175") }
+        cancelInput()
+        if let motionPanel {
+            motionPanel.setManualMute(manualMute)
+            return
+        }
+        // A microphone mute cannot undo a request which was already sent.
+        if request == nil && player == nil {
+            demoStart = nil
+            showPrivacy()
+        } else {
+            privacy.stringValue = manualMute ? "●  Micro silenciado" : "●  Micrófono apagado"
+        }
+    }
+
+    private func physical(_ event:button175_event) {
+        guard window.attachedSheet == nil else { return }
+        if !powered {
+            if event == BTN175_WAKE {
+                powered = true
+                buttons.configure(.home)
+                showPrivacy()
+            }
+            return
+        }
+        if event == BTN175_OFF { switchOff(); return }
+        if let panel = webPanel {
+            if event == BTN175_TALK { panel.confirmFromKey() }
+            if event == BTN175_WAKE && panel.pendingUpdate { closeWebPanel() }
+            return
+        }
+        if let pending {
+            if pending.deadline <= Date() { resolveConfirmation(false); return }
+            resolveConfirmation(event == BTN175_TALK)
+            return
+        }
+        if event == BTN175_MUTE { changeMute(); return }
+        if let motionPanel {
+            if event == BTN175_PANEL && motionPanel.connectedUSB {
+                closeMotionPanel()
+                openWebPanel()
+            } else { motionPanel.physical(event) }
+            return
+        }
+        switch event {
+        case BTN175_WAKE:
+            if idle { showPrivacy() }
+        case BTN175_TALK:
+            if engine != nil || player != nil || request != nil { mic(); return }
+            guard idle else { return }
+            if manualMute { showPrivacy(); return }
+            guard !isPreview else { return }
+            start(.echo, direct:true)
+        case BTN175_SUMMARY:
+            if idle { summary() }
+        case BTN175_GALLERY:
+            if idle { moveGallery(nextSample) }
+        case BTN175_PANEL:
+            if idle { openWebPanel() }
+        default: break
+        }
+    }
+
+    private enum Confirmation { case rehearse(Rehearsal175), erase }
+    private func beginConfirmation(_ operation:Confirmation) {
+        guard idle && window.attachedSheet == nil else { return }
+        pending = (operation,Date().addingTimeInterval(15))
+        buttons.configure(.pending)
+        let instructions = "\nBOOT confirma · PWR o un toque cancela · 15 s"
+        switch operation {
+        case .rehearse(let sample):
+            update(1,sample.title,sample.detail + instructions)
+            face.sample = .gesture(sample == .email ? PELUSA_CORREO : PELUSA_CALENDARIO)
+        case .erase:
+            let effect = board ? "Historial de la 1.75C" : usingAI ? "Correcciones de IA Mac" : "Perfil y tomas de «\(phrase)»"
+            update(1,"¿Borrar los datos locales?",effect + instructions)
+            face.sample = .gesture(PELUSA_PREGUNTAR)
+        }
+    }
+    private func resolveConfirmation(_ approve:Bool) {
+        guard let action = pending else { return }
+        pending = nil
+        buttons.configure(.home)
+        guard approve && Date() < action.deadline else {
+            update(1,Date() < action.deadline ? "Cancelado" : "Confirmación caducada","No se ha hecho ningún cambio.")
+            return
+        }
+        switch action.kind {
+        case .erase: forget()
+        case .rehearse(let sample):
+            update(1,"Confirmación simulada","Prueba local completada. " + sample.outcome)
+            face.sample = .gesture(PELUSA_EXITO)
+        }
+    }
+    @objc private func requestForget() { beginConfirmation(.erase) }
+    func windowDidResignKey(_ notification: Notification) { buttons.reset() }
+
+    private func summary() {
+        guard disclosure.personal == true, !token.isEmpty, !isPreview else {
+            update(1,"Resumen de ejemplo","Simulación · Cita a las 12 h y dos mensajes.\nPara usar tu cuenta, abre Con_IA.command con Empremta.")
+            face.sample = .gesture(PELUSA_CALENDARIO)
+            return
+        }
+        guard let req = makeRequest(Data(),token,port,summary:true) else {
+            update(6,"Resumen no disponible","Comprueba el puerto y el token del puente local.")
+            return
+        }
+        let confirm = NSAlert()
+        confirm.messageText = "¿Escuchar tu resumen de Empremta?"
+        confirm.informativeText = "Se consultará el correo y la agenda de hoy sin abrir el micrófono. \(disclosure.recipient) recibirá recuentos y horarios para generar voz. Podría consumir crédito y otras personas podrían oír la respuesta."
+        confirm.addButton(withTitle:"Cancelar")
+        confirm.addButton(withTitle:"Escuchar resumen")
+        guard confirm.runModal() == .alertSecondButtonReturn else { return }
+        sendToRelay(req,summary:true)
     }
 
     @objc private func openWebPanel() {
@@ -1041,6 +1253,8 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.onClose = { [weak self] in self?.closeWebPanel() }
         previousPage = page
         webPanel = panel
+        buttons.attach(to:panel,page:.panel)
+        panel.onStagingChanged = { [weak self] pending in self?.buttons.configure(pending ? .ota : .panel) }
         window.contentView = panel
         window.makeFirstResponder(panel)
     }
@@ -1050,6 +1264,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         webPanel = nil
         window.contentView = page
         previousPage = nil
+        buttons.attach(to:page,page:.home)
         face.alphaValue = simulatedBoard.settings.opacity
         face.needsDisplay = true
     }
@@ -1060,6 +1275,8 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.onClose = { [weak self] in self?.closeMotionPanel() }
         previousPage = page
         motionPanel = panel
+        panel.setManualMute(manualMute)
+        buttons.attach(to:panel,page:.motion)
         window.contentView = panel
         window.makeFirstResponder(panel)
     }
@@ -1068,18 +1285,25 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.contentView = page
         previousPage = nil
         motionPanel = nil
-        face.needsDisplay = true
+        buttons.attach(to:page,page:.home)
+        showPrivacy()
     }
 
     private func update(_ state: Int, _ title: String, _ line: String) {
+        face.screenOff = !powered
         face.begin(state, simulated: demoStart != nil)
         face.menu = idle ? gestureMenu : nil
         status.stringValue = title; detail.stringValue = line
         privacy.stringValue = engine != nil ? "●  Micrófono activo" : (request != nil ? "●  Consulta en red" : "●  Micrófono apagado")
         privacy.textColor = color(engine != nil ? 0xff8292 : request != nil ? 0xc3a3ff : 0x68e4d3)
-        record.isEnabled = !waiting && demoStart == nil
+        if !powered { privacy.stringValue = "●  Apagado" }
+        else if manualMute && request == nil { privacy.stringValue = "●  Micro silenciado" }
+        record.isEnabled = powered && pending == nil && !waiting && demoStart == nil &&
+            (!manualMute || request != nil || player != nil)
         record.title = idle ? "Grabar mi voz" : waiting ? "Permiso…" : request != nil ? "Cancelar espera" : "Detener"
-        record.accent = demoStart != nil ? nil : idle ? 0x60e5d6 : 0xff8696
+        if !powered || pending != nil { record.title = "Grabar mi voz" }
+        else if manualMute && idle { record.title = "Micro silenciado" }
+        record.accent = !record.isEnabled ? nil : idle ? 0x60e5d6 : 0xff8696
         replay.isEnabled = idle && !clip.isEmpty
         tone.isEnabled = idle; erase.isEnabled = replay.isEnabled
         send.isEnabled = replay.isEnabled
@@ -1088,9 +1312,9 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         takes.stringValue = String(repeating:"●  ",count:n) + String(repeating:"○  ",count:3-n) + "   " + String(n) + " de 3 tomas"
         learn.toolTip = nil
         learn.title = n == 3 ? "Perfil listo" : "Grabar toma " + String(n + 1)
-        learn.isEnabled = idle && !twoPhrases && n < 3
+        learn.isEnabled = idle && !manualMute && !twoPhrases && n < 3
         learn.accent = learn.isEnabled ? 0x9fe0ff : nil
-        match.isEnabled = idle && canTest
+        match.isEnabled = idle && !manualMute && canTest
         reset.isEnabled = idle && !paired && n > 0
         reset.toolTip = "Borra las tomas, las correcciones y el historial de la frase seleccionada."
         if pos + neg > 0 { takes.stringValue += "  ·  +\(pos)  −\(neg)" }
@@ -1115,7 +1339,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             learn.title = "Dos frases activas"
         }
         match.accent = match.isEnabled ? 0x9fe0ff : nil
-        live.isEnabled = listening || (idle && canTest)
+        live.isEnabled = listening || (idle && !manualMute && canTest)
         live.title = listening ? "Parar escucha" : "Escucha continua"
         live.accent = listening ? 0xff8696 : nil
         maintenance.isEnabled = idle
@@ -1453,6 +1677,8 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     private func tick() {
+        if let pending, Date() >= pending.deadline { resolveConfirmation(false) }
+        if !powered { return }
         if let webPanel { webPanel.tick(); return }
         if let motionPanel { motionPanel.tick(); return }
         if let began = demoStart {
@@ -1478,6 +1704,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 face.needsDisplay = true
                 return
             }
+            if direct && !segment(data,flush:false,question:true).isEmpty { finishRecording(); return }
             if mode != .echo && (!segment(data,flush:false,capacity:captureLimit).isEmpty || Date().timeIntervalSince(began) > 5.0) {
                 finishRecording(); return
             }
@@ -1488,7 +1715,8 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 detail.stringValue = String(format: "Escuchando  %.1f s   ·   Haz una pausa al terminar.", Double(data.count)/32000)
                 return
             }
-            detail.stringValue = String(format: "%.1f / 8 s  ·  Pulsa Detener para escuchar tu frase.",Double(data.count)/32000)
+            detail.stringValue = String(format: direct ? "%.1f / 8 s  ·  Haz una pausa o pulsa BOOT para terminar." :
+                                           "%.1f / 8 s  ·  Pulsa Detener para escuchar tu frase.",Double(data.count)/32000)
         } else if let p = player {
             if !p.isPlaying { endPlayback(); return }
             face.viseme = playbackMouth?.at(p.currentTime)
@@ -1506,14 +1734,18 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         else if engine != nil { finishRecording() }
         else if idle { start(.echo) }
     }
-    private func start(_ selected: Mode) {
+    private func start(_ selected: Mode, direct: Bool = false) {
+            guard idle, !manualMute, !isPreview else { return }
+            let ticket = UUID()
+            permissionTicket = ticket
+            self.direct = direct
             mode = selected
             discardReview()
             waiting = true
             update(1,"Permiso de micrófono",selected == .live ? "Pruebas locales durante un minuto." : "La grabación dura como máximo ocho segundos.")
             AVCaptureDevice.requestAccess(for: .audio) { [weak self] ok in
                 DispatchQueue.main.async {
-                    guard let self, self.waiting else { return }
+                    guard let self, self.waiting, self.permissionTicket == ticket, !self.manualMute, self.powered else { return }
                     self.waiting = false
                     if ok { self.beginRecording() }
                     else { self.update(6,"Micrófono bloqueado","Revisa Ajustes del Sistema → Privacidad y seguridad → Micrófono.") }
@@ -1561,6 +1793,8 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     private func finishRecording() {
         stopInput()
+        let fromButton = direct
+        direct = false
         if mode == .live {
             if board, let (remaining,_,failed) = capture?.snapshot(drain:true), !failed {
                 stream?.feed(remaining + Data(count:32000)) { self.evaluate($0) }
@@ -1588,7 +1822,19 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         if mode != .echo { evaluate(segment(audio,flush:true,capacity:captureLimit)); return }
-        clip = audio
+        if fromButton {
+            let question = segment(audio,flush:true,question:true)
+            guard question.count >= 4000 else {
+                update(6,"Sin voz suficiente","Pulsa BOOT y pronuncia la pregunta completa.")
+                return
+            }
+            clip = question.withUnsafeBytes { Data($0) }
+        } else { clip = audio }
+        if fromButton && !token.isEmpty {
+            update(1,"Consulta grabada","La grabación está en el Mac. Confirma para enviarla.")
+            ask()
+            return
+        }
         play(clip, name:"Tu voz", line:"Reproducción local · El micrófono está apagado.")
     }
     @objc private func repeatClip() {
@@ -1630,6 +1876,9 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         confirm.addButton(withTitle:"Cancelar")
         confirm.addButton(withTitle:"Enviar una vez")
         guard confirm.runModal() == .alertSecondButtonReturn else { return }
+        sendToRelay(req,summary:false)
+    }
+    private func sendToRelay(_ req:URLRequest,summary:Bool) {
         let config = URLSessionConfiguration.ephemeral
         config.connectionProxyDictionary = [:]
         config.urlCache = nil; config.httpCookieStorage = nil
@@ -1642,20 +1891,26 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard let self, self.request != nil, self.currentID == id else { return }
                 self.request = nil
                 guard let bytes, let http = reply as? HTTPURLResponse, validReply(bytes,http) else {
-                    self.update(6,"Sin respuesta de IA","Comprueba el servidor y su configuración. Puedes reproducir tu voz.")
+                    if summary {
+                        self.update(6,"Sin resumen","Comprueba el puente y la conexión de Empremta.\nNo se han podido consultar tus datos.")
+                    } else {
+                        self.update(6,"Sin respuesta de IA","Comprueba el servidor y su configuración. Puedes reproducir tu voz.")
+                    }
                     return
                 }
-                self.play(bytes, name:"Respuesta de \(self.disclosure.name ?? "IA")", line:"Voz generada por inteligencia artificial.")
+                let message = summary ? summaryText175(http.value(forHTTPHeaderField:"X-Codol-Day")) : nil
+                self.play(bytes, name:summary ? "Resumen de Empremta" : "Respuesta de \(self.disclosure.name ?? "IA")",
+                          line:message ?? "Voz generada por inteligencia artificial.")
             }
         }
         request = task
-        update(3,"Consultando a \(disclosure.recipient)","La petición se ha enviado al servidor local.")
+        update(3,summary ? "Consultando Empremta" : "Consultando a \(disclosure.recipient)","La petición se ha enviado al servidor local.")
         task.resume(); session.finishTasksAndInvalidate()
     }
     private var currentID = UUID()
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ note: Notification) {
-        webPanel?.stop(); timer?.invalidate(); waiting = false; request?.cancel(); request = nil
+        buttons.reset(); webPanel?.stop(); timer?.invalidate(); waiting = false; request?.cancel(); request = nil
         stopInput(); capture = nil; stream = nil; player?.stop(); playbackMouth = nil; clip = Data(); codol_kws_clear_all()
     }
 }

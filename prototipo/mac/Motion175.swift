@@ -3,7 +3,7 @@ import AppKit
 // The panel supplies accelerometer samples only. The firmware's classifier
 // decides which physical event actually occurred, including all its delays.
 final class Motion175 {
-    enum Scene { case off, ready, lifted, angry, muted, listening }
+    enum Scene { case off, ready, lifted, angry, muted, listening, summary }
     // Narrow the input for the firmware's A–Z bitmap font to fixed strings.
     enum Caption: String {
         case lifted = "TOCA PARA HABLAR"
@@ -17,13 +17,33 @@ final class Motion175 {
     private var awakeUntil: UInt64 = 0
     private var listenUntil: UInt64 = 0
     private var angryUntil: UInt64 = 0
+    private var summaryUntil: UInt64 = 0
     private var manual: (Int32,Int32,Int32)?
     private(set) var demo: Int?
     private(set) var usb = true
     private(set) var acceleration: (Int32,Int32,Int32) = (0,0,1000)
     var tilt: (Int32,Int32) { settings.gestures ? (sensor.tilt_x,sensor.tilt_y) : (0,0) }
-    var muted: Bool { sensor.muted }
+    private(set) var manualMute = false
+    var muted: Bool { sensor.muted || manualMute }
+    var mutedVisible: Bool { usb || clock < awakeUntil }
+    func setManualMute(_ value:Bool) {
+        summaryUntil = 0
+        manualMute = value
+        listenUntil = 0
+        angryUntil = 0
+        if !usb { awakeUntil = clock+8000 }
+    }
+    func wake(summary:Bool = false) {
+        guard !sensor.down && !sensor.muted else { return }
+        // A manual mic mute still allows an explicit, read-only summary.
+        // Face-down privacy suppresses both and never opens a microphone.
+        summaryUntil = summary ? clock+6000 : 0
+        if !usb { awakeUntil = clock+8000 }
+        listenUntil = 0
+        angryUntil = 0
+    }
     var scene: Scene {
+        if clock < summaryUntil && !sensor.down && !sensor.muted { return .summary }
         if muted { return .muted }
         if !usb && clock >= awakeUntil { return .off }
         if clock < listenUntil { return .listening }
@@ -36,11 +56,12 @@ final class Motion175 {
 
     func setPower(usb: Bool) {
         guard self.usb != usb else { return }
+        summaryUntil = 0
         self.usb = usb
         awakeUntil = 0
         listenUntil = 0
         angryUntil = 0
-        if !muted {
+        if !sensor.muted {
             demo = nil
             manual = nil
             motion175_reset(&sensor,true)
@@ -51,7 +72,8 @@ final class Motion175 {
         guard (0..<Int(DEMO_COUNT)).contains(trace) else { return }
         // Each trace starts in its own reference attitude. Retain the privacy
         // latch until the accelerometer confirms a stable face-up posture.
-        let wasMuted = muted
+        summaryUntil = 0
+        let wasMuted = sensor.muted
         motion175_reset(&sensor,false)
         sensor.muted = wasMuted
         demo = trace
@@ -67,7 +89,8 @@ final class Motion175 {
     }
 
     func touch() {
-        guard !muted else { return }
+        summaryUntil = 0
+        guard !muted && !sensor.down else { return }
         if scene == .listening {
             listenUntil = 0
             awakeUntil = 0
@@ -94,6 +117,7 @@ final class Motion175 {
                 listenUntil = 0
                 awakeUntil = 0
                 angryUntil = 0
+                summaryUntil = 0
             }
             if muted { continue }
             if settings.lift && events & UInt32(MOTION_LIFT) != 0 && !usb && scene == .off {
@@ -169,6 +193,34 @@ final class Motion175 {
         precondition(sim.tilt.0 == 0)
         gesture(Int(DEMO_DOWN),.muted)
         gesture(Int(DEMO_UP),.ready)
+        sim.setPower(usb:false)
+        sim.wake()
+        precondition(sim.scene == .lifted)
+        sim.setManualMute(true)
+        sim.wake(summary:true)
+        sim.advance(milliseconds:5999)
+        precondition(sim.muted && sim.scene == .summary)
+        sim.advance(milliseconds:1)
+        precondition(sim.muted && sim.scene == .muted)
+        gesture(Int(DEMO_DOWN),.muted)
+        sim.wake(summary:true)
+        precondition(sim.muted && sim.scene == .muted)
+        gesture(Int(DEMO_UP),.muted)
+        sim.touch()
+        precondition(sim.scene == .muted)
+        sim.advance(milliseconds:8100)
+        precondition(!sim.mutedVisible)
+        sim.wake(summary:true)
+        precondition(sim.mutedVisible && sim.scene == .summary)
+        sim.setPower(usb:true)
+        sim.wake(summary:true)
+        sim.advance(milliseconds:300)
+        precondition(sim.muted && sim.scene == .summary)
+        sim.touch()
+        precondition(sim.scene == .muted)
+        sim.setManualMute(false)
+        sim.touch()
+        precondition(sim.scene == .listening)
         print("1.75C · Levantar, inclinar, agitar, voltear, mesa, doble golpe, toque y reposo. Sin micrófono ni red.")
     }
 }
@@ -225,7 +277,7 @@ private final class Level175: NSView {
 final class MotionPanel175: NSView {
     var onClose: (() -> Void)?
     private let simulation = Motion175()
-    private let face = FaceView(frame:NSRect(x:28,y:224,width:404,height:404))
+    private let face = FaceView(frame:NSRect(x:15,y:224,width:400,height:400))
     private let power = NSSegmentedControl()
     private let title = NSTextField(labelWithString:"")
     private let hint = NSTextField(labelWithString:"")
@@ -326,6 +378,26 @@ final class MotionPanel175: NSView {
         previousScene = nil
         refresh()
     }
+    var connectedUSB:Bool { simulation.usb }
+    func setManualMute(_ value:Bool) {
+        simulation.setManualMute(value)
+        previousScene = nil
+        refresh()
+    }
+    func physical(_ event:button175_event) {
+        previousScene = nil
+        switch event {
+        case BTN175_WAKE: simulation.wake()
+        case BTN175_TALK: simulation.touch()
+        case BTN175_SUMMARY: simulation.wake(summary:true)
+        case BTN175_PANEL:
+            refresh()
+            hint.stringValue = "El panel necesita alimentación por USB.\nCambia a USB y mantén BOOT durante 3 s."
+            return
+        default: break
+        }
+        refresh()
+    }
     @objc private func close() { onClose?() }
     @objc private func changePower() {
         simulation.setPower(usb:power.selectedSegment == 0)
@@ -358,7 +430,7 @@ final class MotionPanel175: NSView {
     }
     private func refresh() {
         let scene = simulation.scene
-        face.screenOff = scene == .off || (scene == .muted && !simulation.usb)
+        face.screenOff = scene == .off || (scene == .muted && !simulation.mutedVisible)
         if previousScene != scene {
             previousScene = scene
             face.begin(scene == .listening ? 2 : 1,simulated:scene == .listening)
@@ -380,11 +452,15 @@ final class MotionPanel175: NSView {
                 face.sample = .gesture(PELUSA_ENFADARSE)
                 title.stringValue = "¡Qué mareo!"
                 hint.stringValue = "Pelusa ha detectado una sacudida."
+            case .summary:
+                face.sample = .gesture(PELUSA_CALENDARIO)
+                title.stringValue = "Resumen de ejemplo"
+                hint.stringValue = "Simulación · Cita a las 12 h y dos mensajes.\nEl micrófono y la red siguen apagados."
             case .muted:
                 face.sample = .gesture(PELUSA_DORMIR)
                 face.motionCaption = .muted
                 title.stringValue = "Escucha silenciada"
-                hint.stringValue = "Còdol está boca abajo.\nPulsa «Boca arriba» para volver."
+                hint.stringValue = simulation.manualMute ? "Haz doble clic en PWR para reactivar el micrófono." : "Còdol está boca abajo.\nPulsa «Boca arriba» para volver."
             case .listening:
                 title.stringValue = "Escucha simulada"
                 hint.stringValue = "El micrófono del Mac sigue apagado.\nEsta prueba no envía audio."

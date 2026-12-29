@@ -93,10 +93,11 @@ final class Capture {
     }
 }
 
-func segment(_ data: Data, flush: Bool, capacity: Int = 128000) -> [Int16] {
+func segment(_ data: Data, flush: Bool, capacity: Int = 128000, question: Bool = false) -> [Int16] {
     var output = [Int16](repeating: 0, count: capacity)
     let n = data.withUnsafeBytes { src in
-        codol_segment(src.baseAddress, src.count, &output, capacity, flush)
+        if question { return codol_question(src.baseAddress, src.count, &output, capacity, flush) }
+        return codol_segment(src.baseAddress, src.count, &output, capacity, flush)
     }
     return Array(output.prefix(n))
 }

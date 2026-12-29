@@ -12,11 +12,32 @@ Si recibiste **Codol.app**, ábrela con doble clic. Si tienes el código fuente,
 
 Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de comandos de Xcode con Swift. Si faltan, se instalan con `xcode-select --install`. El script compila para la arquitectura del Mac y deja una app con firma local en `prototipo/mac/build/1.4.0/Codol.app`. No requiere paquetes adicionales. Una copia compilada en Apple Silicon necesita un Mac compatible. La firma local carece de notarización de Apple.
 
+## Probar PWR y BOOT
+
+Los botones laterales quedan a la derecha del círculo. Haz clic, doble clic o mantén pulsado y suelta cuando el indicador muestre **Suelta**. Si prefieres un único clic, abre **Botones ▾** junto al título y elige una pulsación. El menú reproduce los tiempos de los botones con el [mismo código que la placa](../../amoled175/main/buttons175.h). La primera pulsación corta espera 350 ms para distinguirla de una doble.
+
+| Pulsación | Resultado |
+|---|---|
+| PWR | Despierta a Pelusa o enciende Còdol si lo apagaste. |
+| PWR dos veces | Silencia el micrófono o permite volver a usarlo. El silencio se guarda en las preferencias de la app y sigue activo al girar el dispositivo boca arriba. Reactivarlo no inicia una grabación. |
+| PWR durante 4 s | Apaga el simulador, detiene el audio y el panel web y descarta la grabación. Pulsa PWR para encenderlo sin cerrar la ventana. |
+| BOOT | En la pantalla principal pide permiso para usar el micrófono y graba la pregunta sin esperar la frase de activación. Al detectar una pausa, al volver a pulsar o a los 8 s, reproduce el eco local o pide confirmar el envío a la IA. |
+| BOOT dos veces | Muestra un ejemplo local. Si activaste Empremta en **Con_IA.command**, pide permiso para consultar y escuchar el resumen de hoy. |
+| BOOT entre 1,2 y 3 s | En la pantalla principal avanza un gesto o una boca de la galería. |
+| BOOT durante 3 s o más | Abre el panel web en modo USB. |
+| BOOT con confirmación pendiente | Deja BOOT libre durante 250 ms y haz un solo clic corto. El micrófono sigue cerrado. Una pulsación anterior, doble o de 1,2 s o más no confirma. |
+
+Para probar sin usar la voz, abre **Simular movimientos** y elige **Batería**. Pulsa PWR para despertar la pantalla y BOOT para simular escucha. Haz doble clic en PWR para silenciar el micro. Haz doble clic en BOOT para ver el resumen de ejemplo durante seis segundos sin quitar el silencio. Gira boca abajo y comprueba que BOOT doble tampoco muestra datos. Al volver boca arriba, el micrófono sigue silenciado. Haz doble clic en PWR para reactivarlo. Con la batería simulada, BOOT largo explica que el panel necesita USB. La escucha y el resumen de esta vista son siempre ficticios.
+
+Abre **Botones ▾** y elige **Ensayar confirmación de correo…** o **Ensayar confirmación de cita…**. Pulsa BOOT para aceptar o PWR para cancelar. También puedes cancelar tocando la pantalla o esperando 15 s. Son pruebas locales sin conexión. No se envía ningún mensaje ni se modifica el calendario. En cambio, al pulsar **Borrar** junto al detector, BOOT sí confirma el borrado local del historial o perfil seleccionado.
+
+El resumen real usa `POST /summary` con el token del puente y cuerpo vacío. No graba audio. Consulta los datos sincronizados de hoy y entrega al proveedor de voz cantidades y horas, sin asuntos, autores ni contenido de mensajes. Muestra los recuentos en pantalla durante la reproducción si el servidor incluye la cabecera de resumen. La indicación «parcial» significa que podrían faltar elementos. Un error de conexión no se sustituye por datos ficticios.
+
 ## Panel web y actualizaciones de prueba
 
 1. Desde la pantalla principal de Còdol 1.4.0 pulsa **Panel web** y luego **Abrir en navegador**. Introduce el PIN de seis cifras de la ventana del simulador. El servidor escucha en una dirección `127.0.0.1` con puerto temporal. Así puedes probar a la vez una placa real en `codol.local` sin conflictos de nombre.
 2. Cambia brillo, volumen, despertar al levantar o gestos y guarda los ajustes. Comprueba en la app que coinciden. El volumen del sistema no cambia. El brillo y los gestos se reflejan en la simulación. El silencio boca abajo sigue funcionando.
-3. Pulsa **Probar actualización** en la web. El Mac genera y firma una imagen de prueba. Puedes cancelar desde la web mientras está pendiente. Para instalarla en el simulador, vuelve a la ventana de Còdol y pulsa **Confirmar con BOOT**. Tras la simulación del arranque debe subir el número de versión.
+3. Pulsa **Probar actualización** en la web. El Mac genera y firma una imagen de prueba. Puedes cancelar desde la web mientras está pendiente. Para instalarla en el simulador, vuelve a la ventana de Còdol y haz un solo clic corto en el botón lateral **BOOT** cuando aparezca **Pulsa BOOT para instalar**. Tras la simulación del arranque debe subir el número de versión.
 4. Prueba otra vez y pulsa **Simular fallo**. Comprueba que se recupera el número de versión anterior. Prueba también **Desconectar USB** durante el proceso. Cierra la pestaña antigua y abre de nuevo el panel desde la app después de reconectar.
 5. Al pulsar **Volver al simulador**, desconectar USB o agotarse los diez minutos se cierra el servidor. Un nuevo enlace genera otra dirección y otro PIN. Los ajustes y versiones de prueba duran mientras la app sigue abierta.
 
@@ -170,4 +191,4 @@ Para verificar la selección del proveedor, el consentimiento, la ocultación de
 
 Si hay voces instaladas en macOS, `python3 prototipo/mac/voces.py` ejecuta también un ensayo con voces sintéticas. Genera las muestras en una carpeta temporal sin reproducir sonido.
 
-Se comprueban las siete expresiones, los 21 gestos, las nueve bocas, las etapas y el volumen de la demo, la conversión PCM, el límite de ocho segundos, el formato WAV, el detector de actividad, el alta de tres muestras, la separación de dos frases, el cambio de perfil, el historial y las correcciones positivas y negativas, el borrado y la validación del intercambio con el servidor. La prueba interactiva de voz real requiere el permiso del usuario.
+Se comprueban PWR, BOOT, el formato del resumen, las siete expresiones, los 21 gestos, las nueve bocas, las etapas y el volumen de la demo, la conversión PCM, el límite de ocho segundos, el formato WAV, el detector de actividad, el alta de tres muestras, la separación de dos frases, el cambio de perfil, el historial y las correcciones positivas y negativas, el borrado y la validación del intercambio con el servidor. La prueba interactiva de voz real requiere el permiso del usuario.

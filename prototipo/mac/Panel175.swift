@@ -115,6 +115,7 @@ private final class PanelSession175 {
     private var token = ""
     private(set) var pin = String(format:"%06d",Int.random(in:0...999999))
     private(set) var next: Int?
+    private(set) var revision = 0
     private(set) var stage = "idle"
     private(set) var usb = true
     private(set) var message = ""
@@ -184,6 +185,7 @@ private final class PanelSession175 {
             return .error(422,message)
         }
         next = board.version + 1
+        revision += 1
         stage = "pending"
         message = ""
         return .ok
@@ -322,7 +324,15 @@ private final class PanelServer175 {
 // HTTP endpoint to approve a flash, request a failed boot or restore power.
 final class Maintenance175: NSView {
     var onClose: (() -> Void)?
-    private let face = FaceView(frame:NSRect(x:53,y:269,width:354,height:354))
+    private let face = FaceView(frame:NSRect(x:49,y:269,width:354,height:354))
+    var onStagingChanged: ((Bool) -> Void)?
+    private var displayedRevision: Int?
+    var pendingUpdate: Bool { displayedRevision != nil }
+    func confirmFromKey() {
+        guard displayedRevision == session.revision, session.stage == "pending" else { return }
+        session.approve(failure:false)
+        tick()
+    }
     private let code = NSTextField(labelWithString:"")
     private let caption = NSTextField(labelWithString:"")
     private let link = NSTextField(labelWithString:"")
@@ -331,7 +341,8 @@ final class Maintenance175: NSView {
     private let version = NSTextField(labelWithString:"")
     private let values = NSTextField(labelWithString:"")
     private let interval = NSTextField(labelWithString:"")
-    private let browse = Pill(), confirm = Pill(), rollback = Pill(), cable = Pill()
+    private let confirm = NSTextField(labelWithString:"")
+    private let browse = Pill(), rollback = Pill(), cable = Pill()
     private var session: PanelSession175
     private var server: PanelServer175?
     private var address: URL?
@@ -394,7 +405,7 @@ final class Maintenance175: NSView {
         addSubview(divider)
         label("",NSRect(x:485,y:435,width:300,height:30),18,0xf3f8ff,.semibold,heading)
         label("",NSRect(x:485,y:351,width:300,height:82),14,0xb6cadd,.regular,message)
-        button(confirm,NSRect(x:485,y:305,width:300,height:43),"Confirmar con BOOT",#selector(approve))
+        label("",NSRect(x:485,y:305,width:300,height:35),15,0x68e4d3,.semibold,confirm,center:true)
         button(rollback,NSRect(x:485,y:254,width:300,height:43),"Simular fallo",#selector(simulateFailure))
         label("",NSRect(x:485,y:173,width:300,height:54),13,0x9fe0ff,.medium,values)
         button(cable,NSRect(x:485,y:99,width:300,height:43),"Desconectar USB",#selector(toggleUSB))
@@ -438,8 +449,11 @@ final class Maintenance175: NSView {
         guard session.active, let address, !preview else { return }
         if !NSWorkspace.shared.open(address) { link.isSelectable = true; link.selectText(nil) }
     }
-    @objc private func approve() { session.approve(failure:false); tick() }
-    @objc private func simulateFailure() { session.approve(failure:true); tick() }
+    @objc private func simulateFailure() {
+        guard displayedRevision == session.revision else { return }
+        session.approve(failure:true)
+        tick()
+    }
     func tick() {
         session.tick()
         if !session.active && server != nil {
@@ -453,6 +467,11 @@ final class Maintenance175: NSView {
         let board = session.board, s = board.settings
         let online = (preview || address != nil) && session.active && !failed
         let pending = online && session.stage == "pending"
+        let revision = pending ? session.revision : nil
+        if revision != displayedRevision {
+            displayedRevision = revision
+            onStagingChanged?(pending)
+        }
         let scene = !session.usb ? "off" : session.locked ? "locked" :
             !session.active ? "expired" : failed ? "failed" : !online ? "connecting" :
             !session.paired ? "pin" : session.stage
@@ -509,8 +528,7 @@ final class Maintenance175: NSView {
         link.stringValue = online ? (address?.absoluteString ?? "Panel local de prueba") : ""
         browse.isEnabled = online && !preview
         browse.accent = browse.isEnabled ? 0x68e4d3 : nil
-        confirm.isEnabled = pending
-        confirm.accent = pending ? 0x68e4d3 : nil
+        confirm.stringValue = pending ? "Pulsa BOOT para instalar" : ""
         rollback.isEnabled = pending
         rollback.accent = pending ? 0xffbfa5 : nil
         cable.title = failed || (session.usb && !session.active) ? "Nuevo PIN y sesión" : session.usb ? "Desconectar USB" : "Conectar USB"

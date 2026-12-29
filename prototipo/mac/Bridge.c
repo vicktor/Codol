@@ -2,7 +2,7 @@
 #include "../../firmware/main/vad.h"
 #include <string.h>
 
-size_t codol_segment(const void *bytes, size_t byte_count, int16_t *out, size_t capacity, bool flush) {
+static size_t first_segment(const void *bytes, size_t byte_count, int16_t *out, size_t capacity, bool flush, bool question) {
     if (!bytes || byte_count % 2 || !out || capacity < FRAME * PRE || byte_count > 256000) return 0;
     vad_t v;
     vad_reset(&v);
@@ -15,10 +15,19 @@ size_t codol_segment(const void *bytes, size_t byte_count, int16_t *out, size_t 
             size_t pos = i * sizeof block, left = byte_count - pos;
             memcpy(block, input + pos, left < sizeof block ? left : sizeof block);
         }
-        size_t used = vad_feed_wake(&v, block, out, capacity);
+        size_t used = (question ? vad_feed : vad_feed_wake)(&v, block, out, capacity);
         if (used) return used;
     }
     return 0;
+}
+
+/* Keep codol_segment's original ABI for the Python acoustic tests. */
+size_t codol_segment(const void *bytes, size_t length, int16_t *out, size_t capacity, bool flush) {
+    return first_segment(bytes, length, out, capacity, flush, false);
+}
+
+size_t codol_question(const void *bytes, size_t length, int16_t *out, size_t capacity, bool flush) {
+    return first_segment(bytes, length, out, capacity, flush, true);
 }
 
 static vad_t stream;

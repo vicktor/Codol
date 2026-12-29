@@ -6,6 +6,7 @@ on:
       - 'prototipo/mac/**'
       - 'amoled175/web/**'
       - 'amoled175/main/wake175.*'
+      - 'amoled175/main/buttons175.h'
       - 'amoled175/main/motion175.*'
       - 'amoled175/main/gravity175.*'
       - 'amoled175/main/model175.inc'
