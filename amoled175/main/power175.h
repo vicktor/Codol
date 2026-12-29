@@ -15,11 +15,20 @@ esp_err_t power175_usb(bool *connected);
 /* True for the GPIO11 wake pulse, including an aborted sleep transition. */
 bool power175_woke_touch(void);
 bool power175_woke_motion(void);
+/* Key1 (BOOT) is active low. Key2 drives both AXP2101 PWRON and the
+ * inverted SYS_OUT input. The wake flags survive a quick release. */
+bool power175_woke_boot(void);
+bool power175_woke_pwr(void); /* includes a cold power-on by Key2 */
+bool power175_pwr_down(void);
+/* The AXP2101 also acts on a four-second hold without CPU intervention.
+ * If still running after this software request the caller must keep the
+ * microphone closed and fall back to a safe standby. */
+esp_err_t power175_shutdown(void);
 /* Call only after programming the QMI8658. Does not affect touch/USB. */
 void power175_arm_motion(bool enabled);
 
 /* Stop workers and sleep the display and codecs first. Keep CST9217 running.
  * Deep sleep restarts the CPU. ESP_OK here means a last-second touch or USB
  * change: call esp_restart() to bring the stopped peripherals back up.
- * A timer wake with no USB and no touch can go straight back to sleep. */
+ * Check button wake flags as well as touch/motion before sleeping again. */
 esp_err_t power175_sleep(void);

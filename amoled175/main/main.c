@@ -13,6 +13,8 @@
 #include "nvs_flash.h"
 #include "audio175.h"
 #include "controls175.h"
+#include "keypad175.h"
+#include "card175.h"
 #include "frame_stats.h"
 #include "gallery175.h"
 #include "gravity175.h"
@@ -29,14 +31,18 @@
 #include "voice.h"
 #include "wake175.h"
 
-enum { ASK=8*16000, REPLY=20*16000, KEY=0 };
+enum { ASK=8*16000, REPLY=20*16000 };
 static const char *TAG="codol175";
 static nvs_handle_t nv;
 static prefs175_t prefs;
 static vad_t vad;
 static uint8_t blob[CODOL_KWS_MAX_BLOB];
 static int16_t block[FRAME], *utterance, *answer;
-static bool online,training,audio_on,preview,angry;
+static bool online,training,audio_on,preview,angry,manual_mute;
+static confirmation175_t approval;
+static card175_t card;
+static uint32_t card_since;
+static bool private_now(void);
 static motion175_t motion;
 static uint32_t angry_since,preview_since;
 static uint32_t now(void) { return (uint32_t)(esp_timer_get_time()/1000); }
@@ -50,6 +56,8 @@ typedef struct {
     bool muted,preview,angry;
     uint32_t angry_since;
     int tx,ty;
+    card175_t card;
+    uint32_t card_since;
 } view_t;
 static QueueHandle_t views;
 static TaskHandle_t owner;
@@ -59,8 +67,30 @@ static unsigned pose;
 
 static void publish(void) {
     view_t v={mood,codol_kws_count(),vad.energy,vad.active && !vad.quiet,pose,pose_since,
-              motion.muted,preview,angry,angry_since,prefs.gestures?motion.tilt_x:0,prefs.gestures?motion.tilt_y:0};
+              private_now(),preview,angry,angry_since,prefs.gestures?motion.tilt_x:0,prefs.gestures?motion.tilt_y:0,
+              card,card_since};
     xQueueOverwrite(views,&v);
+}
+
+static bool private_now(void) { return manual_mute || motion.muted || motion.down; }
+
+/* Playback runs on the main task. Throttle IMU reads while filling DMA.
+ * The manual mic switch still allows a deliberately requested summary. */
+static bool stop_playback(void) {
+    static uint32_t last;
+    if(keypad175_busy()) return true;
+    uint32_t t=now();
+    if(t-last>=15) {
+        last=t;
+        lift175_sample(&motion);
+    }
+    return motion.down || motion.muted;
+}
+
+static void show_card(enum card175 kind) {
+    card=(card175_t){.kind=kind,.what=approval.what};
+    card_since=now();
+    publish();
 }
 
 static void animate(void *unused) {
@@ -77,7 +107,10 @@ static void animate(void *unused) {
         int64_t begin=esp_timer_get_time();
         unsigned mouth=v.mood==SPEAKING?codol_audio_mouth():0;
         enum face_damage damage=FACE_FULL;
-        if(v.mood==READY && (v.muted || v.angry || v.preview)) {
+        if(v.card.kind!=CARD_NONE) {
+            card175_draw(pixels,v.card,now()-v.card_since);
+            stats=(frame_stats_t){.mood=READY,.started=begin,.origin=begin};
+        } else if(v.mood==READY && (v.muted || v.angry || v.preview)) {
             enum pelusa_gesture gesture=v.muted?PELUSA_DORMIR:v.angry?PELUSA_ENFADARSE:PELUSA_RESPIRAR;
             face_draw_gesture(pixels,gesture,v.angry?now()-v.angry_since:now());
             if(v.muted || (v.preview && !v.angry))
@@ -99,7 +132,7 @@ static void animate(void *unused) {
         }
         /* Only steady-state full redraws move the sprite. Keep incremental
          * voice frames, captions, outer halo and the gallery undisturbed. */
-        if(v.mood==READY && !v.pose && !v.muted) gravity175_draw(pixels,crop,v.tx,v.ty);
+        if(v.card.kind==CARD_NONE && v.mood==READY && !v.pose && !v.muted) gravity175_draw(pixels,crop,v.tx,v.ty);
         int64_t drawn=esp_timer_get_time();
         ESP_ERROR_CHECK(panel175_draw(pixels,damage));
         frame_sample(&stats,begin,drawn,esp_timer_get_time());
@@ -138,7 +171,8 @@ static void close_audio(void) {
     memset(block,0,sizeof block);
     vad_reset(&vad);
 }
-static void standby(void) {
+static void stop_peripherals(void) {
+    keypad175_stop();
     if(views) {
         view_t stop={.mood=REST};
         xQueueOverwrite(views,&stop);
@@ -146,6 +180,19 @@ static void standby(void) {
         close_audio();
     }
     ESP_ERROR_CHECK(panel175_sleep());
+}
+static void shutdown_board(void) {
+    stop_peripherals();
+    (void)power175_shutdown();
+    /* The AXP usually cuts power before this point. Some USB power paths
+     * can stay live. Keep video and audio off until a fresh PWR press. */
+    while(power175_pwr_down()) vTaskDelay(pdMS_TO_TICKS(40));
+    while(!power175_pwr_down()) vTaskDelay(pdMS_TO_TICKS(60));
+    while(power175_pwr_down()) vTaskDelay(pdMS_TO_TICKS(40));
+    esp_restart();
+}
+static void standby(void) {
+    stop_peripherals();
     /* Never wake a second time on the same finger. */
     unsigned failures=0;
     for(;;) {
@@ -162,6 +209,7 @@ static void standby(void) {
 static void change(enum codol_mood next) {
     vad_reset(&vad);
     pose=0;
+    card=(card175_t){0};
     angry=false;
     preview=false;
     mood=next;
@@ -182,10 +230,10 @@ static void open_audio(void) {
     audio_on=true;
 }
 static void prompt(enum codol_mood next) {
-    if(motion.muted || motion.down) return;
+    if(private_now() || keypad175_busy()) return;
     open_audio();
     change(next);
-    if(codol_audio_beep()!=ESP_OK) change(FAILURE);
+    if(codol_audio_beep()!=ESP_OK) change(keypad175_busy()?READY:FAILURE);
     since=now();
 }
 static void load_profile(void) {
@@ -219,13 +267,16 @@ static void learn(size_t n) {
     change(ok?READY:FAILURE);
 }
 static void respond(size_t n) {
-    if(n<4000) return;
+    if(n<4000 || private_now() || keypad175_busy()) { finish(); return; }
     esp_err_t result=ESP_OK;
     if(online) {
         change(THINKING);
         size_t count=REPLY;
+        close_audio();
         result=voice_query(utterance,n,answer,&count);
-        if(result==ESP_OK) {
+        lift175_sample(&motion);
+        if(result==ESP_OK && !private_now() && !keypad175_busy()) {
+            open_audio();
             change(SPEAKING);
             result=codol_audio_play(answer,count);
         }
@@ -234,6 +285,7 @@ static void respond(size_t n) {
         change(SPEAKING);
         result=codol_audio_play(utterance,n);
     }
+    if(keypad175_busy() || motion.down || motion.muted) result=ESP_OK;
     if(result!=ESP_OK) ESP_LOGE(TAG,"Respuesta %s",esp_err_to_name(result));
     change(result==ESP_OK?READY:FAILURE);
 }
@@ -246,34 +298,110 @@ static void wake_word(size_t n) {
     if(hit && usb_present()) prompt(LISTENING);
 }
 
+static void manual_privacy(void) {
+    close_audio();
+    finish();
+    bool mute=!manual_mute;
+    esp_err_t err=nvs_set_u8(nv,"mic_off",mute);
+    if(err==ESP_OK) err=nvs_commit(nv);
+    /* Fail closed for this session, including an unsuccessful unmute. */
+    manual_mute=mute || err!=ESP_OK;
+    show_card(err!=ESP_OK ? CARD_STORAGE : private_now()?CARD_MIC_OFF:CARD_MIC_ON);
+}
+
+static void daily_summary(void) {
+    close_audio();
+    finish();
+    if(!online) { show_card(CARD_DISABLED); return; }
+    show_card(CARD_LOADING);
+    size_t count=REPLY;
+    voice_day_t day={0};
+    esp_err_t err=voice_summary(answer,&count,&day);
+    lift175_sample(&motion);
+    if(err==ESP_OK && !motion.down && !motion.muted && !keypad175_busy() && prefs.volume) {
+        err=audio175_speaker_only();
+        if(err==ESP_OK) {
+            audio_on=true;
+            change(SPEAKING);
+            err=codol_audio_play(answer,count);
+            close_audio();
+        }
+    }
+    memset(answer,0,REPLY*sizeof *answer);
+    finish();
+    if(motion.down || motion.muted || keypad175_busy()) return;
+    if(err!=ESP_OK) {
+        show_card(err==ESP_ERR_NOT_SUPPORTED?CARD_DISABLED:
+                  err==ESP_ERR_INVALID_STATE?CARD_AUTH:CARD_NETWORK);
+    } else if(day.valid) {
+        card_since=now();
+        card=(card175_t){.kind=CARD_DAY,.day=day};
+        publish();
+    } else if(!prefs.volume) show_card(CARD_NETWORK);
+}
+
+static void ask_confirmation(enum confirm175 what) {
+    close_audio();
+    finish();
+    approval=(confirmation175_t){.what=what,.since=now()};
+    show_card(CARD_CONFIRM);
+}
+
+static void decide(enum confirm175 what,enum decision175 decision) {
+    finish();
+    if(decision==CANCEL175) { show_card(CARD_CANCEL); return; }
+    if(what==DEMO_EMAIL || what==DEMO_MEETING) {
+        /* Empremta is read-only. This exercise cannot send or edit anything. */
+        show_card(CARD_DEMO_OK);
+    } else if(what==CONFIRM_ERASE) {
+        esp_err_t e=nvs_erase_key(nv,"wake");
+        if((e==ESP_OK || e==ESP_ERR_NVS_NOT_FOUND) && nvs_commit(nv)==ESP_OK) {
+            codol_kws_clear();
+            show_card(CARD_ERASED);
+        } else { load_profile(); show_card(CARD_STORAGE); }
+    }
+}
+
 static void control(enum key175 key) {
     memset(utterance,0,ASK*sizeof *utterance);
-    if(key==WEB_PANEL) {
-        if(usb_present()) {
-            close_audio();
-            portal175_request();
-        }
-    } else if(key==NEXT_POSE) {
-        pose=pose%GALLERY175+1;
-        pose_since=now();
-        vad_reset(&vad);
-        publish();
-    } else if(key==CLEAR_PROFILE) {
-        training=false;
-        esp_err_t err=nvs_erase_key(nv,"wake");
-        if((err!=ESP_OK && err!=ESP_ERR_NVS_NOT_FOUND) || nvs_commit(nv)!=ESP_OK) {
-            load_profile();
-            change(FAILURE);
-            return;
-        }
-        codol_kws_clear();
-        change(READY);
-    } else if(key==ENROLL) {
+    if(key==CLEAR_PROFILE) ask_confirmation(CONFIRM_ERASE);
+    else if(key==ENROLL && pose) {
+        /* A hold in gallery mode rehearses a confirmation without an account. */
+        ask_confirmation(pose%2?DEMO_EMAIL:DEMO_MEETING);
+    } else if(key==ENROLL && !private_now()) {
         training=true;
         codol_kws_clear();
         prompt(LEARNING);
     } else if(training || mood==LISTENING) finish();
+    else if(manual_mute) show_card(CARD_MIC_OFF);
     else prompt(LISTENING);
+}
+
+static void button(enum button175_event event,bool usb) {
+    if(event==BTN175_OFF) { shutdown_board(); return; }
+    if(event==BTN175_MUTE) { manual_privacy(); return; }
+    if(motion.down || motion.muted) return;
+    if(event==BTN175_PANEL) {
+        if(!usb) { finish(); show_card(CARD_USB); }
+        else if(mood==READY && !training && usb_present() && !keypad175_busy()) {
+            close_audio();
+            portal175_request();
+        }
+    } else if(event==BTN175_GALLERY) {
+        if(!usb) { finish(); show_card(CARD_USB); }
+        else if(mood==READY && !training) {
+            unsigned next=pose%GALLERY175+1;
+            finish();
+            pose=next;
+            pose_since=now();
+            publish();
+        }
+    } else if(event==BTN175_WAKE) {
+        finish();
+        if(manual_mute) show_card(CARD_MIC_OFF);
+        else if(!usb) { preview=true; preview_since=now(); publish(); }
+    } else if(event==BTN175_SUMMARY) daily_summary();
+    else if(event==BTN175_TALK) control(TAP);
 }
 
 static void run(bool usb,enum boot175 mode) {
@@ -288,10 +416,10 @@ static void run(bool usb,enum boot175 mode) {
             lift175_sample(&motion);
         }
     }
-    if(mode==ASK_NOW && !motion.muted) prompt(LISTENING);
+    if(mode==ASK_NOW && !private_now() && !keypad175_busy()) prompt(LISTENING);
     else {
         change(READY);
-        preview=mode==PREVIEW && !usb && !motion.muted;
+        preview=(mode==PREVIEW || (mode==ASK_NOW && manual_mute)) && !usb && !motion.muted;
         preview_since=now();
         publish();
     }
@@ -308,15 +436,46 @@ static void run(bool usb,enum boot175 mode) {
         }
         if(angry && t-angry_since>=2000) angry=false;
         if(pose && t-pose_since>=6000) pose=0;
+        enum button175_event side=keypad175_next();
+        bool busy=keypad175_busy();
+        if(side==BTN175_OFF) shutdown_board();
+        bool touch=false;
+        bool touch_ok=panel175_touch(&touch)==ESP_OK;
+        if(!touch_ok) controls=(controls175_t){.ignore=true,.last_active=t};
+        if(controls.held && !touch) usb=usb_present();
+        if(approval.what!=CONFIRM_NONE) {
+            enum confirm175 what=approval.what;
+            bool cancel=!touch_ok || touch || !usb || motion.down || motion.muted || power175_pwr_down();
+            if(side==BTN175_TALK && !usb_present()) cancel=true;
+            enum decision175 result=confirmation175_poll(&approval,t,!busy,cancel,side);
+            if(result!=WAIT175) {
+                decide(what,result);
+                controls=(controls175_t){.ignore=true,.last_active=t};
+            }
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
         if(events&MOTION_MUTE) {
             close_audio();
             finish();
         }
-        if(motion.muted || motion.down || (events&MOTION_UNMUTE)) {
-            /* Stop feeding VAD from the very first down sample. A brief
-             * inversion must never submit a partially captured utterance. */
+        if(side!=BTN175_NONE || busy) {
+            /* Neither the contact noise nor a half-recorded question can
+             * reach the network. A second press may still mean summary. */
             filled=0;
-            if(mood!=READY || vad.active) finish();
+            if(audio_on) {
+                close_audio();
+                memset(utterance,0,ASK*sizeof *utterance);
+            }
+            controls=(controls175_t){.ignore=true,.last_active=t};
+            if(side!=BTN175_NONE) button(side,usb_present());
+            vTaskDelay(pdMS_TO_TICKS(8));
+            continue;
+        }
+        if(motion.muted || motion.down || (events&MOTION_UNMUTE)) {
+            filled=0;
+            if(audio_on) close_audio();
+            if(mood!=READY || vad.active || card.kind) finish();
             if(motion.muted && !usb) standby();
             controls=(controls175_t){.ignore=true,.last_active=t};
             publish();
@@ -325,17 +484,20 @@ static void run(bool usb,enum boot175 mode) {
         }
         if(!usb && (events&MOTION_TABLE)) standby();
         if(preview && t-preview_since>=8000) preview=false;
-        enum action175 act=preview?KEEP:mode175_tick(mood,usb,vad.active,training,t-since);
+        if(card.kind && t-card_since>=(card.kind==CARD_DAY?8000u:2500u)) change(READY);
+        enum key175 key=controls175_feed(&controls,t,touch,usb);
+        if(key==HOLDING) { filled=0; vad_reset(&vad); vTaskDelay(pdMS_TO_TICKS(8)); continue; }
+        if(key!=NO_KEY) { filled=0; control(key); continue; }
+        enum action175 act=(preview || card.kind)?KEEP:mode175_tick(mood,usb,vad.active,training,t-since);
         if(act==STANDBY) standby();
         if(act==END_TURN) { filled=0; finish(); continue; }
         if(act==RETRY_TAKE) { filled=0; prompt(LEARNING); continue; }
-        bool touch=false;
-        if(panel175_touch(&touch)!=ESP_OK) touch=false;
-        bool boot=!gpio_get_level(KEY);
-        if(controls.held && !touch && !boot) usb=usb_present();
-        enum key175 key=controls175_feed(&controls,now(),touch,boot,usb,mood==READY);
-        if(key==HOLDING) { filled=0; vad_reset(&vad); vTaskDelay(pdMS_TO_TICKS(8)); continue; }
-        if(key!=NO_KEY) { filled=0; control(key); continue; }
+        if(manual_mute || card.kind) {
+            filled=0;
+            publish();
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
         if(mood==READY && !controls.ignore) {
             if(events&MOTION_DOUBLE) {
                 filled=0;
@@ -379,7 +541,7 @@ static void run(bool usb,enum boot175 mode) {
         if(n) {
             /* Check the latest orientation before sending audio. */
             lift175_sample(&motion);
-            if(motion.muted || motion.down) {
+            if(private_now() || keypad175_busy()) {
                 if(motion.muted) close_audio();
                 finish();
                 continue;
@@ -399,14 +561,16 @@ void app_main(void) {
     bool usb=usb_present();
     bool maintenance=portal175_requested() && usb;
     bool trial=esp_reset_reason()!=ESP_RST_DEEPSLEEP && ota175_trial();
+    bool from_power=power175_woke_pwr(), from_boot=power175_woke_boot();
+    bool side=from_power || from_boot;
+    if(side && !maintenance) keypad175_start(from_power && esp_reset_reason()==ESP_RST_DEEPSLEEP,from_boot);
     enum boot175 mode=lift175_boot(&motion,usb,esp_sleep_get_wakeup_cause()==ESP_SLEEP_WAKEUP_TIMER,
-                                  power175_woke_touch(),power175_woke_motion());
+                                  power175_woke_touch() || side,power175_woke_motion());
+    if(side) mode=usb?DESK:PREVIEW; /* A key never implies an open microphone. */
     if(mode==PROBE_SLEEP) sleep_or_restart();
     ESP_ERROR_CHECK(panel175_touch_init(power175_bus()));
     ESP_ERROR_CHECK(panel175_init(power175_bus()));
     esp_log_level_set("*",ESP_LOG_INFO);
-    gpio_config_t key={.mode=GPIO_MODE_INPUT,.pin_bit_mask=1ULL<<KEY,.pull_up_en=GPIO_PULLUP_ENABLE};
-    ESP_ERROR_CHECK(gpio_config(&key));
     esp_err_t nv_err=nvs_flash_init();
     if(!trial && (nv_err==ESP_ERR_NVS_NO_FREE_PAGES || nv_err==ESP_ERR_NVS_NEW_VERSION_FOUND)) {
         ESP_ERROR_CHECK(nvs_flash_erase()); /* Còdol NVS only */
@@ -414,6 +578,9 @@ void app_main(void) {
     }
     ESP_ERROR_CHECK(nv_err);
     ESP_ERROR_CHECK(nvs_open("codol175",NVS_READWRITE,&nv));
+    uint8_t muted=0;
+    esp_err_t read=nvs_get_u8(nv,"mic_off",&muted);
+    manual_mute=muted!=0 || (read!=ESP_OK && read!=ESP_ERR_NVS_NOT_FOUND);
     prefs=prefs175_load(nv);
     lift175_enable(prefs.lift);
     audio175_set_volume(prefs.volume);
@@ -441,6 +608,8 @@ void app_main(void) {
     utterance=heap_caps_calloc(ASK,sizeof *utterance,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if(online) answer=heap_caps_calloc(REPLY,sizeof *answer,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     ESP_ERROR_CHECK(utterance && (!online || answer)?ESP_OK:ESP_ERR_NO_MEM);
+    keypad175_start(false,false);
+    audio175_interrupt_when(stop_playback);
     owner=xTaskGetCurrentTaskHandle();
     views=xQueueCreate(1,sizeof(view_t));
     ESP_ERROR_CHECK(views?ESP_OK:ESP_ERR_NO_MEM);

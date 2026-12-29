@@ -29,6 +29,9 @@ static int16_t block[FRAMES * 2];
 static atomic_uint overruns;
 static uint32_t seen_overruns;
 static bool ready;
+static bool clear_tx, clear_rx;
+static bool (*interrupt_requested)(void);
+void audio175_interrupt_when(bool (*fn)(void)) { interrupt_requested=fn; }
 static unsigned volume=50;
 void audio175_set_volume(unsigned percent) {
     if(!ready && percent<=100) volume=percent;
@@ -57,7 +60,7 @@ static bool IRAM_ATTR overflow(i2s_chan_handle_t ch, i2s_event_data_t *event, vo
     return false;
 }
 
-static esp_err_t start_i2s(void)
+static esp_err_t start_i2s(bool capture)
 {
     i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     chan.dma_desc_num = DESCRIPTORS;
@@ -69,22 +72,22 @@ static esp_err_t start_i2s(void)
                                                         I2S_SLOT_MODE_STEREO),
         .gpio_cfg = {
             .mclk = GPIO_NUM_16, .bclk = GPIO_NUM_9, .ws = GPIO_NUM_45,
-            .dout = GPIO_NUM_8, .din = GPIO_NUM_10,
+            .dout = GPIO_NUM_8, .din = capture ? GPIO_NUM_10 : GPIO_NUM_NC,
         },
     };
     const i2s_event_callbacks_t callbacks = { .on_recv_q_ovf = overflow };
-    esp_err_t e = i2s_new_channel(&chan, &tx, &rx);
+    esp_err_t e = i2s_new_channel(&chan, &tx, capture ? &rx : NULL);
     if (e == ESP_OK) e = i2s_channel_init_std_mode(tx, &fmt);
-    if (e == ESP_OK) e = i2s_channel_init_std_mode(rx, &fmt);
-    if (e == ESP_OK) e = i2s_channel_register_event_callback(rx, &callbacks, NULL);
+    if (e == ESP_OK && capture) e = i2s_channel_init_std_mode(rx, &fmt);
+    if (e == ESP_OK && capture) e = i2s_channel_register_event_callback(rx, &callbacks, NULL);
     const i2s_event_callbacks_t tx_callbacks = { .on_sent = transmitted };
     if (e == ESP_OK) e = i2s_channel_register_event_callback(tx, &tx_callbacks, NULL);
     if (e == ESP_OK) e = i2s_channel_enable(tx);
-    if (e == ESP_OK) e = i2s_channel_enable(rx);
+    if (e == ESP_OK && capture) e = i2s_channel_enable(rx);
     return e;
 }
 
-/* esp_codec_dev configura el hardware y conserva los dos códecs abiertos.
+/* esp_codec_dev configura el hardware y conserva los códecs necesarios abiertos.
  * Las transferencias usan los mismos canales IDF para acotar la espera.
  */
 static struct {
@@ -147,8 +150,10 @@ static esp_err_t start_codecs(i2c_master_bus_handle_t bus)
         ESP_LOGE(TAG, "Identificación de ES8311 fallida. PA apagado.");
         return ESP_ERR_INVALID_RESPONSE;
     }
-    esp_err_t e = find_adc(bus);
-    if (e != ESP_OK) return e;
+    if (rx) {
+        esp_err_t e = find_adc(bus);
+        if (e != ESP_OK) return e;
+    }
 
     es8311_codec_cfg_t dac = {
         .ctrl_if = codecs.dac_ctrl, .gpio_if = codecs.gpio,
@@ -161,8 +166,8 @@ static esp_err_t start_codecs(i2c_master_bus_handle_t bus)
         .mic_selected = ES7210_SEL_MIC1 | ES7210_SEL_MIC2,
     };
     codecs.dac = es8311_codec_new(&dac);
-    codecs.adc = es7210_codec_new(&adc);
-    if (!codecs.dac || !codecs.adc) return ESP_FAIL;
+    if (rx) codecs.adc = es7210_codec_new(&adc);
+    if (!codecs.dac || (rx && !codecs.adc)) return ESP_FAIL;
 
     esp_codec_dev_cfg_t speaker = {
         .dev_type = ESP_CODEC_DEV_TYPE_OUT, .codec_if = codecs.dac, .data_if = codecs.data,
@@ -171,13 +176,13 @@ static esp_err_t start_codecs(i2c_master_bus_handle_t bus)
         .dev_type = ESP_CODEC_DEV_TYPE_IN, .codec_if = codecs.adc, .data_if = codecs.data,
     };
     codecs.speaker = esp_codec_dev_new(&speaker);
-    codecs.mic = esp_codec_dev_new(&mic);
-    if (!codecs.speaker || !codecs.mic) return ESP_ERR_NO_MEM;
+    if (rx) codecs.mic = esp_codec_dev_new(&mic);
+    if (!codecs.speaker || (rx && !codecs.mic)) return ESP_ERR_NO_MEM;
     esp_codec_dev_sample_info_t fmt = { .sample_rate = RATE, .channel = 2, .bits_per_sample = 16 };
     if (esp_codec_dev_open(codecs.speaker, &fmt) != ESP_CODEC_DEV_OK ||
-        esp_codec_dev_open(codecs.mic, &fmt) != ESP_CODEC_DEV_OK ||
+        (rx && esp_codec_dev_open(codecs.mic, &fmt) != ESP_CODEC_DEV_OK) ||
         esp_codec_dev_set_out_vol(codecs.speaker, (int)volume) != ESP_CODEC_DEV_OK ||
-        esp_codec_dev_set_in_gain(codecs.mic, 24.0f) != ESP_CODEC_DEV_OK)
+        (rx && esp_codec_dev_set_in_gain(codecs.mic, 24.0f) != ESP_CODEC_DEV_OK))
         return ESP_FAIL;
     return ESP_OK;
 }
@@ -199,6 +204,7 @@ static esp_err_t release_channel(i2s_chan_handle_t ch)
 esp_err_t audio175_sleep(void)
 {
     ready = false;
+    clear_rx = clear_tx = false;
     esp_err_t off = gpio_set_level(PA_CTRL, 0);
     if (codecs.mic) esp_codec_dev_delete(codecs.mic);
     if (codecs.speaker) esp_codec_dev_delete(codecs.speaker);
@@ -236,10 +242,11 @@ static esp_err_t drain_rx(void)
         if (e != ESP_OK) return e;
     }
     seen_overruns = atomic_load_explicit(&overruns, memory_order_relaxed);
+    clear_rx = false;
     return ESP_OK;
 }
 
-esp_err_t codol_audio_init(void)
+static esp_err_t start_audio(bool capture)
 {
     if (ready || rx || tx) return ESP_ERR_INVALID_STATE;
     const gpio_config_t pa = { .pin_bit_mask = 1ULL << PA_CTRL, .mode = GPIO_MODE_OUTPUT };
@@ -253,22 +260,29 @@ esp_err_t codol_audio_init(void)
         ESP_LOGE(TAG, "Falta ES8311. Verificar ALDO1, SDA15 y SCL14. PA apagado.");
         return e;
     }
-    e = start_i2s();
+    e = start_i2s(capture);
     if (e == ESP_OK) e = start_codecs(bus);
-    if (e == ESP_OK) e = drain_rx();
+    if (e == ESP_OK && capture) e = drain_rx();
     if (e != ESP_OK) {
         audio175_sleep();
         return e;
     }
     ready = true;
-    ESP_LOGI(TAG, "ES8311 y ES7210, I2S0 a 16 kHz, captura MIC1, PA apagado");
+    ESP_LOGI(TAG, "I2S0 a 16 kHz, %s, PA apagado", capture ? "ES8311 y ES7210" : "solo ES8311");
     return ESP_OK;
 }
+
+esp_err_t codol_audio_init(void) { return start_audio(true); }
+esp_err_t audio175_speaker_only(void) { return start_audio(false); }
 
 esp_err_t codol_audio_read(int16_t *pcm, size_t frames)
 {
     if (!pcm || !frames || frames > SIZE_MAX / sizeof(*pcm)) return ESP_ERR_INVALID_ARG;
-    if (!ready) return ESP_ERR_INVALID_STATE;
+    if (!ready || !rx) return ESP_ERR_INVALID_STATE;
+    if (clear_rx) {
+        const esp_err_t e = drain_rx();
+        if (e != ESP_OK) return e;
+    }
     while (frames) {
         const size_t n = frames > FRAMES ? FRAMES : frames;
         const esp_err_t e = receive(n);
@@ -287,6 +301,9 @@ esp_err_t codol_audio_read(int16_t *pcm, size_t frames)
 
 static esp_err_t send_block(void)
 {
+    /* En la tarea de audio, nunca en el callback DMA. Se comprueba también
+     * en el bloque inicial y al vaciar los últimos descriptores. */
+    if (interrupt_requested && interrupt_requested()) return ESP_ERR_INVALID_STATE;
     size_t sent = 0;
     const esp_err_t e = i2s_channel_write(tx, block, sizeof block, &sent, WAIT_MS);
     if (e != ESP_OK) return e;
@@ -300,7 +317,11 @@ static esp_err_t play(const int16_t *pcm, size_t frames)
     };
     if (!ready) return ESP_ERR_INVALID_STATE;
     memset(block, 0, sizeof block);
-    esp_err_t e = send_block();
+    /* Si se interrumpió la frase anterior, descartar su cola con el PA
+     * apagado antes de permitir que se oiga otra vez el altavoz. */
+    esp_err_t e = ESP_OK;
+    unsigned prefill = clear_tx ? DESCRIPTORS + 1 : 1;
+    for (unsigned i = 0; i < prefill && e == ESP_OK; ++i) e = send_block();
     if (e == ESP_OK) e = gpio_set_level(PA_CTRL, volume!=0);
     if (e == ESP_OK) output_meter_start(&meter);
     for (size_t pos = 0; pos < frames && e == ESP_OK; ) {
@@ -315,17 +336,21 @@ static esp_err_t play(const int16_t *pcm, size_t frames)
             block[2*i] = block[2*i + 1] = (int16_t)(sample * gain / FADE);
         }
         e = send_block();
-        if (e == ESP_OK) e = receive(FRAMES); /* Descartar el eco sin llenar RX. */
+        if (e == ESP_OK && rx) e = receive(FRAMES); /* Descartar el eco sin llenar RX. */
         pos += n;
     }
     /* El bloque final de voz debe salir físicamente antes de apagar el PA. */
     memset(block, 0, sizeof block);
     for (unsigned i = 0; i < DESCRIPTORS + 1 && e == ESP_OK; ++i) e = send_block();
-    output_meter_stop(&meter);
     const esp_err_t off = gpio_set_level(PA_CTRL, 0);
+    output_meter_stop(&meter);
+    /* No esperar otra vuelta de DMA al cancelar. El propietario puede
+     * procesar inmediatamente el botón y cerrar el audio por privacidad. */
+    clear_tx = e != ESP_OK;
+    clear_rx = rx != NULL;
     if (off != ESP_OK) return off;
-    const esp_err_t drain = drain_rx();
-    return e == ESP_OK ? drain : e;
+    if (e != ESP_OK || !rx) return e;
+    return drain_rx();
 }
 
 esp_err_t codol_audio_play(const int16_t *pcm, size_t frames)

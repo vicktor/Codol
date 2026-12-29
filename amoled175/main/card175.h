@@ -1,0 +1,72 @@
+#pragma once
+#include "confirm175.h"
+#include "face.h"
+#include "letters.h"
+#include "voice.h"
+
+enum card175 {
+    CARD_NONE, CARD_LOADING, CARD_DAY, CARD_DISABLED, CARD_NETWORK,
+    CARD_CONFIRM, CARD_DEMO_OK, CARD_CANCEL, CARD_ERASED, CARD_STORAGE,
+    CARD_MIC_ON, CARD_MIC_OFF, CARD_USB, CARD_AUTH
+};
+typedef struct { enum card175 kind; enum confirm175 what; voice_day_t day; } card175_t;
+
+static inline void number175(uint16_t *p,int cx,int y,unsigned n,int k,uint16_t color) {
+    static const uint8_t glyphs[10][5]={
+      {62,81,73,69,62},{0,66,127,64,0},{66,97,81,73,70},{33,65,69,75,49},
+      {24,20,18,127,16},{39,69,69,69,57},{60,74,73,73,48},{1,113,9,5,3},
+      {54,73,73,73,54},{6,73,73,41,30}
+    };
+    if(n>99) return;
+    for(int digit=0;digit<2;digit++) {
+        unsigned d=digit?n%10:n/10;
+        int left=cx+(digit*6-5)*k-k/2;
+        for(int x=0;x<5;x++) for(int row=0;row<7;row++) if(glyphs[d][x]&(1<<row))
+            for(int j=0;j<k;j++) for(int i=0;i<k;i++)
+                p[(y+row*k+j)*480+left+x*k+i]=color;
+    }
+}
+static inline void card175_draw(uint16_t *p,card175_t c,uint32_t elapsed) {
+    const char *top="", *bottom="", *hint="";
+    enum pelusa_gesture g=PELUSA_DUDA;
+    const uint16_t white=0xfffe, mint=0x77b9, peach=0xfeb4;
+    switch(c.kind) {
+    case CARD_DAY:
+        face_draw_gesture(p,PELUSA_CALENDARIO,elapsed);
+        letters(p,c.day.partial?"RESUMEN PARCIAL":"HOY EN EMPREMTA",56,3,18,peach);
+        if(c.day.events) {
+            unsigned h=(c.day.first[0]-'0')*10+c.day.first[1]-'0';
+            unsigned m=(c.day.first[2]-'0')*10+c.day.first[3]-'0';
+            number175(p,201,97,h,5,white);
+            number175(p,279,97,m,5,white);
+            for(int j=0;j<5;j++) for(int i=0;i<5;i++)
+                p[(104+j)*480+238+i]=p[(119+j)*480+238+i]=mint;
+        }
+        number175(p,164,345,c.day.events,4,mint);
+        number175(p,316,345,c.day.emails,4,mint);
+        /* The two counts refer to synchronized items, not unread messages. */
+        letters(p,"CITAS       CORREOS",388,2,12,white);
+        return;
+    case CARD_LOADING: g=PELUSA_BUSCAR; top="EMPREMTA"; bottom="RESUMEN DE HOY"; break;
+    case CARD_DISABLED: top="EMPREMTA"; bottom="SIN CONEXION"; hint="ACTIVA EMPREMTA"; break;
+    case CARD_AUTH: top="EMPREMTA"; bottom="REVISA EL TOKEN"; break;
+    case CARD_NETWORK: top="EMPREMTA"; bottom="SIN RESPUESTA"; hint="PRUEBA MAS TARDE"; break;
+    case CARD_CONFIRM:
+        if(c.what==DEMO_EMAIL) { top="DEMO CORREO"; g=PELUSA_CORREO; }
+        else if(c.what==DEMO_MEETING) { top="DEMO CITA"; g=PELUSA_CALENDARIO; }
+        else top="BORRAR PERFIL";
+        bottom="BOOT CONFIRMA"; hint="TOCA PARA CANCELAR"; break;
+    case CARD_DEMO_OK: g=PELUSA_EXITO; top="DEMO CONFIRMADA"; bottom="SIN CAMBIOS"; break;
+    case CARD_ERASED: g=PELUSA_EXITO; bottom="PERFIL BORRADO"; break;
+    case CARD_CANCEL: g=PELUSA_RESPIRAR; bottom="CANCELADO"; break;
+    case CARD_STORAGE: bottom="ERROR AL GUARDAR"; break;
+    case CARD_MIC_ON: g=PELUSA_SALUDAR; bottom="MICRO ACTIVO"; break;
+    case CARD_MIC_OFF: g=PELUSA_DORMIR; bottom="MICRO APAGADO"; hint="DOBLE PWR PARA ACTIVAR"; break;
+    case CARD_USB: bottom="CONECTA USB"; break;
+    default: return;
+    }
+    face_draw_gesture(p,g,elapsed);
+    letters(p,top,82,3,18,peach);
+    letters(p,bottom,355,3,18,white);
+    letters(p,hint,394,2,12,mint);
+}

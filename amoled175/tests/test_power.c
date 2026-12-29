@@ -19,21 +19,23 @@ typedef struct { int dev_addr_length, device_address, scl_speed_hz; } i2c_device
 enum { ESP_OK, ESP_ERR_INVALID_STATE, ESP_ERR_INVALID_ARG, ESP_ERR_NOT_SUPPORTED,
        ESP_ERR_INVALID_RESPONSE, ESP_ERR_TIMEOUT, GPIO_MODE_INPUT, GPIO_MODE_OUTPUT,
        GPIO_PULLUP_ENABLE, I2C_NUM_0, I2C_CLK_SRC_DEFAULT, I2C_ADDR_BIT_LEN_7,
-       ESP_SLEEP_WAKEUP_EXT1, ESP_SLEEP_WAKEUP_TIMER, ESP_RST_SW, ESP_EXT1_WAKEUP_ANY_LOW };
+       ESP_SLEEP_WAKEUP_EXT0, ESP_SLEEP_WAKEUP_EXT1, ESP_SLEEP_WAKEUP_TIMER,
+       ESP_RST_SW, ESP_RST_POWERON, ESP_RST_DEEPSLEEP, ESP_EXT1_WAKEUP_ANY_LOW };
 static uint8_t regs[256];
 static int wake, reset_reason, writes, fail_read=-1, fail_hold=-1;
-static bool block_writes, held[49], global_hold;
-static int level[49]={[11]=1};
+static bool block_writes, held[49], global_hold, pwr_armed, fail_ext0;
+static int level[49]={[0]=1,[11]=1};
 static uint64_t wake_mask, armed, timer;
 static jmp_buf sleep_point;
 
 static int rtc_gpio_pulldown_dis(int n) { assert(n==11 || n==21); return ESP_OK; }
 static int rtc_gpio_pullup_en(int n) { assert(n==11 || n==21); return ESP_OK; }
 static int gpio_set_level(int n,int v) { level[n]=v; return ESP_OK; }
-static int gpio_get_level(int n) { assert(n==11 || n==21); return level[n]; }
+static int gpio_get_level(int n) { assert(n==0 || n==3 || n==11 || n==21); return level[n]; }
 static int gpio_config(const gpio_config_t *c) {
     if(c->mode==GPIO_MODE_INPUT) {
-        assert(c->pin_bit_mask==((1u<<11)|(1u<<21)) && c->pull_up_en==GPIO_PULLUP_ENABLE);
+        if(c->pin_bit_mask==((1u<<0)|(1u<<3))) assert(!c->pull_up_en);
+        else assert(c->pin_bit_mask==((1u<<11)|(1u<<21)) && c->pull_up_en==GPIO_PULLUP_ENABLE);
     } else {
         assert(c->pin_bit_mask==((UINT64_C(1)<<46)|6));
     }
@@ -50,6 +52,12 @@ static void gpio_deep_sleep_hold_dis(void) { global_hold=false; }
 static int esp_sleep_get_wakeup_cause(void) { return wake; }
 static uint64_t esp_sleep_get_ext1_wakeup_status(void) { return wake_mask; }
 static int esp_reset_reason(void) { return reset_reason; }
+static int esp_sleep_enable_ext0_wakeup(int pin,int active) {
+    assert(pin==3 && active==1);
+    if(fail_ext0) return ESP_ERR_TIMEOUT;
+    pwr_armed=true;
+    return ESP_OK;
+}
 static int esp_sleep_enable_ext1_wakeup_io(uint64_t mask,int mode) {
     assert(mode==ESP_EXT1_WAKEUP_ANY_LOW);
     armed=mask;
@@ -74,7 +82,8 @@ static int i2c_master_transmit_receive(void *d,const uint8_t *r,int n,uint8_t *v
     return ESP_OK;
 }
 static int i2c_master_transmit(void *d,const uint8_t *p,int n,int ms) {
-    assert(d==regs && n==2 && ms>0 && (p[0]==0x90 || p[0]==0x92));
+    assert(d==regs && n==2 && ms>0 &&
+           (p[0]==0x90 || p[0]==0x92 || p[0]==0x22 || p[0]==0x27 || p[0]==0x10));
     if(!block_writes) regs[p[0]]=p[1];
     ++writes;
     return ESP_OK;
@@ -87,6 +96,8 @@ static int boot(int reason,int cause) {
     axp=NULL;
     reset_reason=reason;
     wake=cause;
+    pwr_armed=false;
+    armed=0;
     return power175_init();
 }
 static void check_released(void) {
@@ -97,15 +108,28 @@ int main(void) {
     assert(power175_usb(NULL)==ESP_ERR_INVALID_ARG);
     assert(power175_usb(&usb)==ESP_ERR_INVALID_STATE);
     assert(power175_sleep()==ESP_ERR_INVALID_STATE);
+    assert(power175_shutdown()==ESP_ERR_INVALID_STATE);
     assert(boot(0,0)==ESP_ERR_NOT_SUPPORTED && !writes);
     regs[3]=0x4a;
     regs[0x92]=0xa1;
     regs[0x90]=0x54;
+    regs[0x22]=0xfd;
+    regs[0x27]=0x2d;
     block_writes=true;
     assert(boot(0,0)==ESP_ERR_INVALID_RESPONSE && writes==1);
     block_writes=false;
-    assert(boot(0,0)==ESP_OK && !power175_woke_touch());
-    assert(regs[0x92]==0xbc && regs[0x90]==0x55 && writes==3);
+    regs[0x20]=1;
+    assert(boot(ESP_RST_POWERON,0)==ESP_OK && !power175_woke_touch());
+    assert(power175_woke_pwr() && !power175_woke_boot());
+    assert(regs[0x92]==0xbc && regs[0x90]==0x55 && writes==5);
+    assert(regs[0x22]==0xfe && regs[0x27]==0x21);
+    assert(!power175_pwr_down());
+    level[3]=1;
+    assert(power175_pwr_down());
+    level[3]=0;
+    assert(boot(ESP_RST_SW,0)==ESP_OK && !power175_woke_pwr());
+    regs[0x20]=0x04; /* VBUS, not the physical power key */
+    assert(boot(ESP_RST_POWERON,0)==ESP_OK && !power175_woke_pwr());
     assert(power175_bus()==&writes && power175_init()==ESP_ERR_INVALID_STATE);
     for(int s1=0;s1<256;s1++) for(int s2=0;s2<256;s2++) {
         regs[0]=(uint8_t)s1;
@@ -138,10 +162,11 @@ int main(void) {
         (void)power175_sleep();
         assert(0);
     }
-    assert(armed==(1u<<11) && timer==4000000);
+    assert(armed==((1u<<11)|1) && pwr_armed && timer==4000000);
     assert(global_hold && held[1] && held[2] && held[46]);
     assert(level[1]==1 && level[2]==1 && level[46]==0);
-    assert(boot(0,ESP_SLEEP_WAKEUP_TIMER)==ESP_OK && !power175_woke_touch());
+    assert(boot(ESP_RST_DEEPSLEEP,ESP_SLEEP_WAKEUP_TIMER)==ESP_OK && !power175_woke_touch());
+    assert(!power175_woke_pwr() && !power175_woke_boot());
     check_released();
     level[11]=0;
     assert(boot(0,ESP_SLEEP_WAKEUP_TIMER)==ESP_OK && power175_woke_touch());
@@ -152,15 +177,43 @@ int main(void) {
     power175_arm_motion(true);
     level[21]=1;
     if(!setjmp(sleep_point)) { (void)power175_sleep(); assert(0); }
-    assert(armed==((1u<<11)|(1u<<21)) && timer==4000000);
+    assert(armed==((1u<<11)|(1u<<21)|1) && pwr_armed && timer==4000000);
     wake_mask=1u<<21;
     assert(boot(0,ESP_SLEEP_WAKEUP_EXT1)==ESP_OK && power175_woke_motion() && !power175_woke_touch());
     power175_arm_motion(true);
     level[21]=0;
     if(!setjmp(sleep_point)) { (void)power175_sleep(); assert(0); }
-    assert(armed==(1u<<11) && timer==4000000);
+    assert(armed==((1u<<11)|1) && pwr_armed && timer==4000000);
     wake_mask|=1u<<11;
     assert(boot(0,ESP_SLEEP_WAKEUP_EXT1)==ESP_OK && power175_woke_motion() && power175_woke_touch());
-    assert(writes==3);
+    /* A tap released during boot is still reported. The power-on source
+     * must not be replayed from the PMIC on every timer or button wake. */
+    regs[0x20]=1;
+    wake_mask=1;
+    assert(boot(ESP_RST_DEEPSLEEP,ESP_SLEEP_WAKEUP_EXT1)==ESP_OK && power175_woke_boot());
+    assert(!power175_woke_pwr() && !power175_woke_motion() && !power175_woke_touch());
+    assert(boot(ESP_RST_DEEPSLEEP,ESP_SLEEP_WAKEUP_EXT0)==ESP_OK && power175_woke_pwr());
+    assert(!power175_woke_boot() && !power175_pwr_down());
+    fail_ext0=true;
+    assert(power175_sleep()==ESP_ERR_TIMEOUT);
+    check_released();
+    fail_ext0=false;
+    level[0]=0;
+    level[3]=1;
+    if(!setjmp(sleep_point)) { (void)power175_sleep(); assert(0); }
+    assert(armed==(1u<<11) && !pwr_armed && timer==4000000);
+    level[0]=1;
+    level[3]=0;
+    fail_read=0x22; /* no periodic change to PMIC button timings */
+    assert(boot(ESP_RST_DEEPSLEEP,ESP_SLEEP_WAKEUP_TIMER)==ESP_OK && !power175_woke_pwr());
+    assert(boot(ESP_RST_POWERON,0)==ESP_ERR_TIMEOUT);
+    fail_read=-1;
+    assert(boot(ESP_RST_POWERON,0)==ESP_OK);
+    assert(writes==5);
+    regs[0x10]=0x3e;
+    fail_read=0x10;
+    assert(power175_shutdown()==ESP_ERR_TIMEOUT && writes==5);
+    fail_read=-1;
+    assert(power175_shutdown()==ESP_OK && regs[0x10]==0x3d && writes==6);
     puts("power175 OK");
 }

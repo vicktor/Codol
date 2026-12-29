@@ -13,7 +13,7 @@ for opt in 0 1; do
        tests/test_lift.c main/motion175.c -o "$tmp/lift"
     "$tmp/lift"
 done
-for unit in scale power qmi; do
+for unit in scale power qmi buttons; do
     cc -std=c11 -O2 -Wall -Wextra -Werror -I main -I "$core" "tests/test_$unit.c" -o "$tmp/$unit"
     "$tmp/$unit"
 done
@@ -24,6 +24,9 @@ cc -std=c11 -O2 -Wall -Wextra -Werror -I main -I "$core" tests/test_controls.c "
 "$tmp/controls"
 cc -std=c11 -O2 -Wall -Wextra -Werror -I main -I "$core" tests/test_portal.c main/portal_screen.c -lm -o "$tmp/portal"
 "$tmp/portal"
+printf 'typedef int esp_err_t;\n' > "$tmp/esp_err.h"
+cc -std=c11 -O2 -Wall -Wextra -Werror -I "$tmp" -I main -I "$core" tests/test_card.c "$core/face.c" -lm -o "$tmp/card"
+"$tmp/card"
 for py in python3 python3.14 python3.13; do
     if "$py" -B -c 'import cryptography' >/dev/null 2>&1; then
         "$py" -B tests/test_instalar.py -v

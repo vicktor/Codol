@@ -15,8 +15,10 @@
 #endif
 
 enum {
+    BOOT_KEY=0, PWR_SENSE=3,
     LCD_RST=1, TP_RST=2, TP_IRQ=11, IMU_IRQ=21, I2C_SCL=14, I2C_SDA=15, PA_ENABLE=46,
     PMIC=0x34, STATUS1=0x00, STATUS2=0x01, IC_TYPE=0x03, AXP2101_ID=0x4a,
+    COMMON_CFG=0x10, PWRON_STATUS=0x20, PWROFF_EN=0x22, PON_LEVEL=0x27,
     LDO_ENABLE=0x90, ALDO1_VOL=0x92, ALDO1_3300MV=(3300-500)/100,
     TIMEOUT_MS=60, USB_PROBE_US=4000000
 };
@@ -25,7 +27,7 @@ enum {
 
 static i2c_master_bus_handle_t bus;
 static i2c_master_dev_handle_t axp;
-static bool touch_wake, motion_wake, arm_motion;
+static bool touch_wake, motion_wake, boot_wake, pwr_wake, arm_motion;
 /* Only consumed after an explicit software restart, never on power-on. */
 static RTC_NOINIT_ATTR volatile uint32_t pending;
 #define PENDING_TOUCH UINT32_C(0x43544f55)
@@ -34,6 +36,11 @@ i2c_master_bus_handle_t power175_bus(void) { return bus; }
 bool power175_woke_touch(void) { return touch_wake; }
 
 bool power175_woke_motion(void) { return motion_wake; }
+bool power175_woke_boot(void) { return boot_wake; }
+bool power175_woke_pwr(void) { return pwr_wake; }
+/* Key2 grounds the gate of T1 via R12. R9 then pulls SYS_OUT high.
+ * The AXP_IRQ pin is NOT the CPU input on this board (schematic p.1). */
+bool power175_pwr_down(void) { return gpio_get_level(PWR_SENSE)!=0; }
 void power175_arm_motion(bool enabled) { arm_motion=enabled; }
 
 static esp_err_t read_byte(uint8_t reg,uint8_t *value) {
@@ -48,6 +55,16 @@ static esp_err_t configure_bits(uint8_t reg,uint8_t mask,uint8_t bits) {
     CHECK(i2c_master_transmit(axp,packet,sizeof packet,TIMEOUT_MS));
     CHECK(read_byte(reg,&after));
     return (after & mask)==bits ? ESP_OK : ESP_ERR_INVALID_RESPONSE;
+}
+
+esp_err_t power175_shutdown(void) {
+    if(!axp) return ESP_ERR_INVALID_STATE;
+    uint8_t cfg;
+    CHECK(read_byte(COMMON_CFG,&cfg));
+    /* REG10[1:0] are self-clearing commands. Do not copy a restart request
+     * or try to read this register back as power is being removed. */
+    uint8_t command[]={COMMON_CFG,(cfg & 0xfc) | 0x01};
+    return i2c_master_transmit(axp,command,sizeof command,TIMEOUT_MS);
 }
 
 esp_err_t power175_usb(bool *connected) {
@@ -85,11 +102,12 @@ static esp_err_t release_outputs(void) {
 esp_err_t power175_init(void) {
     if(bus) return ESP_ERR_INVALID_STATE;
     esp_sleep_wakeup_cause_t wake=esp_sleep_get_wakeup_cause();
-    touch_wake=(wake==ESP_SLEEP_WAKEUP_EXT1 &&
-               (esp_sleep_get_ext1_wakeup_status() & PIN(TP_IRQ))!=0) ||
+    uint64_t ext1=wake==ESP_SLEEP_WAKEUP_EXT1?esp_sleep_get_ext1_wakeup_status():0;
+    touch_wake=(ext1 & PIN(TP_IRQ))!=0 ||
                (esp_reset_reason()==ESP_RST_SW && pending==PENDING_TOUCH);
-    motion_wake=wake==ESP_SLEEP_WAKEUP_EXT1 &&
-                (esp_sleep_get_ext1_wakeup_status() & PIN(IMU_IRQ))!=0;
+    motion_wake=(ext1 & PIN(IMU_IRQ))!=0;
+    boot_wake=(ext1 & PIN(BOOT_KEY))!=0;
+    pwr_wake=wake==ESP_SLEEP_WAKEUP_EXT0;
     arm_motion=false;
     pending=0;
     CHECK(set_safe_outputs());
@@ -98,6 +116,12 @@ esp_err_t power175_init(void) {
         .pin_bit_mask=PIN(TP_IRQ)|PIN(IMU_IRQ),.mode=GPIO_MODE_INPUT,.pull_up_en=GPIO_PULLUP_ENABLE
     };
     CHECK(gpio_config(&irq));
+    /* GPIO0 and GPIO3 have external 10k bias resistors R7 and R9.
+     * gpio_config also hands the RTC pads back to the digital GPIOs. */
+    const gpio_config_t keys={
+        .pin_bit_mask=PIN(BOOT_KEY)|PIN(PWR_SENSE),.mode=GPIO_MODE_INPUT
+    };
+    CHECK(gpio_config(&keys));
     if(wake==ESP_SLEEP_WAKEUP_TIMER && !gpio_get_level(TP_IRQ)) touch_wake=true;
 
     const i2c_master_bus_config_t cfg={
@@ -113,20 +137,39 @@ esp_err_t power175_init(void) {
     uint8_t id=0;
     CHECK(read_byte(IC_TYPE,&id));
     if(id!=AXP2101_ID) return ESP_ERR_NOT_SUPPORTED;
+    if(esp_reset_reason()==ESP_RST_POWERON) {
+        uint8_t source;
+        CHECK(read_byte(PWRON_STATUS,&source));
+        pwr_wake=(source & 1)!=0;
+    }
     /* ALDO1 powers the ES7210 and must remain enabled for shared I2C.
      * Leave DCDC1 (ESP32 + panel), charger, temperature limits and all
      * unrelated regulators untouched. Skip writes on periodic USB checks. */
     CHECK(configure_bits(ALDO1_VOL,0x1f,ALDO1_3300MV));
-    return configure_bits(LDO_ENABLE,0x01,0x01);
+    CHECK(configure_bits(LDO_ENABLE,0x01,0x01));
+    if(esp_reset_reason()!=ESP_RST_DEEPSLEEP) {
+        /* AXP2101 REG22[1:0] long press enabled, power off rather than
+         * restart. REG27[3:2] OFFLEVEL = 4 seconds. Preserve ONLEVEL,
+         * IRQ timing, thermal protection and all charge settings. These
+         * registers survive ESP deep sleep, including the USB timer. */
+        CHECK(configure_bits(PWROFF_EN,0x03,0x02));
+        CHECK(configure_bits(PON_LEVEL,0x0c,0x00));
+    }
+    return ESP_OK;
 }
 
 esp_err_t power175_sleep(void) {
     if(!axp) return ESP_ERR_INVALID_STATE;
-    /* TP_INT is an active-low pulse. The boot strapping pin GPIO0 is not a
-     * wake key. No AXP IRQ is routed to an ESP GPIO on this board. */
+    /* TP_INT is an active-low pulse. */
     CHECK(rtc_gpio_pulldown_dis(TP_IRQ));
     CHECK(rtc_gpio_pullup_en(TP_IRQ));
     uint64_t mask=PIN(TP_IRQ);
+    /* S3 TRM table 7.1-1 and section 8.1: deep-sleep wake is a core
+     * reset, not a chip reset. GPIO0/GPIO3 straps are not re-sampled.
+     * EXT1 is shared active-low, so SYS_OUT uses the active-high EXT0.
+     * Never arm a held key into a repeated wake loop. */
+    if(gpio_get_level(BOOT_KEY)) mask|=PIN(BOOT_KEY);
+    if(!power175_pwr_down()) CHECK(esp_sleep_enable_ext0_wakeup(PWR_SENSE,1));
     /* QMI_INT1 is GPIO21 on the 1.75C schematic. Never arm an already
      * asserted interrupt. The USB timer also checks latched motion. */
     if(arm_motion && gpio_get_level(IMU_IRQ)) {

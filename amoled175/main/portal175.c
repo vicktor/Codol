@@ -6,6 +6,7 @@
 #include "ota175.h"
 #include "settings175.h"
 #include "power175.h"
+#include "confirm175.h"
 #include "panel175.h"
 #include <stdatomic.h>
 #include "cJSON.h"
@@ -327,29 +328,21 @@ static void shutdown_network(void) {
  * strapping pin. Serial prevents a cancelled/replaced upload being accepted. */
 static unsigned wait_for_user(void) {
     display_t d={0};
-    bool released=false,down=false;
-    int64_t pressed_at=0;
+    install_key175_t confirmation={0};
     while(available() && powered()) {
         bool touched=false;
-        if(panel175_touch(&touched)!=ESP_OK || touched) break;
+        if(panel175_touch(&touched)!=ESP_OK || touched || power175_pwr_down()) break;
         display_t next=snapshot();
         if(next.serial!=d.serial) {
             draw(next);
             d=next;
-            released=down=false;
+            confirmation=(install_key175_t){.last_busy=(uint32_t)(esp_timer_get_time()/1000)};
         }
         bool boot=!gpio_get_level(GPIO_NUM_0);
-        if(d.stage==WEB_PENDING) {
-            if(!boot) {
-                if(down && esp_timer_get_time()-pressed_at>=40000) return d.serial;
-                released=true;
-                down=false;
-            } else if(released && !down) {
-                down=true;
-                pressed_at=esp_timer_get_time();
-            }
-        }
-        vTaskDelay(pdMS_TO_TICKS(40));
+        if(d.stage==WEB_PENDING &&
+           install_key175_poll(&confirmation,(uint32_t)(esp_timer_get_time()/1000),boot))
+            return d.serial;
+        vTaskDelay(pdMS_TO_TICKS(d.stage==WEB_PENDING?10:40));
     }
     return 0;
 }
@@ -383,7 +376,8 @@ void portal175_run(nvs_handle_t nv,prefs175_t prefs) {
     if(approved && d.serial==approved && d.stage==WEB_PENDING && seconds() && powered()) {
         d.stage=WEB_INSTALLING;
         draw(d);
-        if(powered() && gpio_get_level(GPIO_NUM_0) && ota175_install()==ESP_OK)
+        if(powered() && !power175_pwr_down() && gpio_get_level(GPIO_NUM_0) &&
+           ota175_install()==ESP_OK)
             esp_restart();
         notice(WEB_INVALID);
     }

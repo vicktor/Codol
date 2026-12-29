@@ -1,5 +1,5 @@
 set(core "../../firmware/main")
-idf_component_register(SRCS "main.c" "ota175.c" "portal175.c" "portal_screen.c" "lift175.c" "gravity175.c" "motion175.c" "qmi175.c" "panel175.c" "audio175.c" "power175.c" "wake175.c" "settings175.c"
+idf_component_register(SRCS "main.c" "keypad175.c" "ota175.c" "portal175.c" "portal_screen.c" "lift175.c" "gravity175.c" "motion175.c" "qmi175.c" "panel175.c" "audio175.c" "power175.c" "wake175.c" "settings175.c"
     "${core}/face.c" "${core}/kws.c" "${core}/vad.c" "${core}/voice.c" "${core}/viseme.c"
     EMBED_FILES "../web/index.html" "../web/pelusa.png"
     INCLUDE_DIRS "." "${core}"
