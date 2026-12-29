@@ -38,6 +38,13 @@ int main(void) {
     memcpy(s.magic,"CODOL175",8);
     seal(&s);
     assert(settings175_valid(&s));
+    const char *prefixes[]={"sk-","AIza","AQ.","emp_","emps_"};
+    for(size_t i=0;i<sizeof(prefixes)/sizeof(prefixes[0]);i++) {
+        settings175_t private_key=s;
+        memcpy(private_key.token,prefixes[i],strlen(prefixes[i]));
+        seal(&private_key);
+        assert(!settings175_valid(&private_key));
+    }
     settings175_t local=s;
     local.url[0]=local.token[0]=0;
     seal(&local);

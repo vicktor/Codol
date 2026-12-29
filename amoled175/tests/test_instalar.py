@@ -172,6 +172,8 @@ class TestInstall(unittest.TestCase):
                        (2, "https://host:99999/voice"), (2, "https://host/voice#x"),
                        (2, "https://host/voice?x"), (2, "https://host/../voice"),
                        (2, "https://host/voz"), (3, "sk-" + "x"*40), (3, "a"*31),
+                       (3, "emps_"+"x"*43), (3, "emp_"+"x"*43), (3, "AIza"+"x"*35),
+                       (3, "AQ."+"x"*40), (2, "https://host/emps_abc/voice"),
                        (3, "a"*129), (3, "a"*32+"!")):
             values = list(VOICE)
             values[i] = bad

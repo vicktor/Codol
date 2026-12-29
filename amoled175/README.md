@@ -56,11 +56,13 @@ La implementación de los gestos es propia. [bog.cool](https://github.com/mitcr0
 
 Si hay varios puertos o ya tienes esptool 4.9.0 en un entorno Python, ejecuta `python3 instalar.py --port /dev/cu.usbmodemXXXX --eco` con el puerto correcto. Cambia `--eco` por `--wifi` para el panel sin IA o `--voz` para el panel con IA. Omite las tres opciones para conservar la configuración. El instalador comprueba el chip y la capacidad de la memoria. No puede distinguir automáticamente dos placas diferentes con el mismo ESP32-S3 y 32 MB.
 
-### Usar OpenAI
+### Voz con OpenAI o Gemini y acceso opcional a Empremta
 
 Configura antes el [servidor de Còdol](https://github.com/vicktor/Codol/tree/main/relay) con su clave de proveedor, un token propio para el dispositivo y un proxy HTTPS con certificado válido. La dirección del servidor debe ser accesible desde la placa. `127.0.0.1` apuntaría a la propia placa.
 
-Con la opción **2**, introduce el SSID de 2,4 GHz, la contraseña WPA2, la URL completa que termina en `/voice` y el token del puente de 32 a 128 caracteres. Las entradas no se muestran. La clave de OpenAI se queda en el servidor. No introduzcas esa clave en la placa. La configuración de red y el token se guardan **sin cifrar en la flash**. Usa un token revocable y retíralo antes de compartir el dispositivo. Para borrar estos datos de Còdol usa la opción 1.
+Con la opción **2**, introduce el SSID de 2,4 GHz, la contraseña WPA2, la URL completa que termina en `/voice` y el token del puente de 32 a 128 caracteres. Las entradas no se muestran. Las claves de OpenAI, Gemini y Empremta se quedan en el servidor. El proveedor se cambia allí sin volver a instalar el firmware. La configuración de red y el token se guardan **sin cifrar en la flash**. Usa un token revocable y retíralo antes de compartir el dispositivo. Para borrar estos datos de Còdol usa la opción 1.
+
+El [acceso personal](https://github.com/vicktor/Codol/tree/main/relay#consultar-empremta) está desactivado por defecto. Permite preguntar por correos y citas sincronizadas en una cuenta. Actívalo solo en un lugar privado. La frase de activación no identifica a la persona. Cualquiera cerca de la placa podría pedir y oír información personal. El panel web no gestiona estas credenciales.
 
 La detección de frase es local. El turno posterior al tono se manda al servidor solo con IA configurada y puede tener coste. Una activación accidental también puede abrir ese turno. Toca para cancelarlo antes de terminar la frase. La placa muestra **ESCUCHO IA**, **CONSULTA IA** y **VOZ IA**. En modo local indica **ECO**. La Wi-Fi se activa para la consulta y se detiene después. Cada pregunta es independiente. El audio es mono a 16 kHz, con hasta 20 s de respuesta. El prototipo usa un canal de los micrófonos y descarta la entrada durante la reproducción para no activarse con su propia voz.
 

@@ -1,6 +1,7 @@
 #include "settings175.h"
 #include <stddef.h>
 #include <string.h>
+#include <strings.h>
 #ifdef ESP_PLATFORM
 #include "esp_partition.h"
 #include "esp_rom_crc.h"
@@ -21,7 +22,10 @@ bool settings175_network(const settings175_t *s) {
     return !s->ssid[32] && s->ssid[0] && !s->password[63] && strlen(s->password)>=8;
 }
 bool settings175_valid(const settings175_t *s) {
-    if(!settings175_network(s) || s->url[191] || s->token[128] || strlen(s->token)<32 || !strncmp(s->token,"sk-",3))
+    if(!settings175_network(s) || s->url[191] || s->token[128] || strlen(s->token)<32 ||
+       !strncasecmp(s->token,"sk-",3) || !strncasecmp(s->token,"AIza",4) ||
+       !strncasecmp(s->token,"AQ.",3) || !strncasecmp(s->token,"emp_",4) ||
+       !strncasecmp(s->token,"emps_",5))
         return false;
     if(strspn(s->token,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._~-")
        !=strlen(s->token)) return false;

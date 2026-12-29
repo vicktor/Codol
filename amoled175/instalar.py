@@ -42,14 +42,15 @@ def wifi_config(ssid, password, url="", token=""):
 
 def voice_config(ssid, password, url, token):
     # URL pública del puente, nunca una clave o credenciales en la ruta.
-    if not re.fullmatch(r"[a-zA-Z0-9._~-]{32,128}", token) or token.lower().startswith("sk-"):
-        raise ValueError("Usa un token del puente de 32 a 128 caracteres, sin claves de OpenAI.")
+    private_prefixes = ("sk-", "aiza", "aq.", "emp_", "emps_")
+    if not re.fullmatch(r"[a-zA-Z0-9._~-]{32,128}", token) or token.lower().startswith(private_prefixes):
+        raise ValueError("Usa solo el token del puente. Guarda las claves de OpenAI, Gemini y Empremta en el servidor.")
     match = re.fullmatch(r"https://([a-zA-Z0-9.-]+)(?::([0-9]{1,5}))?((?:/[a-zA-Z0-9._~-]+)*)/voice", url)
     if (not match or not 1 <= int(match[2] or 443) <= 65535
             or len(match[1]) > 253
             or any(not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
                    for label in match[1].split("."))
-            or any(p in (".", "..") or p.lower().startswith("sk-") for p in match[3].split("/"))
+            or any(p in (".", "..") or p.lower().startswith(private_prefixes) for p in match[3].split("/"))
             or token in url):
         raise ValueError("Usa https://dominio[:puerto]/voice o una ruta pública que termine en /voice, sin secretos.")
     return wifi_config(ssid, password, url, token)
