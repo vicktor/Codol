@@ -11,7 +11,12 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.utc }}
     steps:
+      # Both power profiles must be interchangeable without a downgrade.
+      - id: version
+        run: echo "utc=$(date -u +%Y%m%d%H%M%S)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -21,6 +26,7 @@ jobs:
       - run: python3 -m pip install 'cryptography>=41'
       - run: sh amoled175/test.sh
   build:
+    needs: checks
     strategy:
       fail-fast: false
       matrix:
@@ -41,7 +47,7 @@ jobs:
           . /opt/esp/idf/export.sh
           cd amoled175
           idf.py set-target esp32s3
-          idf.py -DCODOL_LIFT=${{ matrix.lift }} build
+          idf.py -DPROJECT_VER=${{ needs.checks.outputs.version }} -DCODOL_LIFT=${{ matrix.lift }} build
           grep -Fx CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y sdkconfig
           grep -Fx CONFIG_SPIRAM_MODE_OCT=y sdkconfig
           grep -Fx CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y sdkconfig
@@ -51,7 +57,7 @@ jobs:
           echo "CODOL_LIFT=${{ matrix.lift }}" > kit/perfil.txt
           cd kit
           sha256sum bootloader.bin partition-table.bin codol_175.bin > SHA256.txt
-          python3 -B -c 'import instalar, firmar; instalar.check_images(); print("OTA", firmar.image_version(firmar.read_kit(firmar.BASE)))'
+          python3 -B -c 'import instalar, firmar; instalar.check_images(); v = firmar.image_version(firmar.read_kit(firmar.BASE)); print("OTA", v); assert str(v) == "${{ needs.checks.outputs.version }}"'
           bash -n Instalar.command
           bash -n Firmar.command
       - uses: actions/upload-artifact@v4
