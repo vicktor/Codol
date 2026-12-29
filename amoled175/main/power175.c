@@ -18,7 +18,8 @@ enum {
     BOOT_KEY=0, PWR_SENSE=3,
     LCD_RST=1, TP_RST=2, TP_IRQ=11, IMU_IRQ=21, I2C_SCL=14, I2C_SDA=15, PA_ENABLE=46,
     PMIC=0x34, STATUS1=0x00, STATUS2=0x01, IC_TYPE=0x03, AXP2101_ID=0x4a,
-    COMMON_CFG=0x10, PWRON_STATUS=0x20, PWROFF_EN=0x22, PON_LEVEL=0x27,
+    COMMON_CFG=0x10, GAUGE_CTRL=0x18, PWRON_STATUS=0x20, PWROFF_EN=0x22, PON_LEVEL=0x27,
+    BAT_DETECT=0x68, BAT_PERCENT=0xa4,
     LDO_ENABLE=0x90, ALDO1_VOL=0x92, ALDO1_3300MV=(3300-500)/100,
     TIMEOUT_MS=60, USB_PROBE_US=4000000
 };
@@ -76,6 +77,21 @@ esp_err_t power175_usb(bool *connected) {
     /* VBUS good AND used by the power path. Charge state is independent. */
     *connected=(s1 & 0x20)!=0 && (s2 & 0x08)==0;
     return ESP_OK;
+}
+
+/* Adapted from lcoutodemos/figOS components/figos/core/board.c
+ * (board_battery and pmu_init, Apache-2.0). Keep VBUS independent, check
+ * I2C failures and reject the forced-present state when detection is off. */
+int power175_battery(bool *charging) {
+    if(charging) *charging=false;
+    uint8_t s1,s2,detect,gauge,pct;
+    if(!axp || read_byte(STATUS1,&s1)!=ESP_OK || !(s1 & 0x08) ||
+       read_byte(BAT_DETECT,&detect)!=ESP_OK || !(detect & 0x01) ||
+       read_byte(GAUGE_CTRL,&gauge)!=ESP_OK || !(gauge & 0x08) ||
+       read_byte(STATUS2,&s2)!=ESP_OK ||
+       read_byte(BAT_PERCENT,&pct)!=ESP_OK || pct>100) return -1;
+    if(charging) *charging=(s2 & 0x60)==0x20;
+    return pct;
 }
 
 static esp_err_t set_safe_outputs(void) {
@@ -154,6 +170,9 @@ esp_err_t power175_init(void) {
          * registers survive ESP deep sleep, including the USB timer. */
         CHECK(configure_bits(PWROFF_EN,0x03,0x02));
         CHECK(configure_bits(PON_LEVEL,0x0c,0x00));
+        /* Restore only the fuel gauge if earlier firmware disabled it.
+         * Preserve the watchdog and charger. A failed gauge is optional. */
+        (void)configure_bits(GAUGE_CTRL,0x08,0x08);
     }
     return ESP_OK;
 }

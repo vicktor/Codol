@@ -11,6 +11,7 @@
 #include "scale175.h"
 #include "driver/spi_master.h"
 #include "esp_check.h"
+#include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_io_spi.h"
@@ -118,11 +119,12 @@ esp_err_t panel175_init(i2c_master_bus_handle_t bus)
     };
     CHECK175(spi_bus_initialize(SPI2_HOST,&spi,SPI_DMA_CH_AUTO));
     esp_lcd_panel_io_spi_config_t cfg={
-        .cs_gpio_num=12, .dc_gpio_num=-1, .pclk_hz=40000000, .spi_mode=0,
+        .cs_gpio_num=12, .dc_gpio_num=-1, .pclk_hz=CODOL_SYNC?80000000:40000000, .spi_mode=0,
         .trans_queue_depth=2, .lcd_cmd_bits=32, .lcd_param_bits=8, .flags.quad_mode=true,
         .on_color_trans_done=color_sent, .user_ctx=sent
     };
     CHECK175(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)SPI2_HOST,&cfg,&lcd));
+    ESP_LOGI("panel175","QSPI %d MHz, sincronizacion %s",CODOL_SYNC?80:40,CODOL_SYNC?"TE":"temporizador");
     delay_ms(10);
     CHECK175(gpio_set_level(LCD_RESET,0));
     delay_ms(200);
@@ -133,6 +135,9 @@ esp_err_t panel175_init(i2c_master_bus_handle_t bus)
     CHECK175(value(0xfe,0));         /* user command set */
     CHECK175(value(0xc4,0x80));      /* QSPI */
     CHECK175(value(0x3a,0x55));      /* RGB565 */
+    /* CO5300 vertical refresh signal, as in figOS board.c. A missing
+     * signal must not prevent startup or an OTA boot health check. */
+    if(CODOL_SYNC && value(0x35,0)==ESP_OK) panel175_refresh_init();
     CHECK175(value(0x53,0x20));
     CHECK175(value(0x63,0xff));
     CHECK175(value(0x51,0));         /* no visible GRAM until first full frame */
@@ -182,6 +187,7 @@ esp_err_t panel175_draw(const uint16_t *src,enum face_damage damage)
 esp_err_t panel175_sleep(void)
 {
     if (!ready) return ESP_OK;
+    panel175_wait_voice(false,0);
     CHECK175(drain());
     CHECK175(value(0x51,0));
     CHECK175(command(0x28,NULL,0)); /* DISPOFF */

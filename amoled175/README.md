@@ -18,7 +18,7 @@ Con la pantalla de frente, PWR es el botón superior y BOOT el inferior. Espera 
 
 | Botón | Resultado |
 |---|---|
-| PWR | Despierta la pantalla. Con batería permite mirar a Pelusa durante 8 s sin activar el audio ni la red. También cancela una consulta. |
+| PWR | Despierta la pantalla durante 8 s con batería, sin activar el audio ni la red. Muestra el porcentaje estimado por el AXP2101 si detecta una batería y una lectura válida. Un signo + indica carga. También cancela una consulta. |
 | Doble PWR | Silencia el micro o permite volver a usarlo. La elección se guarda y se conserva al girar la placa o reiniciarla. En USB se reanuda la escucha al quitar el silencio. |
 | PWR durante 4 s | El AXP2101 puede cortar la alimentación aunque la aplicación esté ocupada. Evita pulsarlo durante la instalación. Después del apagado enciende con PWR. |
 | BOOT | Pregunta sin decir «Hola Còdol». Espera al tono. Si ya está escuchando cancela la toma. Si hay una confirmación pendiente, responde a esa petición. |
@@ -57,19 +57,31 @@ El [esquema de la 1.75C](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-
 
 El [QMI8658C](https://files.waveshare.com/wiki/common/QMI8658C.pdf) se configura sin giroscopio. En reposo usa detección de movimiento a 11 Hz, umbral inicial de 150 mg y tres muestras de inhibición. En uso el acelerómetro funciona a 128 Hz. Tras varios movimientos descartados seguidos se suspende temporalmente el despertar por movimiento hasta 15 intervalos del temporizador, unos 60 s. Durante esa pausa se conserva el toque. El gasto típico de referencia del sensor a 11 Hz es 35 µA a 1,8 V y 25 °C según la tabla 14. La placa alimenta el sensor a 3,3 V. Hay que medir la placa completa, los arranques y el tiempo encendido.
 
-Para poder comparar, cada compilación produce dos paquetes con el mismo instalador. **Codol-AMOLED-1.75C** incluye el despertar al levantar. **Codol-AMOLED-1.75C-solo-toque** mantiene los gestos en activo pero apaga la detección de movimiento en reposo. El archivo `perfil.txt` identifica cada paquete. Para compilar la segunda variante usa `idf.py -DCODOL_LIFT=OFF build`. Vuelve a activar la primera con `idf.py -DCODOL_LIFT=ON build`.
+Los tres kits usan el mismo instalador. El archivo `perfil.txt` identifica la configuración. Los botones y el táctil se mantienen en los tres.
 
-1. Mide los dos perfiles en la misma placa, a batería y en modo eco. Repite con la misma carga y temperatura, primero una hora en la mesa sin tocar y luego una hora con el mismo número de consultas y desplazamientos. Registra los mAh de cada periodo. Conserva la primera copia de fábrica al cambiar de paquete.
+| Kit | Despertar al levantar | Pantalla | Para qué sirve |
+|---|---|---|---|
+| **Codol-AMOLED-1.75C** | Sí | 80 MHz y sincronización TE | Primer ensayo de voz con Pelusa |
+| **Codol-AMOLED-1.75C-solo-toque** | No | 80 MHz y sincronización TE | Aislar el consumo del despertar por movimiento |
+| **Codol-AMOLED-1.75C-40MHz** | Sí | 40 MHz y temporizador | Comparar la fluidez o recuperar la imagen si hay interferencias a 80 MHz |
+
+Al compilar, pasa a `idf.py` las opciones `-DCODOL_LIFT=ON -DCODOL_SYNC=ON` antes de `build`. Cambia la primera a `OFF` para el segundo perfil o la segunda a `OFF` para el tercero. CMake guarda la elección entre compilaciones.
+
+1. Mide los dos perfiles de 80 MHz en la misma placa, a batería y en modo eco. Repite con la misma carga y temperatura, primero una hora en la mesa sin tocar y luego una hora con el mismo número de consultas y desplazamientos. Registra los mAh de cada periodo. Conserva la primera copia de fábrica al cambiar de paquete.
 2. Prueba 20 levantamientos con inclinación, 20 desplazamientos horizontales, 20 toques desde reposo, un trayecto en el bolsillo y un minuto de vibraciones. Registra falsos encendidos, aciertos y tiempo hasta ver a Pelusa. Si el encendido tarda sistemáticamente unos 4 s, revisa INT1 y el cableado de tu revisión.
 3. Para 72 h con 400 mAh utilizables, la suma del consumo de reposo y las interacciones debe quedar por debajo de 133,3 mAh diarios. Verifica el resultado con una descarga de uso real. No hay autonomía medida todavía.
 
 ### Qué hemos contrastado con otros proyectos
 
-- [figOS · placa y despertar](https://github.com/lcoutodemos/figOS/blob/b82f0420d1c4a9c386278a0101a6349d3eb4d0fb/components/figos/core/board.c#L191-L202) confirma el inversor de PWR en GPIO3, activo alto, y BOOT en GPIO0, activo bajo. figOS usa sueño ligero. En Còdol usamos EXT0 para PWR y compartimos EXT1 entre BOOT, el táctil y, si está activado, el acelerómetro. El muestreo de botones se detiene antes del sueño profundo. Hay que medir el consumo de EXT0 y el tiempo del primer doble clic tras despertar.
+- [figOS · placa y despertar](https://github.com/lcoutodemos/figOS/blob/b82f0420d1c4a9c386278a0101a6349d3eb4d0fb/components/figos/core/board.c#L191-L202) confirma el inversor de PWR en GPIO3, activo alto, y BOOT en GPIO0, activo bajo. figOS usa sueño ligero. En Còdol usamos EXT0 para PWR y compartimos EXT1 entre BOOT, el táctil y, si está activado, el acelerómetro. El muestreo de botones se detiene antes del sueño profundo. Hay que medir el consumo de EXT0 y el tiempo del primer doble clic tras despertar. El porcentaje de batería se lee al pulsar PWR, sin sondeo periódico de ese registro.
 - [bog.cool · control de BOOT](https://github.com/mitcr006/bog.cool/blob/66ca27e77a141cea2d8594edabf2bb632126010e/main/core/input.c#L245-L283) comprueba ambos flancos durante 30 ms y espera 350 ms para resolver el doble clic. Aplicamos estos intervalos y evitamos que una pulsación mantenida al arrancar autorice una acción.
 - [OpenAI Live ESP32 · audio](https://github.com/openai/openai-live-esp32/blob/4d7aacd963479d09f14b685946e8e4d0c42b8fa2/components/live_esp32/live_esp32.cpp#L695-L705) separa el silencio de la sesión de voz y pone a cero la entrada antes de codificar. Aquí cerramos la captura y abrimos solo la salida para leer el resumen. Conservamos el puente de voz y las conexiones propias de la 1.75C.
 
-Como referencia para el primer ensayo, [figOS registra 29,7 fps](https://github.com/lcoutodemos/figOS/blob/b82f0420d1c4a9c386278a0101a6349d3eb4d0fb/design/os/performance.md#L80-L88) en una escena animada con QSPI a 80 MHz y sincronización con el refresco. Còdol mantiene el bus a 40 MHz y envía solo las zonas modificadas mientras habla. Para comparar, mide por separado los tiempos de dibujo y de envío del halo, la boca y el cuerpo. A 30 fps hay 33,3 ms por cuadro. El planificador intenta reservar un 20 % del intervalo para otras tareas, así que el objetivo conjunto es 26,7 ms.
+Como referencia para el primer ensayo, [figOS registra 29,7 fps](https://github.com/lcoutodemos/figOS/blob/b82f0420d1c4a9c386278a0101a6349d3eb4d0fb/design/os/performance.md#L80-L88) en una escena animada con QSPI a 80 MHz y sincronización con el refresco. El firmware principal adopta esos 80 MHz. Solo envía las zonas modificadas mientras habla. [El controlador](main/refresh175.c) usa la señal de refresco del panel en GPIO13 y [el planificador](main/pace175.h) inicia un cuadro cada dos refrescos. Tras dos cuadros demasiado lentos pasa a tres refrescos y recupera el ritmo al encadenar tres cuadros ligeros. La interrupción se desactiva fuera de los periodos de voz. Si la señal se pierde, sigue dibujando mediante el temporizador. El reloj del bus sigue a 80 MHz hasta cambiar de kit.
+
+Se han adaptado partes de [board.c](https://github.com/lcoutodemos/figOS/blob/b82f0420d1c4a9c386278a0101a6349d3eb4d0fb/components/figos/core/board.c) y [os.c](https://github.com/lcoutodemos/figOS/blob/b82f0420d1c4a9c386278a0101a6349d3eb4d0fb/components/figos/sys/os.c#L817-L850) para el lector de batería, la señal de refresco y el ritmo de dibujo. Los kits incluyen [la licencia](third_party/figos/LICENSE) y [los créditos](third_party/figos/NOTICE). Conservamos la transferencia DMA de ESP-IDF 5.4.2 y el reposo profundo. El firmware no requiere instalar el sistema operativo de figOS.
+
+Para comprobarlo busca `TE activo` y `periodo_us` en la salida serie durante una frase de varios segundos. Mide por separado los tiempos de dibujo y de envío del halo, la boca y el cuerpo. A 30 fps hay 33,3 ms por cuadro. El planificador intenta reservar un 20 % del intervalo para otras tareas, así que el objetivo conjunto es 26,7 ms.
 
 En [las pruebas de reposo de figOS](https://github.com/lcoutodemos/figOS/blob/b82f0420d1c4a9c386278a0101a6349d3eb4d0fb/design/os/power.md#results) el indicador de batería bajó un punto en 2 h 17 min. Una sola variación del indicador es insuficiente para predecir la autonomía de Còdol. Mide la corriente en reposo y los mAh de cada interacción con ambos perfiles antes de estimar las 72 h.
 
@@ -113,7 +125,7 @@ La detección de frase es local. El turno posterior al tono se manda al servidor
 3. Cuando veas **FIRMA VALIDA** en la placa comprueba la versión. Deja los botones libres al menos un cuarto de segundo y pulsa **BOOT** una sola vez, brevemente. Una pulsación anterior, larga o doble no confirma. Para cancelar antes de confirmar usa el navegador o toca la pantalla. Mantén la alimentación durante la instalación. Al reiniciarse se cierra la web.
 4. El primer arranque comprueba el gestor de energía, NVS, la PSRAM, el controlador táctil y una transferencia a la pantalla. Si falla antes de validar, el [cargador de ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32s3/api-reference/system/ota.html) permite recuperar la versión anterior al reiniciar. Este diagnóstico no prueba el altavoz, la IA ni la calidad del reconocimiento. Comprueba el número de versión abriendo el panel de nuevo. Si fuera necesario, reinstala el kit por USB.
 
-**Comparar autonomía**. Los dos kits de una misma ejecución de GitHub Actions comparten número de versión. Puedes alternar por OTA entre el perfil con levantamiento y el de solo toque en cualquier orden. Si solo quieres desactivar el gesto, basta con cambiar el ajuste del panel en el perfil con levantamiento.
+**Comparar autonomía**. Los tres kits de una misma ejecución de GitHub Actions comparten número de versión. Puedes alternar por OTA entre el perfil con levantamiento y el de solo toque en cualquier orden. Si solo quieres desactivar el gesto, basta con cambiar el ajuste del panel en el perfil con levantamiento.
 
 La clave privada P-256 se genera en el Mac en `~/Library/Application Support/Codol/ota/propietario.pem`. Conserva una copia privada y segura de esa carpeta. Solo la pública se carga en la placa. Nunca subas la privada a GitHub ni la envíes al navegador. Si se pierde, puedes volver a provisionar la placa por USB. El panel usa HTTP local sin cifrado. No abras puertos al exterior. El PIN y el token temporal limitan el acceso, y para seleccionar el firmware hacen falta la firma del propietario y la confirmación física. No se activan Secure Boot ni el cifrado de la flash. Las credenciales de Wi-Fi siguen guardadas en claro en la placa.
 
@@ -143,7 +155,7 @@ Comprueba PWR y BOOT desde reposo y tras encender con batería. Alterna clics co
 
 ## Desarrollo
 
-[Conexiones y ejemplos originales de Waveshare](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.75C/tree/82f19733b9480e1c5f4fd843e996497605f286be). La aplicación usa ESP-IDF 5.4.2 y esp_codec_dev 1.5.4. I²C en SDA 15 y SCL 14, CO5300 por QSPI a 40 MHz, CST9217 con interrupción en GPIO11, AXP2101 para detectar VBUS, ES7210 y ES8311 por I²S. El temporizador de reposo comprueba VBUS antes de iniciar la pantalla, audio, red o almacenamiento de perfiles. El firmware no utiliza el indicador de carga como sustituto del cable.
+[Conexiones y ejemplos originales de Waveshare](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.75C/tree/82f19733b9480e1c5f4fd843e996497605f286be). La aplicación usa ESP-IDF 5.4.2 y esp_codec_dev 1.5.4. I²C en SDA 15 y SCL 14, CO5300 por QSPI a 80 MHz o 40 MHz en el perfil de comparación, CST9217 con interrupción en GPIO11, AXP2101 para detectar VBUS, ES7210 y ES8311 por I²S. El temporizador de reposo comprueba VBUS antes de iniciar la pantalla, audio, red o almacenamiento de perfiles. El firmware no utiliza el indicador de carga como sustituto del cable.
 
 Desde la raíz del repositorio, con ESP-IDF activado, puedes comprobar y compilar sin conectar un dispositivo.
 

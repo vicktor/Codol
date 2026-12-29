@@ -83,7 +83,7 @@ static int i2c_master_transmit_receive(void *d,const uint8_t *r,int n,uint8_t *v
 }
 static int i2c_master_transmit(void *d,const uint8_t *p,int n,int ms) {
     assert(d==regs && n==2 && ms>0 &&
-           (p[0]==0x90 || p[0]==0x92 || p[0]==0x22 || p[0]==0x27 || p[0]==0x10));
+           (p[0]==0x90 || p[0]==0x92 || p[0]==0x22 || p[0]==0x27 || p[0]==0x10 || p[0]==0x18));
     if(!block_writes) regs[p[0]]=p[1];
     ++writes;
     return ESP_OK;
@@ -105,6 +105,8 @@ static void check_released(void) {
 }
 int main(void) {
     bool usb=true;
+    bool charging=true;
+    assert(power175_battery(&charging)==-1 && !charging);
     assert(power175_usb(NULL)==ESP_ERR_INVALID_ARG);
     assert(power175_usb(&usb)==ESP_ERR_INVALID_STATE);
     assert(power175_sleep()==ESP_ERR_INVALID_STATE);
@@ -115,6 +117,7 @@ int main(void) {
     regs[0x90]=0x54;
     regs[0x22]=0xfd;
     regs[0x27]=0x2d;
+    regs[0x18]=0x0f;
     block_writes=true;
     assert(boot(0,0)==ESP_ERR_INVALID_RESPONSE && writes==1);
     block_writes=false;
@@ -215,5 +218,39 @@ int main(void) {
     assert(power175_shutdown()==ESP_ERR_TIMEOUT && writes==5);
     fail_read=-1;
     assert(power175_shutdown()==ESP_OK && regs[0x10]==0x3d && writes==6);
+    regs[0x18]=0xf7;
+    assert(boot(ESP_RST_DEEPSLEEP,ESP_SLEEP_WAKEUP_TIMER)==ESP_OK && writes==6);
+    assert(boot(ESP_RST_POWERON,0)==ESP_OK && regs[0x18]==0xff && writes==7);
+    regs[0]=0x20;
+    regs[1]=0x20;
+    regs[0x68]=1;
+    regs[0xa4]=73;
+    assert(power175_battery(&charging)==-1 && !charging); /* USB only */
+    regs[0]=0x28;
+    assert(power175_battery(&charging)==73 && charging);
+    assert(power175_battery(NULL)==73);
+    regs[1]=0x04;
+    regs[0xa4]=100;
+    assert(power175_battery(&charging)==100 && !charging);
+    regs[0]=0x08;
+    regs[1]=0x40;
+    regs[0xa4]=0;
+    assert(power175_battery(&charging)==0 && !charging);
+    regs[0xa4]=101;
+    assert(power175_battery(&charging)==-1 && !charging);
+    regs[0xa4]=44;
+    regs[0x68]=0;
+    assert(power175_battery(NULL)==-1);
+    regs[0x68]=1;
+    regs[0x18]=0xf7;
+    assert(power175_battery(NULL)==-1);
+    regs[0x18]=0xff;
+    const int reads[]={0,1,0x68,0x18,0xa4};
+    for(unsigned i=0;i<sizeof reads/sizeof reads[0];++i) {
+        fail_read=reads[i];
+        charging=true;
+        assert(power175_battery(&charging)==-1 && !charging);
+    }
+    assert(writes==7);
     puts("power175 OK");
 }

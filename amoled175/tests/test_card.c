@@ -54,6 +54,16 @@ static void verify_confirm(void) {
 int main(void) {
     verify_confirm();
     verify_ota();
+    for(int pct=-1;pct<=101;pct++) {
+        memset(screen,0,sizeof screen);
+        battery175_draw(screen,pct,pct%2!=0);
+        unsigned painted=0;
+        for(int j=0;j<480*480;j++) if(screen[j]) {
+            assert(j/480>=56 && j/480<80 && j%480>=170 && j%480<=310);
+            painted++;
+        }
+        assert((painted>0)==(pct>=0 && pct<=100));
+    }
     for(unsigned i=CARD_LOADING;i<=CARD_AUTH;i++) {
         memset(screen,0,sizeof screen);
         card175_t c={.kind=i,.what=CONFIRM_ERASE,

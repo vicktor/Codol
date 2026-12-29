@@ -18,6 +18,10 @@ final class Motion175 {
     private var listenUntil: UInt64 = 0
     private var angryUntil: UInt64 = 0
     private var summaryUntil: UInt64 = 0
+    private var powerPreview = false
+    var showsBattery: Bool {
+        powerPreview && !usb && clock < awakeUntil && !sensor.muted && !sensor.down
+    }
     private var manual: (Int32,Int32,Int32)?
     private(set) var demo: Int?
     private(set) var usb = true
@@ -28,6 +32,7 @@ final class Motion175 {
     var mutedVisible: Bool { usb || clock < awakeUntil }
     func setManualMute(_ value:Bool) {
         summaryUntil = 0
+        powerPreview = false
         manualMute = value
         listenUntil = 0
         angryUntil = 0
@@ -38,6 +43,7 @@ final class Motion175 {
         // A manual mic mute still allows an explicit, read-only summary.
         // Face-down privacy suppresses both and never opens a microphone.
         summaryUntil = summary ? clock+6000 : 0
+        powerPreview = !summary && !usb
         if !usb { awakeUntil = clock+8000 }
         listenUntil = 0
         angryUntil = 0
@@ -57,6 +63,7 @@ final class Motion175 {
     func setPower(usb: Bool) {
         guard self.usb != usb else { return }
         summaryUntil = 0
+        powerPreview = false
         self.usb = usb
         awakeUntil = 0
         listenUntil = 0
@@ -73,6 +80,7 @@ final class Motion175 {
         // Each trace starts in its own reference attitude. Retain the privacy
         // latch until the accelerometer confirms a stable face-up posture.
         summaryUntil = 0
+        powerPreview = false
         let wasMuted = sensor.muted
         motion175_reset(&sensor,false)
         sensor.muted = wasMuted
@@ -90,6 +98,7 @@ final class Motion175 {
 
     func touch() {
         summaryUntil = 0
+        powerPreview = false
         guard !muted && !sensor.down else { return }
         if scene == .listening {
             listenUntil = 0
@@ -118,10 +127,12 @@ final class Motion175 {
                 awakeUntil = 0
                 angryUntil = 0
                 summaryUntil = 0
+                powerPreview = false
             }
             if muted { continue }
             if settings.lift && events & UInt32(MOTION_LIFT) != 0 && !usb && scene == .off {
                 awakeUntil = clock+8000
+                powerPreview = false
             }
             if scene == .off || !settings.gestures { continue }
             if events & UInt32(MOTION_SHAKE) != 0 && scene != .listening {
@@ -140,7 +151,8 @@ final class Motion175 {
             for _ in 0..<25 { sim.advance(milliseconds:27); sim.advance(milliseconds:37) }
             precondition(sim.scene == expected, "Movimiento \(trace), estado \(sim.scene)")
         }
-        precondition(sim.scene == .ready)
+        sim.wake()
+        precondition(sim.scene == .ready && !sim.showsBattery)
         gesture(Int(DEMO_LEFT),.ready)
         precondition(sim.tilt.0 < -350)
         gesture(Int(DEMO_RIGHT),.ready)
@@ -194,10 +206,16 @@ final class Motion175 {
         gesture(Int(DEMO_DOWN),.muted)
         gesture(Int(DEMO_UP),.ready)
         sim.setPower(usb:false)
+        precondition(!sim.showsBattery)
         sim.wake()
-        precondition(sim.scene == .lifted)
+        precondition(sim.scene == .lifted && sim.showsBattery)
+        sim.advance(milliseconds:8000)
+        precondition(sim.scene == .off && !sim.showsBattery)
         sim.setManualMute(true)
+        sim.wake()
+        precondition(sim.showsBattery && sim.scene == .muted)
         sim.wake(summary:true)
+        precondition(!sim.showsBattery)
         sim.advance(milliseconds:5999)
         precondition(sim.muted && sim.scene == .summary)
         sim.advance(milliseconds:1)
@@ -279,6 +297,7 @@ final class MotionPanel175: NSView {
     private let simulation = Motion175()
     private let face = FaceView(frame:NSRect(x:15,y:224,width:400,height:400))
     private let power = NSSegmentedControl()
+    private let battery = NSTextField(labelWithString:"")
     private let title = NSTextField(labelWithString:"")
     private let hint = NSTextField(labelWithString:"")
     private let numbers = NSTextField(labelWithString:"")
@@ -321,6 +340,14 @@ final class MotionPanel175: NSView {
         label("Còdol",NSRect(x:30,y:619,width:154,height:38),29,0xf3f8ff,.bold)
         label("●  Micrófono apagado",NSRect(x:248,y:625,width:184,height:20),13,0x68e4d3,.semibold)
         addSubview(face)
+        // The firmware font handles A–Z only. Keep the simulated percentage
+        // in an AppKit overlay, separate from the Mac's actual power state.
+        label("75 % · Batería simulada",NSRect(x:130,y:540,width:170,height:20),
+              13,0x68e4d3,.semibold,battery,center:true)
+        battery.wantsLayer = true
+        battery.layer?.backgroundColor = color(0x102331).cgColor
+        battery.layer?.cornerRadius = 10
+        battery.isHidden = true
         let input = MotionInput175(frame:face.frame.insetBy(dx:25,dy:25))
         input.onTilt = { [weak self] x,y in self?.simulation.lean(x:x,y:y) }
         input.onTap = { [weak self] in self?.tapScreen() }
@@ -430,6 +457,7 @@ final class MotionPanel175: NSView {
     }
     private func refresh() {
         let scene = simulation.scene
+        battery.isHidden = !simulation.showsBattery
         face.screenOff = scene == .off || (scene == .muted && !simulation.mutedVisible)
         if previousScene != scene {
             previousScene = scene

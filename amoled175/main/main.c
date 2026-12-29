@@ -42,6 +42,9 @@ static bool online,training,audio_on,preview,angry,manual_mute;
 static confirmation175_t approval;
 static card175_t card;
 static uint32_t card_since;
+static int battery_pct=-1;
+static bool battery_charging;
+static uint32_t battery_since;
 static bool private_now(void);
 static motion175_t motion;
 static uint32_t angry_since,preview_since;
@@ -58,6 +61,8 @@ typedef struct {
     int tx,ty;
     card175_t card;
     uint32_t card_since;
+    int battery;
+    bool charging;
 } view_t;
 static QueueHandle_t views;
 static TaskHandle_t owner;
@@ -68,7 +73,7 @@ static unsigned pose;
 static void publish(void) {
     view_t v={mood,codol_kws_count(),vad.energy,vad.active && !vad.quiet,pose,pose_since,
               private_now(),preview,angry,angry_since,prefs.gestures?motion.tilt_x:0,prefs.gestures?motion.tilt_y:0,
-              card,card_since};
+              card,card_since,now()-battery_since<8000?battery_pct:-1,battery_charging};
     xQueueOverwrite(views,&v);
 }
 
@@ -133,10 +138,17 @@ static void animate(void *unused) {
         /* Only steady-state full redraws move the sprite. Keep incremental
          * voice frames, captions, outer halo and the gallery undisturbed. */
         if(v.card.kind==CARD_NONE && v.mood==READY && !v.pose && !v.muted) gravity175_draw(pixels,crop,v.tx,v.ty);
+        if(v.card.kind==CARD_NONE && v.mood==READY && !v.pose && v.battery>=0)
+            battery175_draw(pixels,v.battery,v.charging);
         int64_t drawn=esp_timer_get_time();
         ESP_ERROR_CHECK(panel175_draw(pixels,damage));
-        frame_sample(&stats,begin,drawn,esp_timer_get_time());
+        int64_t end=esp_timer_get_time();
+        frame_sample(&stats,begin,drawn,end);
         frame_schedule(&stats,v.mood==SPEAKING?level>1:v.active);
+        if(panel175_wait_voice(stats.fast,(uint32_t)(end-begin))) {
+            stats.deadline=esp_timer_get_time();
+            continue;
+        }
         TickType_t ticks=pdMS_TO_TICKS(frame_wait_ms(&stats,esp_timer_get_time()));
         vTaskDelay(ticks?ticks:1);
     }
@@ -208,6 +220,7 @@ static void standby(void) {
 }
 static void change(enum codol_mood next) {
     vad_reset(&vad);
+    battery_pct=-1;
     pose=0;
     card=(card175_t){0};
     angry=false;
@@ -398,8 +411,10 @@ static void button(enum button175_event event,bool usb) {
         }
     } else if(event==BTN175_WAKE) {
         finish();
-        if(manual_mute) show_card(CARD_MIC_OFF);
-        else if(!usb) { preview=true; preview_since=now(); publish(); }
+        battery_pct=power175_battery(&battery_charging);
+        battery_since=now();
+        if(!usb) { preview=true; preview_since=battery_since; }
+        publish();
     } else if(event==BTN175_SUMMARY) daily_summary();
     else if(event==BTN175_TALK) control(TAP);
 }
@@ -420,6 +435,10 @@ static void run(bool usb,enum boot175 mode) {
     else {
         change(READY);
         preview=(mode==PREVIEW || (mode==ASK_NOW && manual_mute)) && !usb && !motion.muted;
+        if(power175_woke_pwr() && esp_reset_reason()==ESP_RST_POWERON) {
+            battery_pct=power175_battery(&battery_charging);
+            battery_since=now();
+        }
         preview_since=now();
         publish();
     }

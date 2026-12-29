@@ -11,19 +11,48 @@ enum card175 {
 };
 typedef struct { enum card175 kind; enum confirm175 what; voice_day_t day; } card175_t;
 
-static inline void number175(uint16_t *p,int cx,int y,unsigned n,int k,uint16_t color) {
+static inline void digit175(uint16_t *p,int left,int y,unsigned d,int k,uint16_t color) {
     static const uint8_t glyphs[10][5]={
       {62,81,73,69,62},{0,66,127,64,0},{66,97,81,73,70},{33,65,69,75,49},
       {24,20,18,127,16},{39,69,69,69,57},{60,74,73,73,48},{1,113,9,5,3},
       {54,73,73,73,54},{6,73,73,41,30}
     };
+    if(d>9) return;
+    for(int x=0;x<5;x++) for(int row=0;row<7;row++) if(glyphs[d][x]&(1<<row))
+        for(int j=0;j<k;j++) for(int i=0;i<k;i++)
+            p[(y+row*k+j)*480+left+x*k+i]=color;
+}
+static inline void number175(uint16_t *p,int cx,int y,unsigned n,int k,uint16_t color) {
     if(n>99) return;
-    for(int digit=0;digit<2;digit++) {
-        unsigned d=digit?n%10:n/10;
-        int left=cx+(digit*6-5)*k-k/2;
-        for(int x=0;x<5;x++) for(int row=0;row<7;row++) if(glyphs[d][x]&(1<<row))
-            for(int j=0;j<k;j++) for(int i=0;i<k;i++)
-                p[(y+row*k+j)*480+left+x*k+i]=color;
+    digit175(p,cx-5*k-k/2,y,n/10,k,color);
+    digit175(p,cx+k-k/2,y,n%10,k,color);
+}
+
+/* Transient readout above LISTO. Keep the centre available for Pelusa. */
+static inline void battery175_draw(uint16_t *p,int pct,bool charging) {
+    if(pct<0 || pct>100) return;
+    int digits=pct==100?3:pct>=10?2:1;
+    int left=240-(52+18*digits+22)/2;
+    uint16_t color=charging?0x77b9:pct<=15?0xf9ee:0xfffe;
+    for(int y=0;y<22;y++) for(int x=0;x<45;x++) {
+        bool frame=x<2 || x>=39 || y<2 || y>=20;
+        bool fill=x>=5 && x<5+(31*pct+50)/100 && y>=5 && y<17;
+        if(x<41?(frame || fill):(y>=7 && y<15)) p[(56+y)*480+left+x]=color;
+    }
+    if(charging) for(int i=0;i<12;i++) for(int j=0;j<2;j++) {
+        p[(66+j)*480+left+14+i]=0x0431;
+        p[(61+i)*480+left+19+j]=0x0431;
+    }
+    left+=52;
+    if(digits==3) { digit175(p,left,56,1,3,color); left+=18; }
+    if(digits>=2) { digit175(p,left,56,(pct/10)%10,3,color); left+=18; }
+    digit175(p,left,56,pct%10,3,color);
+    left+=20;
+    for(int i=0;i<17;i++) for(int j=0;j<3;j++)
+        p[(58+i)*480+left+16-i+j]=color;
+    for(int i=0;i<5;i++) for(int j=0;j<5;j++) {
+        p[(57+i)*480+left+j]=color;
+        p[(71+i)*480+left+14+j]=color;
     }
 }
 static inline void card175_draw(uint16_t *p,card175_t c,uint32_t elapsed) {

@@ -1,0 +1,16 @@
+figOS
+Copyright 2026 The figOS Authors
+
+The portions adapted from figOS are licensed under the Apache License,
+Version 2.0 (see LICENSE). No rights to the figOS name are granted.
+Source: https://github.com/lcoutodemos/figOS/tree/b82f0420d1c4a9c386278a0101a6349d3eb4d0fb
+Original notices: https://github.com/lcoutodemos/figOS/blob/b82f0420d1c4a9c386278a0101a6349d3eb4d0fb/NOTICE
+
+Changes for Còdol:
+- components/figos/core/board.c: adapted the CO5300 TE signal,
+  filtered refresh period and AXP2101 battery readout for the 1.75C.
+- components/figos/sys/os.c: adapted frame pacing to a synchronous
+  sender, a 30 fps target during speech and timed fallback on signal loss.
+
+The figOS apps, fonts, icons, operating system, communication protocol
+and third-party libraries are not distributed as part of this port.

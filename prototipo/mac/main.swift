@@ -149,11 +149,8 @@ struct VoiceDisclosure {
     }
     var badge: String {
         let service = name ?? "Servidor local"
-        switch personal {
-        case true: return "\(service) · Empremta de solo lectura"
-        case false: return "\(service) · Sin acceso a Empremta"
-        case nil: return "\(service) · Sesión manual"
-        }
+        guard let personal else { return "\(service) · Sesión manual" }
+        return personal ? "\(service) · Empremta de solo lectura" : "\(service) · Sin acceso a Empremta"
     }
 }
 
@@ -213,6 +210,9 @@ func verify() throws {
     precondition(gemini.details.contains("solo lectura") && gemini.details.contains("oír datos personales"))
     let manual = VoiceDisclosure(provider:"invalid-value",personal:nil)
     precondition(manual.name == nil && !manual.details.contains("invalid-value") && manual.details.contains("Si el servidor"))
+    precondition(openAI.badge == "OpenAI · Sin acceso a Empremta")
+    precondition(gemini.badge == "Gemini · Empremta de solo lectura")
+    precondition(manual.badge == "Servidor local · Sesión manual")
     let dummy = String(repeating: "x", count: 32)
     let req = makeRequest(data, dummy, 8787)!
     precondition(req.url!.host == "127.0.0.1" && req.httpBody == data)

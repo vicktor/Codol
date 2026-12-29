@@ -11,6 +11,9 @@ i2c_master_bus_handle_t power175_bus(void);
 /* USB input in use, including a full battery. An I2C error is not a
  * battery-only reading: the caller must check the return value. */
 esp_err_t power175_usb(bool *connected);
+/* On demand only. AXP2101 estimate 0..100 or -1 if absent/unavailable.
+ * Optional charging flag reports actual charge current direction. */
+int power175_battery(bool *charging);
 
 /* True for the GPIO11 wake pulse, including an aborted sleep transition. */
 bool power175_woke_touch(void);
