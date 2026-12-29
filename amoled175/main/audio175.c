@@ -29,6 +29,10 @@ static int16_t block[FRAMES * 2];
 static atomic_uint overruns;
 static uint32_t seen_overruns;
 static bool ready;
+static unsigned volume=50;
+void audio175_set_volume(unsigned percent) {
+    if(!ready && percent<=100) volume=percent;
+}
 static DRAM_ATTR output_meter_t meter;
 unsigned audio175_volume(void) { return output_meter_level(&meter); }
 unsigned codol_audio_output_level(void) { return audio175_volume(); }
@@ -172,7 +176,7 @@ static esp_err_t start_codecs(i2c_master_bus_handle_t bus)
     esp_codec_dev_sample_info_t fmt = { .sample_rate = RATE, .channel = 2, .bits_per_sample = 16 };
     if (esp_codec_dev_open(codecs.speaker, &fmt) != ESP_CODEC_DEV_OK ||
         esp_codec_dev_open(codecs.mic, &fmt) != ESP_CODEC_DEV_OK ||
-        esp_codec_dev_set_out_vol(codecs.speaker, 50) != ESP_CODEC_DEV_OK ||
+        esp_codec_dev_set_out_vol(codecs.speaker, (int)volume) != ESP_CODEC_DEV_OK ||
         esp_codec_dev_set_in_gain(codecs.mic, 24.0f) != ESP_CODEC_DEV_OK)
         return ESP_FAIL;
     return ESP_OK;
@@ -297,7 +301,7 @@ static esp_err_t play(const int16_t *pcm, size_t frames)
     if (!ready) return ESP_ERR_INVALID_STATE;
     memset(block, 0, sizeof block);
     esp_err_t e = send_block();
-    if (e == ESP_OK) e = gpio_set_level(PA_CTRL, 1);
+    if (e == ESP_OK) e = gpio_set_level(PA_CTRL, volume!=0);
     if (e == ESP_OK) output_meter_start(&meter);
     for (size_t pos = 0; pos < frames && e == ESP_OK; ) {
         const size_t n = frames - pos > FRAMES ? FRAMES : frames - pos;

@@ -28,3 +28,7 @@ privado/
 # Local acoustic training and model weights
 *.s16
 *.f16
+
+# Owner-signed board updates and local signing material
+*.codol
+*.der

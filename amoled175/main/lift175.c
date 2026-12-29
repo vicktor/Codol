@@ -19,6 +19,8 @@ typedef struct {
     unsigned skipped, rejects;
 } retention_t;
 static RTC_DATA_ATTR retention_t saved;
+static RTC_DATA_ATTR bool disabled;
+void lift175_enable(bool enabled) { disabled=!enabled; }
 static bool sensor, sampling;
 static unsigned errors;
 static volatile bool touched;
@@ -67,7 +69,7 @@ static enum boot175 qualify(motion175_t *m) {
 }
 
 static enum boot175 check_source(motion175_t *m,bool usb,bool timer,bool touch,bool irq) {
-    sensor=(CODOL_LIFT || usb || touch || touched || (!timer && !irq)) &&
+    sensor=((CODOL_LIFT && !disabled) || usb || touch || touched || (!timer && !irq)) &&
            qmi175_init(power175_bus())==ESP_OK;
     sampling=false;
     motion175_reset(m,false);
@@ -78,7 +80,7 @@ static enum boot175 check_source(motion175_t *m,bool usb,bool timer,bool touch,b
         start(m,false);
         return boot175_mode(usb,timer,touch);
     }
-    if(!CODOL_LIFT || !sensor || !saved.armed) {
+    if(!CODOL_LIFT || disabled || !sensor || !saved.armed) {
         saved.armed=false;
         return PROBE_SLEEP;
     }
@@ -151,7 +153,7 @@ void lift175_sleep(motion175_t *m) {
     if(!sensor) saved.armed=false;
     else if(!saved.armed) {
         if(!sampling) saved.table=false;
-        saved.armed=CODOL_LIFT && qmi175_arm()==ESP_OK;
+        saved.armed=CODOL_LIFT && !disabled && qmi175_arm()==ESP_OK;
         if(!saved.armed) (void)qmi175_off();
     }
     sampling=false;

@@ -13,6 +13,7 @@ import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import instalar as install
+from test_firmar import image
 
 INFO = "esptool.py v4.9.0\nChip is ESP32-S3 (QFN56) (revision v0.2)\nMAC: 12:34:56:78:9a:bc\nDetected flash size: 32MB\n"
 VOICE = ("Còdol", "pass secret", "https://prueba.local:8443/api/voice", "aB5.~_-X" * 4)
@@ -29,7 +30,9 @@ class TestInstall(unittest.TestCase):
         self.version = "4.9.0"
         self.cfg = None
         self.manifest()
+        self.owner = b"\x04" + bytes(range(64))
         for change in (patch.object(install, "BASE", self.root),
+                       patch.object(install.firmar, "owner_public", return_value=self.owner),
                        patch("subprocess.run", side_effect=self.run_tool),
                        patch("builtins.input", return_value="INSTALAR"),
                        patch.object(Path, "glob", return_value=[Path("/dev/cu.usbmodem1234")])):
@@ -47,8 +50,12 @@ class TestInstall(unittest.TestCase):
         for offset, name, _ in install.IMAGES:
             blob = b"\xe9" + bytes(11) + b"\x09" + bytes(11)
             if offset == 0x8000:
-                blob = (partition(0, 0, 0x10000, 0x600000) + partition(1, 0x40, 0x610000, 4096)
-                        + partition(1, 2, 0x620000, 32768))
+                blob = (partition(1, 1, 0xf000, 4096) + partition(0, 0, 0x10000, 0x600000)
+                        + partition(1, 0x40, 0x610000, 4096) + partition(1, 2, 0x620000, 32768)
+                        + partition(1, 0, 0x630000, 8192) + partition(1, 0x41, 0x632000, 4096)
+                        + partition(0, 0x10, 0x640000, 0x600000) + partition(0, 0x11, 0xc40000, 0x600000))
+            if offset == 0x10000:
+                blob = image()
             (self.root / name).write_bytes(blob)
             text += hashlib.sha256(blob).hexdigest() + "  " + name + "\n"
         (self.root / "SHA256.txt").write_text(text)
@@ -67,6 +74,11 @@ class TestInstall(unittest.TestCase):
             pairs = args[args.index("write_flash") + 1:]
             self.assertEqual(pairs[:6:2], ["0x0", "0x8000", "0x10000"])
             self.assertNotIn("0x620000", pairs)
+            self.assertEqual(pairs[-4::2], ["0x630000", "0x632000"])
+            self.assertEqual(Path(pairs[-3]).read_bytes(), b"\xff" * 8192)
+            self.assertEqual(Path(pairs[-1]).read_bytes(), self.owner.ljust(4096, b"\xff"))
+            self.assertNotIn(".pem", str(pairs))
+            pairs = pairs[:-4]
             if len(pairs) == 8:
                 self.assertEqual(pairs[-2], "0x610000")
                 self.cfg_path = Path(pairs[-1])
@@ -108,6 +120,26 @@ class TestInstall(unittest.TestCase):
         self.assertEqual(self.cfg[426:430], struct.pack("<I", zlib.crc32(self.cfg[:426])))
         self.assertEqual(self.cfg[430:], b"\xff" * (4096 - 430))
         self.assertFalse(self.cfg_path.exists())
+
+    def test_wifi_only(self):
+        with patch("getpass.getpass", side_effect=VOICE[:2]):
+            self.assertEqual(install.main(["--wifi"]), 0)
+        self.assertEqual(self.cfg[:105], install.voice_config(*VOICE)[:105])
+        self.assertEqual(self.cfg[105:426], bytes(321))
+        self.assertEqual(self.cfg[426:430], struct.pack("<I", zlib.crc32(self.cfg[:426])))
+        for field in VOICE:
+            self.assertNotIn(field, str(self.calls) + self.output.getvalue())
+
+    def test_wrong_ota_layout(self):
+        table = self.root / "partition-table.bin"
+        first = table.read_bytes()
+        table.write_bytes(first[:-32])
+        hashes = self.root / "SHA256.txt"
+        hashes.write_text(hashes.read_text().replace(hashlib.sha256(first).hexdigest(),
+                                                   hashlib.sha256(first[:-32]).hexdigest()))
+        with self.assertRaises(ValueError):
+            install.main([])
+        self.assertFalse(self.calls)
 
     def test_cleanup_failed_write(self):
         def fail_write(args, **kwargs):

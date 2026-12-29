@@ -17,11 +17,15 @@ Prototipo de asistente de voz con ESP32-S3, pantalla circular táctil y un perfi
 
 El simulador comparte con el ESP32 el dibujo y la detección de actividad vocal. Se puede elegir el detector de la 1.75C, los perfiles personales o el modelo neuronal opcional del Mac. El audio se procesa en el Mac de forma predeterminada. El [servidor de IA](relay/README.md) es opcional. Para probar una conversación, [Con_IA.command](prototipo/mac/Con_IA.command) arranca la app y el servidor juntos y solicita la clave solo para la sesión. Para descargar el proyecto completo, usa el [ZIP de la rama principal](https://github.com/vicktor/Codol/archive/refs/heads/main.zip).
 
+### Actualizar la AMOLED 1.75C por Wi-Fi
+
+Puedes ensayar el proceso desde [Panel web en el Mac](prototipo/mac/#panel-web-y-actualizaciones-de-prueba) sin placa ni micrófono. En la 1.75C instala el [kit con soporte OTA](amoled175/#panel-web-y-actualizaciones-ota) una vez por USB. Con Pelusa en espera y alimentación USB, mantén **BOOT** tres segundos y suelta. Abre [codol.local](http://codol.local) desde la misma red y escribe el PIN del dispositivo. Puedes ajustar el brillo, el volumen y los gestos o subir una actualización firmada. El servidor solo funciona en este modo durante diez minutos.
+
 ### Pelusa v2
 
 ![Pelusa saluda, escucha, piensa y habla](firmware/graficos/expresiones.png)
 
-En el [simulador 1.3.2](prototipo/mac/) encontrarás **21 gestos** y **9 bocas** debajo de Pelusa. Elige cualquiera de los dos menús o recorre las 30 opciones con las flechas. Toca a Pelusa para volver al saludo. La [demo de 12 segundos](firmware/graficos/Pelusa.mp4) muestra el ciclo de una conversación.
+En el [simulador 1.4.0](prototipo/mac/) encontrarás **21 gestos** y **9 bocas** debajo de Pelusa. Elige cualquiera de los dos menús o recorre las 30 opciones con las flechas. Toca a Pelusa para volver al saludo. La [demo de 12 segundos](firmware/graficos/Pelusa.mp4) muestra el ciclo de una conversación.
 
 En la [prueba con sonido](firmware/graficos/Pelusa-voz.mp4), Pelusa mueve la boca al ritmo de una voz sintética local. El simulador y las placas estiman la forma de la boca a partir del audio que reproducen, incluida la respuesta de OpenAI. El cálculo local es aproximado y no necesita otra petición al servidor.
 

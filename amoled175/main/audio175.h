@@ -8,6 +8,7 @@ extern "C" {
 
 /** Nivel de la salida física para el halo de Pelusa, de 0 a 100. */
 unsigned audio175_volume(void);
+void audio175_set_volume(unsigned percent);
 
 /** Antes de dormir, con el bus I2C aún encendido y sin captura en curso.
  * Silencia el amplificador, pone los códecs en reposo y libera I2S.

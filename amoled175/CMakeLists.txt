@@ -1,3 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
+if(NOT DEFINED PROJECT_VER)
+    string(TIMESTAMP PROJECT_VER "%Y%m%d%H%M%S" UTC)
+endif()
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(codol_175)

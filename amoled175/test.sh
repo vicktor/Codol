@@ -22,4 +22,14 @@ cc -std=c11 -O2 -Wall -Wextra -Werror -DCODOL_KWS_EMBEDDED -I main -I "$core" \
 "$tmp/modes"
 cc -std=c11 -O2 -Wall -Wextra -Werror -I main -I "$core" tests/test_controls.c "$core/face.c" -lm -o "$tmp/controls"
 "$tmp/controls"
-python3 -B tests/test_instalar.py -v
+cc -std=c11 -O2 -Wall -Wextra -Werror -I main -I "$core" tests/test_portal.c main/portal_screen.c -lm -o "$tmp/portal"
+"$tmp/portal"
+for py in python3 python3.14 python3.13; do
+    if "$py" -B -c 'import cryptography' >/dev/null 2>&1; then
+        "$py" -B tests/test_instalar.py -v
+        "$py" -B tests/test_firmar.py -v
+        exit 0
+    fi
+done
+echo 'Instala cryptography para probar la firma OTA.' >&2
+exit 1

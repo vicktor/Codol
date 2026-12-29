@@ -9,6 +9,7 @@ final class Motion175 {
         case lifted = "TOCA PARA HABLAR"
         case muted = "MICRO APAGADO"
     }
+    var settings = SimSettings175()
     private var sensor = motion175_t()
     private var clock: UInt64 = 0
     private var nextSample: UInt64 = 0
@@ -20,7 +21,7 @@ final class Motion175 {
     private(set) var demo: Int?
     private(set) var usb = true
     private(set) var acceleration: (Int32,Int32,Int32) = (0,0,1000)
-    var tilt: (Int32,Int32) { (sensor.tilt_x,sensor.tilt_y) }
+    var tilt: (Int32,Int32) { settings.gestures ? (sensor.tilt_x,sensor.tilt_y) : (0,0) }
     var muted: Bool { sensor.muted }
     var scene: Scene {
         if muted { return .muted }
@@ -95,10 +96,10 @@ final class Motion175 {
                 angryUntil = 0
             }
             if muted { continue }
-            if events & UInt32(MOTION_LIFT) != 0 && !usb && scene == .off {
+            if settings.lift && events & UInt32(MOTION_LIFT) != 0 && !usb && scene == .off {
                 awakeUntil = clock+8000
             }
-            if scene == .off { continue }
+            if scene == .off || !settings.gestures { continue }
             if events & UInt32(MOTION_SHAKE) != 0 && scene != .listening {
                 angryUntil = clock+2000
             }
@@ -153,6 +154,21 @@ final class Motion175 {
         sim.lean(x:1,y:0.2)
         sim.advance(milliseconds:300)
         precondition(sim.scene == .ready && sim.tilt.0 > 800 && sim.tilt.1 > 140)
+        sim.settings.lift = false
+        sim.settings.gestures = false
+        sim.setPower(usb:false)
+        gesture(Int(DEMO_LIFT),.off)
+        sim.touch()
+        sim.touch()
+        sim.settings.lift = true
+        gesture(Int(DEMO_LIFT),.lifted)
+        gesture(Int(DEMO_DOUBLE),.lifted)
+        sim.setPower(usb:true)
+        gesture(Int(DEMO_SHAKE),.ready)
+        gesture(Int(DEMO_LEFT),.ready)
+        precondition(sim.tilt.0 == 0)
+        gesture(Int(DEMO_DOWN),.muted)
+        gesture(Int(DEMO_UP),.ready)
         print("1.75C · Levantar, inclinar, agitar, voltear, mesa, doble golpe, toque y reposo. Sin micrófono ni red.")
     }
 }
@@ -300,6 +316,16 @@ final class MotionPanel175: NSView {
         refresh()
     }
 
+    func apply(_ settings: SimSettings175) {
+        simulation.settings = settings
+        face.alphaValue = settings.opacity
+        for button in choices where [Int(DEMO_LEFT),Int(DEMO_RIGHT),Int(DEMO_DOUBLE),Int(DEMO_SHAKE)].contains(button.tag) {
+            button.isEnabled = settings.gestures
+            if !button.isEnabled { button.toolTip = "Activa los gestos en Panel web." }
+        }
+        previousScene = nil
+        refresh()
+    }
     @objc private func close() { onClose?() }
     @objc private func changePower() {
         simulation.setPower(usb:power.selectedSegment == 0)
@@ -309,7 +335,9 @@ final class MotionPanel175: NSView {
         simulation.select(sender.tag)
         refresh()
         if simulation.scene == .off {
-            if sender.tag == Int(DEMO_DOUBLE) {
+            if !simulation.settings.lift {
+                hint.stringValue = "Despertar al levantar está desactivado.\nToca la pantalla o cambia el ajuste en Panel web."
+            } else if sender.tag == Int(DEMO_DOUBLE) {
                 hint.stringValue = "El doble golpe requiere la pantalla encendida.\nPrueba «Levantar» o toca la pantalla."
             } else {
                 hint.stringValue = "Levanta Còdol para ver a Pelusa.\nUn toque abre la escucha simulada."
@@ -338,11 +366,11 @@ final class MotionPanel175: NSView {
             switch scene {
             case .off:
                 title.stringValue = "Pantalla apagada"
-                hint.stringValue = "Levanta Còdol para ver a Pelusa.\nUn toque abre la escucha simulada."
+                hint.stringValue = !simulation.settings.lift ? "Despertar al levantar está desactivado.\nToca la pantalla o cambia el ajuste en Panel web." : "Levanta Còdol para ver a Pelusa.\nUn toque abre la escucha simulada."
             case .ready:
                 face.sample = .gesture(PELUSA_RESPIRAR)
                 title.stringValue = "Pelusa en espera"
-                hint.stringValue = "Con USB, Pelusa sigue visible en la mesa.\nPrueba un doble golpe para simular la escucha."
+                hint.stringValue = !simulation.settings.gestures ? "Gestos desactivados en el panel web.\nBoca abajo mantiene el silencio." : "Con USB, Pelusa sigue visible en la mesa.\nPrueba un doble golpe para simular la escucha."
             case .lifted:
                 face.sample = .gesture(PELUSA_RESPIRAR)
                 face.motionCaption = .lifted

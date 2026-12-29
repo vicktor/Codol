@@ -1,3 +1,4 @@
 dependencies:
   idf: ">=5.4.2,<5.6.0"
   espressif/esp_codec_dev: "1.5.4"
+  espressif/mdns: "1.16.1"

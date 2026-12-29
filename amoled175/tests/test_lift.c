@@ -298,5 +298,18 @@ int main(void) {
         lift175_sleep(&m);
         assert(!hw.irq && !hw.armed && hw.stops>=1 && !hw.probes);
     }
+    cold();
+    assert(boot(true,false,false,false)==DESK);
+    lift175_enable(false);
+    lift175_sleep(&m);
+    assert(!saved.armed && !hw.irq);
+    unsigned samples=hw.reads;
+    assert(probe(false,true)==PROBE_SLEEP);
+    lift175_sleep(&m);
+    assert(!hw.irq && hw.reads==samples);
+    assert(boot(false,false,true,false)==ASK_NOW);
+    lift175_enable(true);
+    lift175_sleep(&m);
+    assert(hw.irq==!!CODOL_LIFT);
     puts("OK · Arranque, temporizador, IRQ, filtrado, toque y privacidad");
 }

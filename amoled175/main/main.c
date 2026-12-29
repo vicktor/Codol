@@ -20,7 +20,9 @@
 #include "kws.h"
 #include "letters.h"
 #include "modes175.h"
+#include "ota175.h"
 #include "panel175.h"
+#include "portal175.h"
 #include "power175.h"
 #include "settings175.h"
 #include "vad.h"
@@ -30,6 +32,7 @@
 enum { ASK=8*16000, REPLY=20*16000, KEY=0 };
 static const char *TAG="codol175";
 static nvs_handle_t nv;
+static prefs175_t prefs;
 static vad_t vad;
 static uint8_t blob[CODOL_KWS_MAX_BLOB];
 static int16_t block[FRAME], *utterance, *answer;
@@ -56,7 +59,7 @@ static unsigned pose;
 
 static void publish(void) {
     view_t v={mood,codol_kws_count(),vad.energy,vad.active && !vad.quiet,pose,pose_since,
-              motion.muted,preview,angry,angry_since,motion.tilt_x,motion.tilt_y};
+              motion.muted,preview,angry,angry_since,prefs.gestures?motion.tilt_x:0,prefs.gestures?motion.tilt_y:0};
     xQueueOverwrite(views,&v);
 }
 
@@ -245,7 +248,12 @@ static void wake_word(size_t n) {
 
 static void control(enum key175 key) {
     memset(utterance,0,ASK*sizeof *utterance);
-    if(key==NEXT_POSE) {
+    if(key==WEB_PANEL) {
+        if(usb_present()) {
+            close_audio();
+            portal175_request();
+        }
+    } else if(key==NEXT_POSE) {
         pose=pose%GALLERY175+1;
         pose_since=now();
         vad_reset(&vad);
@@ -291,6 +299,7 @@ static void run(bool usb,enum boot175 mode) {
     size_t filled=0;
     for(;;) {
         uint32_t events=lift175_sample(&motion);
+        if(!prefs.gestures) events&=MOTION_MUTE|MOTION_UNMUTE;
         uint32_t t=now();
         if(t-checked>=180) {
             usb=usb_present();
@@ -388,24 +397,46 @@ static void run(bool usb,enum boot175 mode) {
 void app_main(void) {
     ESP_ERROR_CHECK(power175_init());
     bool usb=usb_present();
+    bool maintenance=portal175_requested() && usb;
+    bool trial=esp_reset_reason()!=ESP_RST_DEEPSLEEP && ota175_trial();
     enum boot175 mode=lift175_boot(&motion,usb,esp_sleep_get_wakeup_cause()==ESP_SLEEP_WAKEUP_TIMER,
                                   power175_woke_touch(),power175_woke_motion());
     if(mode==PROBE_SLEEP) sleep_or_restart();
     ESP_ERROR_CHECK(panel175_touch_init(power175_bus()));
     ESP_ERROR_CHECK(panel175_init(power175_bus()));
-    if(mode==COLD_SLEEP) standby();
     esp_log_level_set("*",ESP_LOG_INFO);
     gpio_config_t key={.mode=GPIO_MODE_INPUT,.pin_bit_mask=1ULL<<KEY,.pull_up_en=GPIO_PULLUP_ENABLE};
     ESP_ERROR_CHECK(gpio_config(&key));
     esp_err_t nv_err=nvs_flash_init();
-    if(nv_err==ESP_ERR_NVS_NO_FREE_PAGES || nv_err==ESP_ERR_NVS_NEW_VERSION_FOUND) {
+    if(!trial && (nv_err==ESP_ERR_NVS_NO_FREE_PAGES || nv_err==ESP_ERR_NVS_NEW_VERSION_FOUND)) {
         ESP_ERROR_CHECK(nvs_flash_erase()); /* Còdol NVS only */
         nv_err=nvs_flash_init();
     }
     ESP_ERROR_CHECK(nv_err);
     ESP_ERROR_CHECK(nvs_open("codol175",NVS_READWRITE,&nv));
-    load_profile();
+    prefs=prefs175_load(nv);
+    lift175_enable(prefs.lift);
+    audio175_set_volume(prefs.volume);
+    ESP_ERROR_CHECK(panel175_brightness(prefs.brightness));
+    if(trial) {
+        /* Do not accept the new slot before core peripherals, PSRAM, NVS
+         * and the real LCD transfer path have passed their boot checks. */
+        uint16_t *test=heap_caps_calloc(480*480,sizeof *test,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+        ESP_ERROR_CHECK(test?ESP_OK:ESP_ERR_NO_MEM);
+        bool finger=false;
+        ESP_ERROR_CHECK(panel175_touch(&finger));
+        face_draw_gesture(test,PELUSA_EXITO,0);
+        ESP_ERROR_CHECK(panel175_draw(test,FACE_FULL));
+        heap_caps_free(test);
+        ESP_ERROR_CHECK(ota175_confirm_boot());
+    }
+    if(mode==COLD_SLEEP) standby();
     online=settings175_load();
+    if(maintenance && !trial && usb_present()) {
+        portal175_run(nv,prefs);
+        esp_restart();
+    }
+    load_profile();
     ESP_LOGI(TAG,"Modo %s, %s",usb?"USB":"bateria",online?"IA":"eco");
     utterance=heap_caps_calloc(ASK,sizeof *utterance,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if(online) answer=heap_caps_calloc(REPLY,sizeof *answer,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);

@@ -17,3 +17,4 @@ esp_err_t panel175_init(i2c_master_bus_handle_t bus);
 esp_err_t panel175_draw(const uint16_t *src, enum face_damage damage);
 /* After stopping the rendering task. Does not power down touch. */
 esp_err_t panel175_sleep(void);
+esp_err_t panel175_brightness(unsigned percent);

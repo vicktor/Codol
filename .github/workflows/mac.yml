@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'prototipo/mac/**'
+      - 'amoled175/web/**'
       - 'amoled175/main/wake175.*'
       - 'amoled175/main/motion175.*'
       - 'amoled175/main/gravity175.*'
@@ -32,15 +33,17 @@ jobs:
         run: |
           python3 -B -m unittest -v test_session
           ./Abrir.command --test
-          codesign --verify --strict build/1.3.2/Codol.app
+          ./Abrir.command --test-panel
+          codesign --verify --strict build/1.4.0/Codol.app
       - name: Comprobar expresiones y errores sin activar el micrófono
         working-directory: prototipo/mac
         run: |
           ./Abrir.command --preview
-          test -s build/1.3.2/preview.png
-          test -s build/1.3.2/preview-motion.png
+          test -s build/1.4.0/preview.png
+          test -s build/1.4.0/preview-motion.png
+          test -s build/1.4.0/preview-panel.png
       - name: Empaquetar simulador
-        working-directory: prototipo/mac/build/1.3.2
+        working-directory: prototipo/mac/build/1.4.0
         run: |
           ditto -c -k --keepParent --norsrc Codol.app Codol-macOS.zip
           shasum -a 256 Codol-macOS.zip > SHA256.txt
@@ -49,7 +52,8 @@ jobs:
           name: Codol-macOS
           if-no-files-found: error
           path: |
-            prototipo/mac/build/1.3.2/Codol-macOS.zip
-            prototipo/mac/build/1.3.2/preview.png
-            prototipo/mac/build/1.3.2/preview-motion.png
-            prototipo/mac/build/1.3.2/SHA256.txt
+            prototipo/mac/build/1.4.0/Codol-macOS.zip
+            prototipo/mac/build/1.4.0/preview.png
+            prototipo/mac/build/1.4.0/preview-motion.png
+            prototipo/mac/build/1.4.0/preview-panel.png
+            prototipo/mac/build/1.4.0/SHA256.txt

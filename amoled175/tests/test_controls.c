@@ -24,7 +24,11 @@ int main(void) {
     assert(press(100,false,true,true)==NEXT_POSE);
     assert(press(100,false,true,false)==TAP);
     assert(press(2100,true,true,true)==ENROLL);
-    assert(press(6700,false,true,true)==CLEAR_PROFILE);
+    assert(press(2999,false,true,true)==ENROLL);
+    assert(press(3000,false,true,true)==WEB_PANEL);
+    assert(press(6700,false,true,true)==WEB_PANEL);
+    assert(press(6700,false,true,false)==NO_KEY);
+    assert(press(6700,true,true,true)==CLEAR_PROFILE);
     assert(press(7000,true,false,false)==TAP);
     assert(press(5,false,true,true)==NO_KEY);
     for(unsigned i=1;i<=GALLERY175;i++) {

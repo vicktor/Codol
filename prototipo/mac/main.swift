@@ -398,6 +398,9 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let learn = Pill(), match = Pill(), reset = Pill()
     private let live = Pill(), correct = Pill(), demo = Pill(), movements = Pill()
     private var motionPanel: MotionPanel175?
+    private let maintenance = Pill()
+    private let simulatedBoard = SimBoard175()
+    private var webPanel: Maintenance175?
     private var previousPage: NSView?
     private var stream: ActivationStream?
     private var lastHit = false
@@ -657,7 +660,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }()
     private let token = ProcessInfo.processInfo.environment["CODOL_TOKEN"] ?? ""
     private let port = Int(ProcessInfo.processInfo.environment["CODOL_PORT"] ?? "8787") ?? 0
-    private var idle: Bool { motionPanel == nil && demoStart == nil && engine == nil && player == nil && !waiting && request == nil }
+    private var idle: Bool { webPanel == nil && motionPanel == nil && demoStart == nil && engine == nil && player == nil && !waiting && request == nil }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 810, height: 694),
@@ -769,11 +772,14 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             box.addItems(withTitles:options); box.target = self; box.action = action
             box.controlSize = .large; page.addSubview(box)
         }
-        control(movements,"Simular movimientos",485,82,300,#selector(openMotionPanel))
+        control(movements,"Simular movimientos",485,82,176,#selector(openMotionPanel))
+        control(maintenance,"Panel web",670,82,115,#selector(openWebPanel))
+        maintenance.frame.size.height = 39
+        maintenance.toolTip = "Prueba el panel y las actualizaciones de la 1.75C en este Mac."
         movements.frame.size.height = 39
         movements.toolTip = "Inclina la 1.75C y prueba el modo batería sin usar el micrófono."
         caption("La activación se procesa en el Mac.\nSolo se envía la voz si lo confirmas.",y:33)
-        label(NSTextField(labelWithString:"BAUBER    /    SIMULADOR MAC  1.3.2"),NSRect(x:485,y:7,width:300,height:22),
+        label(NSTextField(labelWithString:"BAUBER    /    SIMULADOR MAC  1.4.0"),NSRect(x:485,y:7,width:300,height:22),
               11,.semibold,0x92abc5,.left)
         update(1,"Hola, soy Còdol",boardHint)
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in self?.tick() }
@@ -961,7 +967,20 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             precondition(engine == nil && !waiting && request == nil && player == nil)
             closeMotionPanel()
             precondition(idle && motionPanel == nil && window.contentView === page && board)
-            print("Interfaz comprobada · simulación de movimientos, 2 perfiles, historial, correcciones, 7 expresiones, 21 gestos, 9 bocas, demo y 9 errores.")
+            precondition(maintenance.isEnabled)
+            openWebPanel()
+            precondition(!idle && webPanel != nil && previousPage === page && window.contentView === webPanel)
+            if let panel = webPanel {
+                panel.layoutSubtreeIfNeeded(); panel.display()
+                let panelShot = panel.bitmapImageRepForCachingDisplay(in:panel.bounds)!
+                panel.cacheDisplay(in:panel.bounds,to:panelShot)
+                try! panelShot.representation(using:.png,properties:[:])!.write(to:Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("preview-panel.png"))
+            }
+            mic(); liveMode(); matchMode(); ask()
+            precondition(engine == nil && !waiting && request == nil && player == nil)
+            closeWebPanel()
+            precondition(idle && webPanel == nil && window.contentView === page)
+            print("Interfaz comprobada · panel web, simulación de movimientos, 2 perfiles, historial, correcciones, 7 expresiones, 21 gestos, 9 bocas, demo y 9 errores.")
             NSApp.terminate(nil)
             return
         }
@@ -969,9 +988,28 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    @objc private func openWebPanel() {
+        guard idle, window.attachedSheet == nil, let page = window.contentView else { return }
+        let panel = Maintenance175(frame:page.frame,board:simulatedBoard,preview:CommandLine.arguments.contains("--preview"))
+        panel.onClose = { [weak self] in self?.closeWebPanel() }
+        previousPage = page
+        webPanel = panel
+        window.contentView = panel
+        window.makeFirstResponder(panel)
+    }
+    private func closeWebPanel() {
+        guard let page = previousPage else { return }
+        webPanel?.stop()
+        webPanel = nil
+        window.contentView = page
+        previousPage = nil
+        face.alphaValue = simulatedBoard.settings.opacity
+        face.needsDisplay = true
+    }
     @objc private func openMotionPanel() {
         guard idle, window.attachedSheet == nil, let page = window.contentView else { return }
         let panel = MotionPanel175(frame:page.frame)
+        panel.apply(simulatedBoard.settings)
         panel.onClose = { [weak self] in self?.closeMotionPanel() }
         previousPage = page
         motionPanel = panel
@@ -1033,6 +1071,8 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         live.isEnabled = listening || (idle && canTest)
         live.title = listening ? "Parar escucha" : "Escucha continua"
         live.accent = listening ? 0xff8696 : nil
+        maintenance.isEnabled = idle
+        maintenance.accent = idle ? 0x68e4d3 : nil
         movements.isEnabled = idle
         movements.accent = idle ? 0x9fe0ff : nil
         demo.isEnabled = idle || demoStart != nil
@@ -1366,6 +1406,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     private func tick() {
+        if let webPanel { webPanel.tick(); return }
         if let motionPanel { motionPanel.tick(); return }
         if let began = demoStart {
             stepDemo(ProcessInfo.processInfo.systemUptime - began)
@@ -1567,7 +1608,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var currentID = UUID()
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ note: Notification) {
-        timer?.invalidate(); waiting = false; request?.cancel(); request = nil
+        webPanel?.stop(); timer?.invalidate(); waiting = false; request?.cancel(); request = nil
         stopInput(); capture = nil; stream = nil; player?.stop(); playbackMouth = nil; clip = Data(); codol_kws_clear_all()
     }
 }
@@ -1613,8 +1654,11 @@ if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--icon" {
     try writeIcon(CommandLine.arguments[2],CommandLine.arguments[3])
 } else if CommandLine.arguments.contains("--test") {
     try verify()
+    try Maintenance175.verify()
     try LocalDetector.verify()
     try Detector175.verify()
+} else if CommandLine.arguments.contains("--test-panel") {
+    try Maintenance175.testLoopback()
 } else if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--verify-175" {
     try Detector175.verify(URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
 } else if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--verify-note" {

@@ -27,6 +27,7 @@ static esp_lcd_panel_io_handle_t lcd;
 static SemaphoreHandle_t sent;
 static uint16_t *dma[2], map[SIDE175];
 static bool pending, visible, ready;
+static uint8_t brightness=BRIGHTNESS;
 
 /* At least the required minimum time even when called just before a tick. */
 static void delay_ms(unsigned ms)
@@ -172,7 +173,7 @@ esp_err_t panel175_draw(const uint16_t *src,enum face_damage damage)
     }
     CHECK175(drain());
     if (!visible) {
-        CHECK175(value(0x51,BRIGHTNESS));
+        CHECK175(value(0x51,brightness));
         visible=true;
     }
     return ESP_OK;
@@ -190,4 +191,11 @@ esp_err_t panel175_sleep(void)
     ready=false;
     visible=false;
     return ESP_OK;
+}
+
+esp_err_t panel175_brightness(unsigned percent)
+{
+    if(percent<5 || percent>100) return ESP_ERR_INVALID_ARG;
+    brightness=(uint8_t)((percent*255+50)/100);
+    return visible ? value(0x51,brightness) : ESP_OK;
 }

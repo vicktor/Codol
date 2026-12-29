@@ -47,14 +47,14 @@ La implementación de los gestos es propia. [bog.cool](https://github.com/mitcr0
 
 ## Primera instalación desde el Mac
 
-1. Inicia sesión en GitHub. Abre la última [compilación correcta de la 1.75C](https://github.com/vicktor/Codol/actions/workflows/amoled175.yml). En **Artifacts** descarga **Codol-AMOLED-1.75C**. Descomprime el ZIP en una carpeta local y conserva juntos los tres binarios, los dos scripts y SHA256.txt.
+1. Inicia sesión en GitHub. Abre la última [compilación correcta de la 1.75C](https://github.com/vicktor/Codol/actions/workflows/amoled175.yml). En **Artifacts** descarga **Codol-AMOLED-1.75C**. Descomprime el ZIP en una carpeta local y conserva juntos los tres binarios, los cuatro scripts, perfil.txt y SHA256.txt.
 2. Necesitas Python 3, conexión para instalar esptool la primera vez y un cable USB-C de datos. Conecta solo esta placa y cierra cualquier monitor serie. Si la placa no entra en modo de programación, sigue las [instrucciones de Waveshare](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-1.75C/ESP-IDF) para entrar en modo BOOT.
 3. En Terminal escribe `cd `, arrastra la carpeta descomprimida sobre la ventana y pulsa Intro. Ejecuta `bash Instalar.command`. El script crea un entorno de Python privado del usuario en el Mac. No hace falta instalar ESP-IDF.
-4. Elige **1** para la primera prueba con eco local, **2** para configurar IA o **3** para actualizar sin cambiar la configuración. La opción 1 elimina los datos de conexión de Còdol. Las tres conservan el perfil acústico si ya existe y es compatible.
+4. Para probar sin IA y con panel web elige **4**, que configura el Wi-Fi de 2,4 GHz y desactiva el puente de voz. Usa **2** para configurar Wi-Fi y voz con IA, **3** para actualizar conservando la configuración o **1** para borrar la red y dejar solo el eco local sin panel. Se conserva el perfil acústico compatible.
 5. Comprueba la referencia y el puerto. Solo al escribir `INSTALAR` se autoriza al script a continuar. Antes de grabar comprueba las imágenes y guarda los 32 MB originales en `privado/original-<MAC>.bin` con su SHA-256. Puede tardar varios minutos. Conserva ambos archivos fuera del repositorio y evita sincronizarlos con carpetas públicas. El script reutiliza esa copia en la misma carpeta. Si cambias de carpeta, traslada también `privado/` para conservar la primera copia.
 6. Espera al reinicio. Toca una vez, espera el tono y di «Buenos días». En modo local deberías oír tu propia voz y ver la boca sincronizada. Prueba después «Hola Còdol», espera el tono y haz una pregunta corta. El eco confirma el circuito de audio y no consume créditos.
 
-Si hay varios puertos o ya tienes esptool 4.9.0 en un entorno Python, ejecuta `python3 instalar.py --port /dev/cu.usbmodemXXXX --eco` con el puerto correcto. Cambia `--eco` por `--voz` para la IA, u omite ambos para conservar la configuración. El instalador comprueba el chip y la capacidad de la memoria. No puede distinguir automáticamente dos placas diferentes con el mismo ESP32-S3 y 32 MB.
+Si hay varios puertos o ya tienes esptool 4.9.0 en un entorno Python, ejecuta `python3 instalar.py --port /dev/cu.usbmodemXXXX --eco` con el puerto correcto. Cambia `--eco` por `--wifi` para el panel sin IA o `--voz` para el panel con IA. Omite las tres opciones para conservar la configuración. El instalador comprueba el chip y la capacidad de la memoria. No puede distinguir automáticamente dos placas diferentes con el mismo ESP32-S3 y 32 MB.
 
 ### Usar OpenAI
 
@@ -64,6 +64,29 @@ Con la opción **2**, introduce el SSID de 2,4 GHz, la contraseña WPA2, la URL 
 
 La detección de frase es local. El turno posterior al tono se manda al servidor solo con IA configurada y puede tener coste. Una activación accidental también puede abrir ese turno. Toca para cancelarlo antes de terminar la frase. La placa muestra **ESCUCHO IA**, **CONSULTA IA** y **VOZ IA**. En modo local indica **ECO**. La Wi-Fi se activa para la consulta y se detiene después. Cada pregunta es independiente. El audio es mono a 16 kHz, con hasta 20 s de respuesta. El prototipo usa un canal de los micrófonos y descarta la entrada durante la reproducción para no activarse con su propia voz.
 
+## Panel web y actualizaciones OTA
+
+**Primera instalación obligatoria por USB**. El firmware anterior solo conocía una partición de aplicación. El instalador nuevo conserva la ubicación de esa aplicación, la configuración y los perfiles. Añade dos espacios de 6 MiB para actualizaciones, el selector de arranque y la clave pública de propietario. Reinstalar por USB selecciona la aplicación del kit y reinicia el selector OTA. Comprueba que la placa es la 1.75C de 32 MB y conserva la copia original.
+
+### Abrir el panel
+
+1. Configura la red con la opción **4** o **2** de `Instalar.command`. La opción **3** sirve si ya tiene red. Còdol y el navegador deben compartir una red local de confianza. El navegador puede estar en el móvil.
+2. Alimenta Còdol por USB. Una vez en espera, mantén **BOOT** al menos 3 segundos y suéltalo. El dispositivo reinicia en modo de mantenimiento, con el micrófono y el asistente apagados. Si en lugar del PIN aparece **FALTA WIFI**, configura la red por USB.
+3. Abre [http://codol.local](http://codol.local). Si tu red bloquea mDNS o hay otro Còdol, usa la IP indicada en la pantalla, con `http://` delante. Introduce el PIN de seis cifras y pulsa **Conectar**. Cinco fallos bloquean la sesión. Si cierras la pestaña sin salir o pierdes el PIN, toca la placa para salir y vuelve a entrar con BOOT.
+4. Puedes cambiar el brillo, el volumen, los gestos y el despertar al levantar. El brillo cambia al guardar. Al volver al asistente se aplican los demás ajustes. El silencio boca abajo sigue disponible y el perfil solo toque no permite activar el levantamiento. El volumen cero silencia también el tono, así que espera el aviso en pantalla.
+5. **Salir** en la web cierra el enlace y renueva el PIN. **Tocar la pantalla** de la placa cierra el mantenimiento y vuelve a Pelusa. Al desconectar USB o cumplirse 10 minutos se detienen el servidor, mDNS y el Wi-Fi del panel. En batería no se inicia el panel ni se consultan servidores de actualización. El consumo real se debe medir.
+
+### Instalar una versión nueva sin cable de datos
+
+1. Descarga y descomprime el kit de confianza para la 1.75C en el Mac usado para la primera instalación. En esa carpeta ejecuta `bash Firmar.command`. Verifica el origen, versión y huella mostrados y escribe `FIRMAR`. El script genera un único archivo `.codol`. No subas el ZIP, el cargador ni un binario suelto. El archivo de sumas permite detectar corrupción, pero no identifica por sí solo al autor del kit.
+2. Abre el panel, elige el archivo y envíalo. La placa escribe por bloques en el espacio inactivo. Comprueba la firma de propietario, la cabecera ESP32-S3, el proyecto, la versión y la integridad de la aplicación. Admite reinstalar la misma versión. Rechaza versiones numéricas anteriores a la instalada.
+3. Cuando veas **FIRMA VALIDA** en la placa comprueba la versión. Una pulsación breve de **BOOT** confirma el cambio. Para cancelar antes de confirmar usa el navegador o toca la pantalla. Mantén la alimentación durante la instalación. Al reiniciarse se cierra la web.
+4. El primer arranque comprueba el gestor de energía, NVS, la PSRAM, el controlador táctil y una transferencia a la pantalla. Si falla antes de validar, el [cargador de ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32s3/api-reference/system/ota.html) permite recuperar la versión anterior al reiniciar. Este diagnóstico no prueba el altavoz, la IA ni la calidad del reconocimiento. Comprueba el número de versión abriendo el panel de nuevo. Si fuera necesario, reinstala el kit por USB.
+
+La clave privada P-256 se genera en el Mac en `~/Library/Application Support/Codol/ota/propietario.pem`. Conserva una copia privada y segura de esa carpeta. Solo la pública se carga en la placa. Nunca subas la privada a GitHub ni la envíes al navegador. Si se pierde, puedes volver a provisionar la placa por USB. El panel usa HTTP local sin cifrado. No abras puertos al exterior. El PIN y el token temporal limitan el acceso, y para seleccionar el firmware hacen falta la firma del propietario y la confirmación física. No se activan Secure Boot ni el cifrado de la flash. Las credenciales de Wi-Fi siguen guardadas en claro en la placa.
+
+Para ensayar la operación sin hardware usa el [simulador de Mac](../prototipo/mac/#panel-web-y-actualizaciones-de-prueba). Antes de depender de la OTA, prueba en una placa de desarrollo la cancelación, la pérdida de USB durante el envío y la recuperación de un arranque fallido. No se ha realizado una actualización física todavía.
+
 ## Ver las animaciones en la placa
 
 Con Pelusa en espera y el USB conectado, pulsa brevemente **BOOT** para avanzar por los 21 gestos y las 9 bocas. Hazlo después del arranque. Tras 6 segundos sin pulsar, vuelve la escena normal. La frase de activación y el toque directo siguen disponibles en la galería. En espera, los rótulos desaparecen a los 10 segundos para evitar texto fijo en la AMOLED. Pelusa sigue visible.
@@ -72,9 +95,9 @@ Con Pelusa en espera y el USB conectado, pulsa brevemente **BOOT** para avanzar 
 
 El detector de serie reconoce ambas formas sin entrenamiento. Es un clasificador pequeño de la placa, diferente del modelo de Whisper del Mac. Si falla con tu voz puedes probar un perfil personal.
 
-- Mantén pulsada la pantalla o BOOT entre 2 y 5 segundos con el programa ya arrancado. Suelta y di la misma frase tras cada tono. Los tres puntos muestran el progreso. Evita mezclar «Còdol» y «Hola Còdol».
+- Mantén pulsada la pantalla entre 2 y 5 segundos con el programa ya arrancado. Suelta y di la misma frase tras cada tono. Los tres puntos muestran el progreso. Evita mezclar «Còdol» y «Hola Còdol».
 - Al completar tres tomas se guarda el perfil local en lugar del detector de serie. Una toma rechazada se repite. Un toque breve cancela el entrenamiento y recupera el perfil anterior. El perfil guarda características acústicas, sin grabaciones completas.
-- Mantén pulsado durante 7 segundos y suelta para eliminar el perfil personal y volver a las dos frases del detector de serie. El ajuste de Wi-Fi se conserva.
+- Mantén pulsada la pantalla durante 7 segundos y suelta para eliminar el perfil personal y volver a las dos frases del detector de serie. El ajuste de Wi-Fi se conserva.
 
 ## Pruebas que faltan en la placa
 

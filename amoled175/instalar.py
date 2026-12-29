@@ -13,9 +13,13 @@ import tempfile
 import warnings
 import zlib
 
+import firmar
+
 BASE = Path(__file__).resolve().parent
 FLASH = 32 * 1024 * 1024
 CONFIG = 0x610000
+OTADATA = 0x630000
+OWNER = 0x632000
 SECTOR = 4096
 IMAGES = ((0, "bootloader.bin", 0x8000),
           (0x8000, "partition-table.bin", SECTOR),
@@ -30,6 +34,12 @@ def field(value, size, minimum, name):
     return data.ljust(size, b"\0")
 
 
+def wifi_config(ssid, password, url="", token=""):
+    body = (b"CODOL175" + field(ssid, 33, 1, "SSID") + field(password, 64, 8, "Contraseña")
+            + field(url, 192, 0, "URL") + field(token, 129, 0, "Token"))
+    return (body + struct.pack("<I", zlib.crc32(body))).ljust(SECTOR, b"\xff")
+
+
 def voice_config(ssid, password, url, token):
     # URL pública del puente, nunca una clave o credenciales en la ruta.
     if not re.fullmatch(r"[a-zA-Z0-9._~-]{32,128}", token) or token.lower().startswith("sk-"):
@@ -42,19 +52,20 @@ def voice_config(ssid, password, url, token):
             or any(p in (".", "..") or p.lower().startswith("sk-") for p in match[3].split("/"))
             or token in url):
         raise ValueError("Usa https://dominio[:puerto]/voice o una ruta pública que termine en /voice, sin secretos.")
-    body = (b"CODOL175" + field(ssid, 33, 1, "SSID") + field(password, 64, 8, "Contraseña")
-            + field(url, 192, 1, "URL") + field(token, 129, 32, "Token"))
-    return (body + struct.pack("<I", zlib.crc32(body))).ljust(SECTOR, b"\xff")
+    return wifi_config(ssid, password, url, token)
 
 
-def ask_voice():
-    print("Las credenciales se guardan en la flash de la placa en texto claro. Usa un token revocable.")
+def ask_voice(wifi_only=False):
+    print("Las credenciales se guardan en la flash de la placa en texto claro.")
     with warnings.catch_warnings():
         # No aceptar la alternativa con eco si no hay terminal disponible.
         warnings.simplefilter("error", getpass.GetPassWarning)
-        return voice_config(*(getpass.getpass(prompt) for prompt in
-                              ("SSID Wi-Fi 2,4 GHz: ", "Contraseña Wi-Fi: ",
-                               "URL HTTPS del puente (/voice): ", "Token del puente: ")))
+        ssid = getpass.getpass("SSID Wi-Fi 2,4 GHz: ")
+        password = getpass.getpass("Contraseña Wi-Fi: ")
+        if wifi_only:
+            return wifi_config(ssid, password)
+        return voice_config(ssid, password, getpass.getpass("URL HTTPS del puente (/voice): "),
+                            getpass.getpass("Token revocable del puente: "))
 
 
 def check_images():
@@ -73,12 +84,20 @@ def check_images():
         if offset != 0x8000:
             if len(blob) < 24 or blob[0] != 0xE9 or blob[12:14] != b"\x09\x00":
                 raise ValueError(f"{name} no contiene una imagen ESP32-S3.")
+            if offset == 0x10000:
+                firmar.image_version(blob)
             continue
         entries = [struct.unpack_from("<HBBII", blob, i) for i in range(0, len(blob)-31, 32)
                    if blob[i:i+2] == b"\xaa\x50"]
-        if ((0x50AA, 0, 0, 0x10000, CONFIG-0x10000) not in entries
-                or (0x50AA, 1, 0x40, CONFIG, SECTOR) not in entries
-                or (0x50AA, 1, 2, 0x620000, 32768) not in entries):
+        expected = [(0x50AA, 1, 1, 0xf000, SECTOR),
+                    (0x50AA, 0, 0, 0x10000, CONFIG-0x10000),
+                    (0x50AA, 1, 0x40, CONFIG, SECTOR),
+                    (0x50AA, 1, 2, 0x620000, 32768),
+                    (0x50AA, 1, 0, OTADATA, 2 * SECTOR),
+                    (0x50AA, 1, 0x41, OWNER, SECTOR),
+                    (0x50AA, 0, 0x10, 0x640000, firmar.MAX_IMAGE),
+                    (0x50AA, 0, 0x11, 0xc40000, firmar.MAX_IMAGE)]
+        if entries != expected:
             raise ValueError("La tabla de particiones no corresponde a Còdol 1.75C.")
 
 
@@ -145,11 +164,12 @@ def backup(device, mac):
 
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
-                                  epilog="Sin --voz ni --eco se conserva la configuración existente.")
+                                  epilog="Sin --voz, --wifi ni --eco se conserva la configuración existente.")
     cli.add_argument("--port", help="Puerto serie. En Mac se detecta un único /dev/cu.usbmodem*.")
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument("--voz", action="store_true", help="Pedir credenciales de Wi-Fi y del puente de voz.")
     mode.add_argument("--eco", action="store_true", help="Borrar la configuración del puente y usar eco local.")
+    mode.add_argument("--wifi", action="store_true", help="Eco local con Wi-Fi para el panel web, sin IA.")
     args = cli.parse_args(argv)
     check_images()
     if "4.9.0" not in tool("version").splitlines():
@@ -159,14 +179,18 @@ def main(argv=None):
     mac = identify(device)
     print(f"Puerto {port} · ESP32-S3 · 32 MB · MAC {mac}")
     print("Comprueba que es una Waveshare ESP32-S3-Touch-AMOLED-1.75C. No desconectes el cable.")
-    print("Se sustituye el firmware. " + ("Se configura la voz." if args.voz else
-          "Se borra la configuración de voz." if args.eco else "Se conserva la configuración de voz."))
+    print("Se instalará el firmware por USB y se iniciará desde la partición de fábrica.")
+    print("La placa aceptará las actualizaciones firmadas con la clave local de este Mac.")
+    print("Se configura la voz y la red." if args.voz else
+          "Se configura la red y se borra el puente de voz." if args.wifi else
+          "Se borran el puente de voz y el Wi-Fi." if args.eco else
+          "Se conservan los ajustes de voz y Wi-Fi.")
     if input("Escribe INSTALAR para continuar: ").strip() != "INSTALAR":
         print("Cancelado sin escribir la flash. Pulsa RESET para salir del cargador.")
         return 1
     config = None
-    if args.voz:
-        config = ask_voice()
+    if args.voz or args.wifi:
+        config = ask_voice(args.wifi)
     elif args.eco:
         config = b"\xff" * SECTOR
     backup(device, mac)
@@ -182,6 +206,15 @@ def main(argv=None):
             cfg.touch(mode=0o600)
             cfg.write_bytes(config)
             files.extend([hex(CONFIG), str(cfg)])
+        # Reset the boot selector so an older OTA app cannot override the USB
+        # installation. Never flash the private key or overwrite NVS/profiles.
+        public = firmar.owner_public()
+        for address, name, data in ((OTADATA, "otadata.bin", b"\xff" * (2 * SECTOR)),
+                                    (OWNER, "owner.bin", public.ljust(SECTOR, b"\xff"))):
+            output = Path(temp) / name
+            output.touch(mode=0o600)
+            output.write_bytes(data)
+            files.extend([hex(address), str(output)])
         print("Escribiendo y verificando el firmware…", flush=True)
         tool(*device, "--after", "hard_reset", "write_flash", *files)
     print("Instalación terminada. La placa se reiniciará.")
@@ -191,5 +224,5 @@ def main(argv=None):
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (OSError, ValueError, EOFError, KeyboardInterrupt, getpass.GetPassWarning) as exc:
+    except (OSError, ValueError, TypeError, ImportError, EOFError, KeyboardInterrupt, getpass.GetPassWarning) as exc:
         sys.exit(f"Instalación detenida. {exc}")

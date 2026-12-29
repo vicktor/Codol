@@ -15,6 +15,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python3 -m pip install 'cryptography>=41'
       - run: sh amoled175/test.sh
   build:
     strategy:
@@ -40,13 +44,16 @@ jobs:
           idf.py -DCODOL_LIFT=${{ matrix.lift }} build
           grep -Fx CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y sdkconfig
           grep -Fx CONFIG_SPIRAM_MODE_OCT=y sdkconfig
+          grep -Fx CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y sdkconfig
           mkdir kit
-          cp build/bootloader/bootloader.bin build/partition_table/partition-table.bin build/codol_175.bin instalar.py Instalar.command kit
+          cp build/bootloader/bootloader.bin build/partition_table/partition-table.bin build/codol_175.bin instalar.py Instalar.command firmar.py Firmar.command kit
           if [[ -f README.md ]]; then cp README.md kit; fi
           echo "CODOL_LIFT=${{ matrix.lift }}" > kit/perfil.txt
           cd kit
           sha256sum bootloader.bin partition-table.bin codol_175.bin > SHA256.txt
-          python3 -B -c 'import instalar; instalar.check_images()'
+          python3 -B -c 'import instalar, firmar; instalar.check_images(); print("OTA", firmar.image_version(firmar.read_kit(firmar.BASE)))'
+          bash -n Instalar.command
+          bash -n Firmar.command
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}

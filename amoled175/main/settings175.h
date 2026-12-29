@@ -8,5 +8,6 @@ typedef struct {
 } settings175_t;
 extern settings175_t settings175;
 extern char auth175[136];
+bool settings175_network(const settings175_t *s);
 bool settings175_valid(const settings175_t *s);
 bool settings175_load(void);

@@ -1,0 +1,606 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="same-origin">
+<meta name="theme-color" content="#0b1421">
+<title>Còdol · Panel local</title>
+<link rel="icon" href="data:,">
+<style>
+:root{
+  color-scheme:dark;--base:#0b1421;--panel:#132237;--line:#2c4159;--ink:#f3f8ff;
+  --soft:#b6cadd;--mint:#77e6ce;--ice:#a5dfff;--warm:#ffcea4;--danger:#ffadad;
+  font:16px/1.48 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  color:var(--ink);background:var(--base)
+}
+*{box-sizing:border-box}
+body,h1,h2,p,form,figure{margin:0}
+body{min-width:280px;background:radial-gradient(ellipse at 18% 29%,#13294177,transparent 58%)}
+[hidden],body:not(.paired) .in,body.paired .out{display:none!important}
+#shell{margin:auto;min-height:100vh;min-height:100svh;max-width:1040px;padding:0 36px;display:flex;flex-direction:column}
+header,footer,.row,.actions,.brand,.signal,.heading,.switch,.setting,button{display:flex;align-items:center}
+header,footer,.row,.switch,.setting{justify-content:space-between}
+header{min-height:92px;gap:12px}
+.brand{font-size:26px;font-weight:750;letter-spacing:-1px;gap:10px}
+.mark{width:30px;height:30px;background:conic-gradient(from 25deg,var(--mint),var(--ice),#a899ff,var(--warm),var(--mint));border-radius:49% 53% 49% 45%;display:grid;place-items:center;transform:rotate(-16deg)}
+.mark:after{content:"";width:20px;height:20px;border-radius:inherit;background:#0d1928}
+.signal,.actions,.heading,.row,.setting,.switch{gap:12px}
+.signal{font-weight:550;font-size:14px;color:var(--soft);gap:8px}
+.signal:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--warm)}
+.online .signal:before{background:var(--mint);box-shadow:0 0 0 4px #77e6ce15}
+header .actions{gap:20px}
+footer{padding:24px 0;gap:16px;color:var(--soft);font-size:13px;border-top:1px solid #26384b}
+footer span{display:inline-flex;align-items:center;gap:8px}
+#clock{font-variant-numeric:tabular-nums}
+main{width:100%;margin:auto 0;display:grid;grid-template-columns:1fr 1.06fr;gap:20px;align-items:center;padding:12px 0 40px}
+main>*{min-width:0}
+.paired main{align-items:stretch}
+h1,h2,.title{font-weight:650;letter-spacing:-.04em;line-height:1.13}
+h1{font-size:clamp(30px,3.8vw,40px)}
+h2,.title{font-size:25px}
+.note,small{color:var(--soft);font-size:14px;font-weight:400}
+.note{font-size:15px}
+.plain{padding:0 4px;min-height:44px;background:transparent;color:var(--ice)}
+button,input,summary{font:inherit;-webkit-tap-highlight-color:transparent}
+button{font-size:15px;font-weight:650;justify-content:center;gap:8px;background:var(--mint);color:#082024;border:0;border-radius:40px;padding:12px 21px;min-height:48px;cursor:pointer;transition:filter .15s,transform .15s,opacity .18s}
+button:hover:enabled{filter:brightness(1.09)}
+button:active:enabled{transform:scale(.97)}
+button:disabled{opacity:.52;cursor:default}
+.alt{background:#243a53;color:var(--ice)}
+.wide{width:100%}
+:focus-visible,.switch input:focus-visible + i{outline:3px solid var(--warm);outline-offset:4px}
+svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;width:22px;height:22px;flex-shrink:0}
+.card{background:var(--panel);border-radius:32px;padding:clamp(22px,3vw,34px);border:1px solid #1f3249}
+#gate{padding:clamp(24px,4vw,46px);margin:8px 0}
+#gate p{margin:14px 0 24px;font-size:16px}
+#gate label{font-size:14px;font-weight:600;color:var(--ice)}
+#pin{appearance:none;display:block;margin:10px 0 18px;font:600 30px/1.5 ui-monospace,Menlo,monospace;letter-spacing:.42em;
+  width:100%;text-align:center;padding:11px 0 11px .42em;background:#0b192a;color:white;border:2px solid #34516e;border-radius:18px}
+#pin:focus{border-color:var(--ice);outline:0}
+#pin::placeholder{color:#59748c}
+#pin:disabled{opacity:.6}
+#gate .error:not(:empty){margin-bottom:15px}
+.error{font-size:14px;color:var(--danger);overflow-wrap:anywhere}
+#left{display:flex;flex-direction:column;gap:18px;justify-content:center}
+figure{display:grid;place-items:center;position:relative;text-align:center;padding:24px 0}
+.orbit{position:relative;width:min(78%,320px);aspect-ratio:1;border-radius:50%;display:grid;place-items:center;
+  isolation:isolate;background:#06101e;box-shadow:0 20px 60px #01081178,inset 0 0 24px #204a67}
+.orbit:before,.orbit:after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none}
+.orbit:before{inset:-2px;z-index:-1;background:conic-gradient(from 35deg,#378fb6,var(--mint),#517ca5,#484b91,var(--warm),#378fb6);filter:blur(7px)}
+.orbit:after{z-index:-1;background:radial-gradient(circle,#172b40 0%,#060f1d 67%,#27475b 97%);box-shadow:inset 0 0 0 2px #c0ffff35}
+.sprite{width:65%;aspect-ratio:1;background:url('/pelusa.png') left center / 400% 100% no-repeat;animation:breathe 3s steps(1) infinite;filter:brightness(var(--light,1));transition:filter .2s}
+@keyframes breathe{0%,100%{background-position:0 50%}16.66%,83.33%{background-position:33.333% 50%}33.33%,66.66%{background-position:66.667% 50%}50%{background-position:100% 50%}}
+figcaption{margin-top:32px}
+figcaption strong{display:block;font-size:22px;letter-spacing:-.5px}
+figcaption small{display:block;margin-top:3px;font-variant-numeric:tabular-nums}
+.paired figure{display:flex;align-items:center;gap:24px;text-align:left;padding:14px 16px}
+.paired .orbit{width:clamp(106px,13vw,144px);flex-shrink:0}
+.paired .sprite{width:72%}
+.paired figcaption{margin:0}
+#settings{display:flex;flex-direction:column;justify-content:center;gap:20px}
+#settings h1{font-size:30px}
+.setting{font-weight:600}
+.setting label{display:flex;gap:10px;align-items:center}
+.setting svg,.setting output{color:var(--accent)}
+.setting output{font-variant-numeric:tabular-nums}
+.level{--accent:var(--ice);margin-bottom:-10px}
+.sun{--accent:var(--warm)}
+input[type=range]{--fill:50%;margin:0;width:100%;height:44px;display:block;cursor:pointer;appearance:none;-webkit-appearance:none;border:0;
+  background:linear-gradient(to right,var(--accent) 0 var(--fill),#324960 var(--fill) 100%) center / 100% 13px no-repeat;border-radius:8px;clip-path:inset(0 -5px)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;background:var(--accent);border:4px solid var(--panel);border-radius:10px;width:18px;height:38px}
+input[type=range]::-moz-range-thumb{background:var(--accent);border:4px solid var(--panel);border-radius:10px;width:10px;height:30px}
+input[type=range]:disabled{opacity:.6;cursor:default}
+input[type=range]:focus-visible{outline-offset:-3px}
+.switch{cursor:pointer;position:relative;font-size:16px;font-weight:600;min-height:52px}
+.switch small{display:block;margin-top:3px;line-height:1.35}
+.switch input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.switch i{width:52px;height:32px;border:2px solid #8da3bc;background:#293e55;border-radius:24px;padding:3px;flex-shrink:0;transition:.2s}
+.switch i:after{content:"";display:block;width:22px;height:22px;border-radius:50%;background:#c9d9e8;transform:scale(.8);transition:transform .2s}
+.switch input:checked + i{background:var(--mint);border-color:var(--mint)}
+.switch input:checked + i:after{background:#0b4544;transform:translateX(20px)}
+.switch input:disabled + i{opacity:.56}
+#settings .actions{margin-top:auto;flex-wrap:wrap}
+#settings .actions button:first-child{flex:1}
+#saved{color:var(--mint);font-size:14px}
+#firmware{flex:1;display:flex;flex-direction:column;justify-content:center;gap:18px}
+.heading svg{color:var(--mint);width:26px;height:26px}
+#firmware .note{font-size:14px}
+#firmware strong{display:block;overflow-wrap:anywhere;font-weight:600}
+#firmware strong + p{margin-top:5px}
+#firmware .actions{flex-wrap:wrap}
+#firmware button:first-child{flex:1}
+#fileBox{padding:16px 0 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#filename{font-size:14px;overflow-wrap:anywhere;flex:1}
+#fileError:empty{display:none}
+progress{width:100%;height:10px;accent-color:var(--mint)}
+#stage{background:#0d1b2b;border-radius:18px;padding:16px}
+#stageTitle{color:var(--mint)}
+#stageTitle.failure{color:var(--danger)}
+details{font-size:14px;color:var(--soft)}
+summary{cursor:pointer;color:var(--ice);padding:10px 0;font-weight:550}
+code{font:500 13px ui-monospace,monospace;color:var(--ink)}
+#notice{padding:16px 20px;margin:0 0 14px;background:#48362e;border-radius:20px;gap:14px;line-height:1.4;color:#ffe1c9;font-size:15px}
+#notice button{min-height:40px;font-size:14px;background:#ffe1c9;color:#432a1a}
+#noticeText{overflow-wrap:anywhere}
+body:not(.paired) #left{justify-content:center}
+@media(min-width:761px){body:not(.paired) main{padding-bottom:66px}}
+@media(max-width:760px){
+  #shell{padding:0 18px;max-width:550px}header{min-height:74px}
+  main{grid-template-columns:minmax(0,1fr);gap:18px;padding:4px 0 24px}
+  .paired #left{display:contents}
+  .paired figure{order:0;padding:4px 8px;gap:22px}
+  .paired .orbit{width:90px}
+  .paired #settings{order:1}
+  #firmware{order:2}
+  .orbit{width:clamp(116px,25svh,200px)}
+  figure{padding:4px}
+  figcaption{margin-top:18px}
+  body:not(.paired) figcaption strong{display:none}
+  #gate{margin:0}
+  #gate p{margin:10px 0 18px;font-size:15px}
+  #pin{font-size:26px;padding-block:9px}
+  .card{border-radius:26px}
+  .brand{font-size:23px}
+  .signal{font-size:13px}
+  header .actions{gap:12px}
+  footer{flex-wrap:wrap;justify-content:center;gap:10px 20px;padding:18px 0}
+  #notice{flex-wrap:wrap}
+}
+@media(max-width:400px){
+  #shell{padding:0 12px}
+  .card,#gate{padding:20px}
+  .mark{display:none}
+  .brand{font-size:21px}
+  #settings h1{font-size:26px}
+  .paired .orbit{width:75px}
+  .paired figure{gap:16px}
+  #settings .actions{gap:6px}
+  .actions button{padding-inline:13px}
+  #exit{padding:0}
+  .signal{font-size:12px}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="shell">
+<header>
+  <div class="brand"><span class="mark" aria-hidden="true"></span>Còdol</div>
+  <div class="actions">
+    <span class="signal" id="link">Conectando…</span>
+    <button type="button" class="plain in" id="exit">Salir</button>
+  </div>
+</header>
+<div id="notice" class="row" role="status" hidden>
+  <span id="noticeText"></span><button type="button" id="retry">Reintentar</button>
+</div>
+<main>
+  <div id="left">
+    <figure>
+      <div class="orbit" aria-hidden="true"><div class="sprite"></div></div>
+      <figcaption><strong id="device">Pelusa</strong><small id="model">AMOLED 1.75C</small></figcaption>
+    </figure>
+    <section class="card in" id="firmware" aria-labelledby="fwTitle">
+      <div class="heading">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 13v5q0 3 3 3h10q3 0 3-3v-5"/></svg>
+        <h2 id="fwTitle">Firmware</h2>
+      </div>
+      <div id="stage" role="status" hidden>
+        <strong id="stageTitle"></strong>
+        <p id="stageText" class="note"></p>
+        <progress id="progress" max="100" aria-label="Envío del firmware" hidden></progress>
+      </div>
+      <div id="choose">
+        <p class="note" id="instructions"></p>
+        <div id="fileBox" hidden>
+          <input type="file" id="file" accept=".codol" hidden>
+          <button type="button" id="pick" class="alt">Elegir archivo</button>
+          <span id="filename">Ningún archivo</span>
+        </div>
+      </div>
+      <div id="fileError" class="error" role="alert"></div>
+      <div class="actions">
+        <button id="send" class="alt wide" type="button">Enviar actualización</button>
+        <button id="cancel" class="alt wide" type="button" hidden>Cancelar actualización</button>
+      </div>
+      <details id="guide">
+        <summary>¿Cómo firmo la actualización?</summary>
+        <p>En el Mac donde instalaste Còdol, descomprime el paquete nuevo. Abre <code>Firmar.command</code>, revisa el origen y escribe <code>FIRMAR</code>. Selecciona aquí el archivo <code>.codol</code> que se guarda junto al firmware. La clave privada se queda en el Mac.</p>
+      </details>
+    </section>
+  </div>
+  <form class="card out" id="gate" autocomplete="off">
+    <h1>Conecta con Còdol</h1>
+    <p class="note" id="how">Introduce el PIN de seis cifras que aparece en la pantalla de Còdol.</p>
+    <label for="pin">PIN de conexión</label>
+    <input id="pin" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" required
+      placeholder="······" autocomplete="one-time-code" spellcheck="false" aria-describedby="how pinError" disabled>
+    <div id="pinError" role="alert" class="error"></div>
+    <button id="pair" class="wide" type="submit" disabled>Conectar
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
+    </button>
+  </form>
+  <form id="settings" class="card in">
+    <h1 tabindex="-1" id="settingsTitle">Ajustes</h1>
+    <div class="level sun">
+      <div class="setting">
+        <label for="brightness"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.3"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42m0-14.14-1.42 1.42m-11.3 11.3-1.42 1.42"/></svg>Brillo</label>
+        <output id="brightnessOut" for="brightness"></output>
+      </div>
+      <input type="range" min="5" max="100" id="brightness">
+    </div>
+    <div class="level">
+      <div class="setting">
+        <label for="volume"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 8.5a5 5 0 0 1 0 7m3-10a9 9 0 0 1 0 13"/></svg>Volumen</label>
+        <output id="volumeOut" for="volume"></output>
+      </div>
+      <input type="range" min="0" max="100" id="volume">
+    </div>
+    <label class="switch">
+      <span>Despertar al levantar<small id="liftHelp">Al inclinarlo con batería, Pelusa aparece 8 segundos con el micro apagado.</small></span>
+      <input id="lift" type="checkbox" role="switch"><i aria-hidden="true"></i>
+    </label>
+    <label class="switch">
+      <span>Gestos de Pelusa<small>Balanceo, sacudida, doble golpe y reposo al dejarlo en la mesa.</small></span>
+      <input id="gestures" type="checkbox" role="switch"><i aria-hidden="true"></i>
+    </label>
+    <small>Boca abajo, el micro siempre se silencia.</small>
+    <div class="actions">
+      <button id="save" type="submit" disabled>Guardar cambios</button>
+      <button id="undo" class="plain" type="button" hidden>Deshacer</button>
+    </div>
+    <div id="saved" role="status" hidden></div>
+  </form>
+</main>
+<footer>
+  <span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0"/><circle cx="12" cy="19" r="0.8"/></svg>Usa una red local de confianza</span>
+  <span id="clock"></span>
+</footer>
+</div>
+<noscript>Activa JavaScript para conectar con el panel de Còdol.</noscript>
+<script>
+'use strict';
+(() => {
+  const $ = id => document.getElementById(id);
+  const text = (id, value) => { if ($(id).textContent !== value) $(id).textContent = value; };
+  const names = ['brightness','volume','lift','gestures'];
+  const maxBytes = 6291520;
+  let state, token = '', busy = '', connected = false, dirty = false;
+  let file = null, transfer = null, serial = 0, deadline = 0, timer, failures = 0;
+
+  // The PIN and token never become URL parameters or persistent browser state.
+  function failure(code, reason) {
+    const message = typeof reason === 'string' && reason ? reason :
+      code === 401 ? 'Vuelve a conectar con tu PIN.' :
+      code === 413 ? 'El archivo supera el tamaño permitido.' :
+      code === 429 ? 'Demasiados intentos. Vuelve a abrir el panel.' :
+      code === 422 ? 'No se ha podido validar la actualización.' :
+      code ? 'Còdol ha rechazado la petición.' : 'Se perdió la conexión con Còdol.';
+    return Object.assign(new Error(message), {code});
+  }
+  async function request(path, method='GET', key='', data) {
+    const headers = {};
+    if (key) headers['X-Codol'] = key;
+    if (data) headers['Content-Type'] = 'application/json';
+    const control = new AbortController();
+    const timeout = setTimeout(() => control.abort(), 6500);
+    try {
+      const r = await fetch('/api/' + path, { method, headers, body:data && JSON.stringify(data),
+        redirect:'error', credentials:'omit', cache:'no-store', signal:control.signal });
+      if (r.ok && path === 'demo') return await r.blob();
+      const json = await r.json().catch(() => null);
+      if (!r.ok || !json) throw failure(r.status, json?.error);
+      return json;
+    } catch (e) {
+      if (e.code && e.name === 'Error') throw e;
+      throw failure(0);
+    } finally { clearTimeout(timeout); }
+  }
+  function forget(message='') {
+    token = '';
+    dirty = false;
+    select(null);
+    $('pin').value = '';
+    $('saved').hidden = true;
+    document.body.classList.remove('paired');
+    document.documentElement.style.removeProperty('--light');
+    text('pinError',message);
+  }
+  function report(e, target) {
+    if (e.code === 401 || e.code === 429 || (e.code === 403 && token)) forget(e.message);
+    else if (e.code === 0 && target === 'pinError') text('pinError','Vuelve a abrir el panel en Còdol y usa el nuevo PIN.');
+    else if (target === 'saved') result(e.message,true);
+    else text(target,e.message);
+  }
+  function result(message, bad=false) {
+    text('saved',message);
+    $('saved').style.color = bad ? 'var(--danger)' : '';
+    $('saved').hidden = !message;
+  }
+  function settings() {
+    return {brightness:Number($('brightness').value),volume:Number($('volume').value),
+      lift:$('lift').checked,gestures:$('gestures').checked};
+  }
+  function levels() {
+    for (const id of ['brightness','volume']) {
+      const el = $(id);
+      const n = Number(el.value);
+      el.style.setProperty('--fill', 100 * (n - Number(el.min)) / (100 - Number(el.min)) + '%');
+      text(id+'Out', n + ' %');
+      el.setAttribute('aria-valuetext', n + ' por ciento');
+    }
+    document.documentElement.style.setProperty('--light', String(0.47 + Number($('brightness').value)*0.008));
+  }
+  function reset() {
+    for (const id of names) {
+      if ($(id).type === 'range') $(id).value = state[id];
+      else $(id).checked = state[id];
+    }
+    dirty = false;
+    levels();
+  }
+  function select(chosen) {
+    file = null;
+    $('file').value = '';
+    text('fileError','');
+    if (chosen) {
+      if (!/\.codol$/i.test(chosen.name)) text('fileError','Elige la actualización firmada con extensión .codol.');
+      else if (chosen.size <= 64 || chosen.size > maxBytes) text('fileError','Revisa el tamaño del archivo. Se admiten hasta 6 MiB de firmware más la firma.');
+      else file = chosen;
+    }
+    text('filename',file ? file.name : 'Ningún archivo');
+  }
+  function stage() {
+    const s = state;
+    const mode = busy === 'upload' ? 'upload' : s.stage;
+    const pending = mode === 'pending';
+    const sending = mode === 'upload';
+    const fixed = pending || sending || mode === 'reboot';
+    const next = s.next ? ' · ' + s.next : '';
+    let title = '', detail = '';
+    if (pending) {
+      title = 'Confirma la instalación' + next;
+      detail = s.sim ? 'En la app de Còdol, pulsa «Confirmar con BOOT» o «Simular fallo» para probar la recuperación.' :
+        'Pulsa brevemente BOOT en Còdol para instalar. Toca la pantalla para cancelar. Mantén conectado el USB.';
+    } else if (sending) {
+      title = 'Enviando y verificando';
+      detail = s.sim ? 'Còdol comprobará la firma de prueba.' : 'Deja esta página abierta y mantén conectado el USB.';
+    } else if (mode === 'reboot') {
+      title = 'Reiniciando Còdol';
+      detail = s.sim ? 'El simulador comprueba el arranque.' : 'Mantén conectado el USB. Cuando arranque, abre el panel y verifica la versión.';
+    } else if (mode === 'done') {
+      title = s.sim ? 'Simulación completada' : 'Actualización instalada';
+      detail = 'Versión activa · ' + s.version;
+    } else if (mode === 'error') {
+      title = 'Actualización interrumpida';
+      detail = s.error || 'Comprueba la versión activa antes de volver a intentarlo.';
+    }
+    $('stage').hidden = !title;
+    $('stageTitle').classList.toggle('failure', mode === 'error');
+    text('stageTitle',title);
+    text('stageText',detail);
+    $('progress').hidden = !sending;
+    $('choose').hidden = fixed;
+    $('fileBox').hidden = s.sim;
+    $('guide').hidden = s.sim || fixed;
+    $('send').hidden = fixed;
+    $('cancel').hidden = !pending && !(sending && transfer);
+    $('cancel').disabled = !!busy && !transfer;
+    $('cancel').parentElement.hidden = fixed && $('cancel').hidden;
+    text('instructions',dirty ? 'Guarda o deshaz los cambios antes de actualizar.' : s.sim ? 'Ensaya una actualización firmada en el Mac. Esta prueba se realiza únicamente en el simulador.' :
+      'Usa el archivo .codol firmado para tu 1.75C. Tendrás que confirmar en la placa.');
+    text('send',s.sim ? 'Probar actualización' : 'Enviar actualización');
+    return fixed;
+  }
+  function render() {
+    const s = state;
+    const ended = s && (s.locked || !s.usb || s.seconds <= 0);
+    const ready = connected && !ended;
+    const disabled = !ready || !!busy;
+    document.body.classList.toggle('online',ready);
+    text('link',!s && !failures ? 'Conectando…' : !connected ? 'Sin conexión' : !s.usb ? 'Batería' :
+      s.locked ? 'Bloqueado' : ended ? 'Sesión caducada' : s.sim ? 'Mac · USB simulado' : 'USB conectado');
+    text('device',s?.sim ? 'Simulador de Mac' : 'Còdol 1.75C');
+    text('model',s ? 'Firmware · ' + s.version : 'AMOLED 1.75C');
+    text('how',s?.sim ? 'Introduce el PIN de seis cifras que aparece en la app de Còdol del Mac.' :
+      'Introduce el PIN de seis cifras que aparece en la pantalla de Còdol.');
+    let note = '';
+    if (failures) note = s?.stage === 'reboot' || s?.stage === 'pending' ?
+      'Abre el panel de nuevo en Còdol para comprobar qué versión ha arrancado.' :
+      'No se puede contactar con Còdol. Comprueba el USB y vuelve a abrir el panel local.';
+    else if (s?.locked) note = 'Se han agotado los intentos. Vuelve a abrir el panel para obtener otro PIN.';
+    else if (s && !s.usb) note = 'El panel se apaga en batería. Conecta el USB y vuelve a abrir el panel.';
+    else if (ended) note = 'La sesión ha caducado. Vuelve a abrir el panel para obtener otro PIN.';
+    $('notice').hidden = !note;
+    text('noticeText',note);
+    $('pin').disabled = disabled;
+    $('pair').disabled = disabled || !/^[0-9]{6}$/.test($('pin').value);
+    if (!token || !s) return;
+    const fixed = stage();
+    for (const id of names) $(id).disabled = disabled || fixed || (id==='lift' && s.canLift===false);
+    text('liftHelp',s.canLift === false ? 'Esta versión solo permite despertar por toque.' :
+      'Al inclinarlo con batería, Pelusa aparece 8 segundos con el micro apagado.');
+    $('save').disabled = disabled || fixed || !dirty;
+    $('undo').hidden = !dirty;
+    $('undo').disabled = disabled || fixed;
+    $('pick').disabled = disabled;
+    $('send').disabled = disabled || dirty || (!s.sim && !file);
+    $('exit').disabled = !!busy || s.stage === 'reboot';
+    if (!connected) $('cancel').disabled = true;
+  }
+  function clock() {
+    const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+    const format = n => String(n).padStart(2,'0');
+    text('clock',!connected || !left ? '' : 'Sesión · ' + format(Math.floor(left/60)) + ':' + format(left%60));
+    if (connected && state.seconds && !left && !busy) {
+      state.seconds = 0;
+      forget();
+      render();
+    }
+  }
+  function later(ms) {
+    clearTimeout(timer);
+    if (!document.hidden) timer = setTimeout(refresh,ms);
+  }
+  async function refresh() {
+    if (busy) return;
+    const current = ++serial;
+    clearTimeout(timer);
+    try {
+      const s = await request('status');
+      if (current !== serial) return;
+      if (typeof s.usb !== 'boolean' || !Number.isFinite(s.seconds) || typeof s.stage !== 'string') throw failure(0);
+      if (token && (!s.usb || s.locked || s.seconds <= 0 || s.sim !== state.sim)) forget();
+      state = s;
+      connected = true;
+      failures = 0;
+      deadline = Date.now() + s.seconds * 1000;
+      if (token && !dirty) reset();
+      if (token && s.canLift === false) $('lift').checked = false;
+    } catch (_) {
+      if (current !== serial) return;
+      connected = false;
+      if (++failures >= 3) forget();
+    }
+    render();
+    clock();
+    if (failures >= 3 || (state && !state.seconds)) return;
+    later(['pending','reboot','upload'].includes(state?.stage) ? 1100 : 5000);
+  }
+  function begin(action) {
+    busy = action;
+    ++serial;
+    clearTimeout(timer);
+    render();
+  }
+  function end() {
+    busy = '';
+    render();
+    refresh();
+  }
+  $('pin').oninput = () => {
+    $('pin').value = $('pin').value.replace(/[^0-9]/g,'').slice(0,6);
+    text('pinError','');
+    render();
+  };
+  $('gate').onsubmit = async event => {
+    event.preventDefault();
+    if ($('pair').disabled || busy) return;
+    const pin = $('pin').value;
+    $('pin').value = '';
+    text('pinError','');
+    begin('pair');
+    try {
+      const paired = await request('pair','POST',pin);
+      if (typeof paired.token !== 'string' || !paired.token) throw failure(0);
+      token = paired.token;
+      reset();
+      document.body.classList.add('paired');
+      $('settingsTitle').focus({preventScroll:true});
+    } catch (e) { report(e,'pinError'); }
+    finally { end(); if (!token) $('pin').focus(); }
+  };
+  $('settings').oninput = () => {
+    const values = settings();
+    dirty = names.some(id => values[id] !== state[id]);
+    levels();
+    result('');
+    render();
+  };
+  $('undo').onclick = () => { reset(); result(''); render(); };
+  $('settings').onsubmit = async event => {
+    event.preventDefault();
+    if ($('save').disabled || busy) return;
+    const values = settings();
+    begin('save');
+    try {
+      await request('settings','POST',token,values);
+      Object.assign(state,values);
+      dirty = false;
+      result(state.sim ? 'Ajustes aplicados al simulador.' : 'Ajustes guardados en Còdol.');
+    } catch (e) { report(e,'saved'); }
+    finally { end(); }
+  };
+  function upload(blob) {
+    return new Promise((resolve,reject) => {
+      const xhr = transfer = new XMLHttpRequest();
+      xhr.open('POST','/api/update');
+      xhr.setRequestHeader('Content-Type','application/octet-stream');
+      xhr.setRequestHeader('X-Codol',token);
+      xhr.timeout = 180000;
+      xhr.responseType = 'json';
+      xhr.upload.onprogress = e => {
+        if (e.lengthComputable && e.total) $('progress').value = Math.floor(100*e.loaded/e.total);
+      };
+      xhr.upload.onload = () => $('progress').removeAttribute('value');
+      xhr.onload = () => xhr.status === 200 && xhr.response?.ok ? resolve() : reject(failure(xhr.status,xhr.response?.error));
+      xhr.onerror = xhr.ontimeout = () => reject(failure(0));
+      xhr.onabort = () => reject(failure(-1,'Envío interrumpido.'));
+      xhr.send(blob);
+      render();
+    });
+  }
+  $('pick').onclick = () => $('file').click();
+  $('file').onchange = () => { select($('file').files[0]); render(); };
+  $('send').onclick = async () => {
+    if ($('send').disabled || busy || !token) return;
+    text('fileError','');
+    $('progress').value = 0;
+    begin('upload');
+    try {
+      const packet = state.sim ? await request('demo','GET',token) : file;
+      if (!packet || packet.size <= 64 || packet.size > maxBytes) throw failure(413);
+      await upload(packet);
+      select(null);
+      state.stage = 'pending';
+    } catch (e) {
+      if (e.code === -1) {
+        try {
+          await request('cancel','POST',token);
+          state.stage = 'idle';
+          select(null);
+          text('fileError','Actualización cancelada.');
+        } catch (err) { report(err,'fileError'); }
+      } else report(e,'fileError');
+    } finally { transfer = null; end(); }
+  };
+  $('cancel').onclick = async () => {
+    if (transfer) { transfer.abort(); return; }
+    if (!token || busy) return;
+    begin('cancel');
+    try {
+      await request('cancel','POST',token);
+      state.stage = 'idle';
+      select(null);
+      text('fileError','Actualización cancelada.');
+    } catch (e) { report(e,'fileError'); }
+    finally { end(); }
+  };
+  $('exit').onclick = async () => {
+    if (busy || !token) return;
+    begin('logout');
+    try {
+      await request('logout','POST',token);
+      forget('Sesión cerrada.');
+    } catch (_) { forget('Cierra el panel en Còdol para finalizar la sesión.'); }
+    finally { end(); }
+  };
+  $('retry').onclick = refresh;
+  document.addEventListener('visibilitychange',() => {
+    if (document.hidden) clearTimeout(timer);
+    else { clock(); refresh(); }
+  });
+  window.addEventListener('pagehide',() => {
+    clearTimeout(timer);
+    ++serial;
+    transfer?.abort();
+    forget();
+  });
+  window.addEventListener('pageshow',e => { if (e.persisted) refresh(); });
+  setInterval(clock,1000);
+  refresh();
+})();
+</script>
+</body>
+</html>

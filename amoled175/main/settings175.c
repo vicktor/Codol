@@ -13,13 +13,15 @@ _Static_assert(sizeof(settings175_t)==430,"Incorrect provisioning format");
 settings175_t settings175;
 char auth175[136];
 
-bool settings175_valid(const settings175_t *s) {
+bool settings175_network(const settings175_t *s) {
     if(!s || memcmp(s->magic,"CODOL175",8)) return false;
     uint32_t crc=0;
     for(int i=0;i<4;i++) crc|=(uint32_t)s->crc[i]<<(8*i);
     if(esp_rom_crc32_le(0,(const uint8_t *)s,offsetof(settings175_t,crc))!=crc) return false;
-    if(s->ssid[32] || !s->ssid[0] || s->password[63] || strlen(s->password)<8 ||
-       s->url[191] || s->token[128] || strlen(s->token)<32 || !strncmp(s->token,"sk-",3))
+    return !s->ssid[32] && s->ssid[0] && !s->password[63] && strlen(s->password)>=8;
+}
+bool settings175_valid(const settings175_t *s) {
+    if(!settings175_network(s) || s->url[191] || s->token[128] || strlen(s->token)<32 || !strncmp(s->token,"sk-",3))
         return false;
     if(strspn(s->token,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._~-")
        !=strlen(s->token)) return false;
@@ -34,8 +36,14 @@ bool settings175_valid(const settings175_t *s) {
 bool settings175_load(void) {
     const esp_partition_t *part=esp_partition_find_first(ESP_PARTITION_TYPE_DATA,0x40,"settings");
     if(!part || esp_partition_read(part,0,&settings175,sizeof settings175)!=ESP_OK ||
-       !settings175_valid(&settings175)) {
+       !settings175_network(&settings175)) {
         memset(&settings175,0,sizeof settings175);
+        return false;
+    }
+    if(!settings175_valid(&settings175)) {
+        /* Echo mode can provision Wi-Fi without enabling any relay. */
+        memset(settings175.url,0,sizeof settings175.url);
+        memset(settings175.token,0,sizeof settings175.token);
         return false;
     }
     memcpy(auth175,"Bearer ",7);

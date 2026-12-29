@@ -38,6 +38,13 @@ int main(void) {
     memcpy(s.magic,"CODOL175",8);
     seal(&s);
     assert(settings175_valid(&s));
+    settings175_t local=s;
+    local.url[0]=local.token[0]=0;
+    seal(&local);
+    assert(settings175_network(&local) && !settings175_valid(&local));
+    local.ssid[0]=0;
+    seal(&local);
+    assert(!settings175_network(&local));
     s.ssid[1]='i';
     assert(!settings175_valid(&s));
     strcpy(s.url,"http://example.org/voice");
