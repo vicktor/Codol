@@ -12,7 +12,9 @@
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "audio175.h"
+#include "controls175.h"
 #include "frame_stats.h"
+#include "gallery175.h"
 #include "kws.h"
 #include "letters.h"
 #include "modes175.h"
@@ -31,14 +33,15 @@ static uint8_t blob[CODOL_KWS_MAX_BLOB];
 static int16_t block[FRAME], *utterance, *answer;
 static bool online,training;
 static uint32_t now(void) { return (uint32_t)(esp_timer_get_time()/1000); }
-typedef struct { enum codol_mood mood; int takes; unsigned energy; bool active; } view_t;
+typedef struct { enum codol_mood mood; int takes; unsigned energy; bool active; unsigned pose; uint32_t pose_since; } view_t;
 static QueueHandle_t views;
 static TaskHandle_t owner;
 static enum codol_mood mood;
-static uint32_t since;
+static uint32_t since,pose_since;
+static unsigned pose;
 
 static void publish(void) {
-    view_t v={mood,codol_kws_count(),vad.energy,vad.active && !vad.quiet};
+    view_t v={mood,codol_kws_count(),vad.energy,vad.active && !vad.quiet,pose,pose_since};
     xQueueOverwrite(views,&v);
 }
 
@@ -54,10 +57,21 @@ static void animate(void *unused) {
         unsigned level=v.mood==SPEAKING ? audio175_volume() : v.energy;
         int64_t begin=esp_timer_get_time();
         unsigned mouth=v.mood==SPEAKING?codol_audio_mouth():0;
-        enum face_damage damage=frame_render_with_mouth(&stats,pixels,v.mood,begin,level,v.takes,mouth);
-        const char *labels[MOODS]={"",v.takes==3?"TU FRASE":"HOLA CODOL",
-            online?"ESCUCHO  IA":"ESCUCHO  ECO","CONSULTA IA",online?"VOZ IA":"ECO LOCAL","TU FRASE","OTRA VEZ"};
-        letters(pixels,labels[v.mood],407,3,18,0xcefc);
+        enum face_damage damage=FACE_FULL;
+        if(v.mood==READY && v.pose) {
+            gallery175_draw(pixels,v.pose,now()-v.pose_since);
+            stats=(frame_stats_t){.mood=READY,.started=begin,.origin=begin};
+        } else if(v.mood==READY && frame_continues(&stats,READY,begin) &&
+                  stats.origin && begin-stats.origin>=10000000) {
+            /* Avoid permanent lettering on the AMOLED during long USB sessions. */
+            stats.started=begin;
+            face_draw_gesture(pixels,PELUSA_RESPIRAR,(uint32_t)((begin-stats.origin)/1000));
+        } else {
+            damage=frame_render_with_mouth(&stats,pixels,v.mood,begin,level,v.takes,mouth);
+            const char *labels[MOODS]={"",v.takes==3?"TU FRASE":"HOLA CODOL",
+                online?"ESCUCHO  IA":"ESCUCHO  ECO","CONSULTA IA",online?"VOZ IA":"ECO LOCAL","TU FRASE","OTRA VEZ"};
+            letters(pixels,labels[v.mood],407,3,18,0xcefc);
+        }
         int64_t drawn=esp_timer_get_time();
         ESP_ERROR_CHECK(panel175_draw(pixels,damage));
         frame_sample(&stats,begin,drawn,esp_timer_get_time());
@@ -97,9 +111,13 @@ static void standby(void) {
     }
     ESP_ERROR_CHECK(panel175_sleep());
     /* Never wake a second time on the same finger. */
+    unsigned failures=0;
     for(;;) {
         bool finger=false;
-        if(panel175_touch(&finger)==ESP_OK && !finger && gpio_get_level(PANEL175_INT)) break;
+        if(panel175_touch(&finger)==ESP_OK) failures=0;
+        else failures++;
+        if(!finger && !failures && gpio_get_level(PANEL175_INT)) break;
+        if(failures>=8) esp_restart();
         if(usb_present()) esp_restart();
         vTaskDelay(pdMS_TO_TICKS(60));
     }
@@ -107,6 +125,7 @@ static void standby(void) {
 }
 static void change(enum codol_mood next) {
     vad_reset(&vad);
+    pose=0;
     mood=next;
     since=now();
     publish();
@@ -175,9 +194,14 @@ static void wake_word(size_t n) {
     if(hit && usb_present()) prompt(LISTENING);
 }
 
-static void control(unsigned duration,bool usb) {
+static void control(enum key175 key) {
     memset(utterance,0,ASK*sizeof *utterance);
-    if(usb && duration>=6500) {
+    if(key==NEXT_POSE) {
+        pose=pose%GALLERY175+1;
+        pose_since=now();
+        vad_reset(&vad);
+        publish();
+    } else if(key==CLEAR_PROFILE) {
         training=false;
         esp_err_t err=nvs_erase_key(nv,"wake");
         if((err!=ESP_OK && err!=ESP_ERR_NVS_NOT_FOUND) || nvs_commit(nv)!=ESP_OK) {
@@ -187,7 +211,7 @@ static void control(unsigned duration,bool usb) {
         }
         codol_kws_clear();
         change(READY);
-    } else if(usb && duration>=1800) {
+    } else if(key==ENROLL) {
         training=true;
         codol_kws_clear();
         prompt(LEARNING);
@@ -196,10 +220,10 @@ static void control(unsigned duration,bool usb) {
 }
 
 static void run(bool usb,bool woke) {
-    uint32_t down=0,checked=now();
-    bool held=false,ignore=woke;
+    uint32_t checked=now();
     if(woke) prompt(LISTENING);
     else change(READY);
+    controls175_t controls={.ignore=woke,.last_active=now()};
     for(;;) {
         uint32_t t=now();
         if(t-checked>=180) {
@@ -220,20 +244,12 @@ static void run(bool usb,bool woke) {
         ESP_ERROR_CHECK(err);
         bool touch=false;
         if(panel175_touch(&touch)!=ESP_OK) touch=false;
-        bool active=touch || !gpio_get_level(KEY);
-        t=now();
-        if(ignore) {
-            if(!active) ignore=false;
-            active=false;
-        }
-        if(active&&!held) down=t;
-        if(!active&&held) {
-            held=false;
-            if(t-down>=15) control(t-down,usb_present());
-            continue;
-        }
-        held=active;
-        if(held) { vad_reset(&vad); continue; }
+        if(pose && now()-pose_since>=6000) pose=0;
+        bool boot=!gpio_get_level(KEY);
+        if(controls.held && !touch && !boot) usb=usb_present();
+        enum key175 key=controls175_feed(&controls,now(),touch,boot,usb,mood==READY);
+        if(key==HOLDING) { vad_reset(&vad); continue; }
+        if(key!=NO_KEY) { control(key); continue; }
         if(mood==FAILURE) continue;
         bool question=mood==LISTENING;
         if(!question && mood!=LEARNING && !mode175_wake_mic(mood,usb)) continue;

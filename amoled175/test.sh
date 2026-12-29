@@ -11,4 +11,6 @@ done
 cc -std=c11 -O2 -Wall -Wextra -Werror -DCODOL_KWS_EMBEDDED -I main -I "$core" \
    tests/test_modes.c main/settings175.c main/wake175.c "$core/kws.c" -o "$tmp/modes" -lm -lz
 "$tmp/modes"
+cc -std=c11 -O2 -Wall -Wextra -Werror -I main -I "$core" tests/test_controls.c "$core/face.c" -lm -o "$tmp/controls"
+"$tmp/controls"
 python3 -B tests/test_instalar.py -v

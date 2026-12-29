@@ -32,7 +32,7 @@ def extract(folder, exam, tmp):
         data = path.read_bytes()
         label = int(path.name[0])
         feature = np.zeros(256, np.int8)
-        out = func(data, len(data)//2, feature.ctypes.data)
+        out = func(data, len(data)//2, None if exam else feature.ctypes.data)
         if exam:
             cm[label, out] += 1
         elif out:
@@ -48,6 +48,16 @@ def extract(folder, exam, tmp):
         raise ValueError("Se necesita el corpus de entrenamiento")
     print("Segmentos válidos de entrenamiento", np.bincount(y))
     return np.array(X, np.float32)/30, np.eye(3, dtype=np.float32)[y]
+
+
+def checked_dot(x, w):
+    # Some BLAS implementations on Apple Silicon raise floating-point flags
+    # even with finite results. Check the actual output of every product.
+    with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+        result = x @ w
+    if not np.all(np.isfinite(result)):
+        raise ArithmeticError("Producto no finito en el entrenamiento")
+    return result
 
 
 def train(X, Y):
@@ -66,13 +76,13 @@ def train(X, Y):
             x = X[i].copy()
             x += rng.normal(0, .13, x.shape).astype(np.float32)
             x *= (rng.random(x.shape) >= .12).astype(np.float32)/.88
-            h = np.tanh(x @ w + b)
+            h = np.tanh(checked_dot(x, w) + b)
             mask = (rng.random(h.shape) >= .25).astype(np.float32)/.75
-            a = (h * mask) @ v + c
+            a = checked_dot(h * mask, v) + c
             p = np.exp(a - a.max(axis=1, keepdims=True))
             d = (p / p.sum(axis=1, keepdims=True) - Y[i])/len(i)
-            dh = (d @ v.T) * mask * (1-h*h)
-            grad = [x.T @ dh, dh.sum(axis=0), (h*mask).T @ d, d.sum(axis=0)]
+            dh = checked_dot(d, v.T) * mask * (1-h*h)
+            grad = [checked_dot(x.T, dh), dh.sum(axis=0), checked_dot((h*mask).T, d), d.sum(axis=0)]
             step += 1
             lr = .003*(1-.85*epoch/90)*np.sqrt(1-.999**step)/(1-.9**step)
             for k, g in enumerate(grad):

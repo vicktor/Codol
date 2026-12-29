@@ -217,7 +217,7 @@ footer { padding: 16px 1%; border-top: 1px solid var(--line); gap: 8px }
         </figure>
     </section>
     <aside class="details">
-        <p><strong>La AMOLED es una simulación visual.</strong> El firmware de Còdol aún no admite la Waveshare ESP32-S3-Touch-AMOLED-1.75C (ref. 33691).</p>
+        <p><strong>La AMOLED es una simulación visual.</strong> La <a href="https://github.com/vicktor/Codol/tree/main/amoled175">versión para la 1.75C</a> usa el mismo escalado. El brillo y el color reales dependen del panel.</p>
         <p>Para el diámetro visible usamos el círculo interior del <a href="https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-1.75C#dimensions" target="_blank" rel="noopener noreferrer">plano de Waveshare</a>. Las 1,75″ son la medida comercial. La carcasa mide 55 mm de diámetro y 15,05 mm de grosor.</p>
         <label><input id="outline" type="checkbox">Mostrar el contorno de la carcasa de la AMOLED</label>
     </aside>
@@ -257,9 +257,16 @@ function source(i) {
 }
 function draw(image) {
     a2.drawImage(image, 0, 0);
-    // Vista aproximada. La 1.75C aún no tiene controlador en Còdol.
-    amoled.imageSmoothingQuality = 'high';
-    amoled.drawImage(image, 0, 0, 466, 466);
+    // Misma asignación de píxeles que scale175_map, sin interpolación.
+    const source175 = i => Math.floor((2 * i + 1) * 240 / 466);
+    strip.width = 466;
+    for (let x = 0; x < 466; x++) {
+        columns.drawImage(image, source175(x), 0, 1, 480, x, 0, 1, 480);
+    }
+    for (let y = 0; y < 466; y++) {
+        amoled.drawImage(strip, 0, source175(y), 466, 1, 0, y, 466, 1);
+    }
+    strip.width = 360;
     for (let x = 0; x < 360; x++) {
         columns.drawImage(image, source(x), 0, 1, 480, x, 0, 1, 480);
     }

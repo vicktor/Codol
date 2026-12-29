@@ -7,7 +7,8 @@ Prototipo de asistente de voz con ESP32-S3, pantalla circular táctil y un perfi
 | Para qué | Primer paso |
 |---|---|
 | Probar en Mac, sin placa | [Simulador de macOS](prototipo/mac/). Desde la raíz, ejecuta `./prototipo/mac/Abrir.command`. Haz clic en la cara, prueba tu voz o ensaya «Hola, Còdol». |
-| Probar en una unidad montada | [Waveshare 1.85C-BOX Rev 2.0](prototipo/README.md). Comprueba la versión y usa su firmware específico. [Compara la BOX, la AMOLED 1,75″ y la A2](prototipo/Comparar.html) en una copia local. |
+| Probar en la **AMOLED 1.75C** | [Instalador para Mac y guía de la 1.75C](amoled175/). Con batería, toca para hablar. Por USB, Pelusa permanece visible y escucha «Hola Còdol» o «Còdol». Pendiente de validación física. |
+| Probar en la BOX | [Waveshare 1.85C-BOX Rev 2.0](prototipo/README.md). Comprueba la versión y usa su firmware específico. [Compara la BOX, la AMOLED 1,75″ y la A2](prototipo/Comparar.html) en una copia local. |
 | Revisar la placa propia | [Arquitectura de la A2](A2/ARQUITECTURA.md) y [colocación para JLCPCB](A2/JLCPCB/Codol_A2_JLCPCB_Placement_Review.pdf). |
 
 El simulador comparte con el ESP32 el dibujo y la detección de actividad vocal. Para reconocer la frase permite utilizar el comparador de la placa o un modelo neuronal exclusivo del Mac. El audio se procesa en el Mac de forma predeterminada. El [servidor de IA](relay/README.md) es opcional. Para probar una conversación, [Con_IA.command](prototipo/mac/Con_IA.command) arranca la app y el servidor juntos y solicita la clave solo para la sesión. Para descargar el proyecto completo, usa el [ZIP de la rama principal](https://github.com/vicktor/Codol/archive/refs/heads/main.zip).
@@ -22,7 +23,7 @@ En la [prueba con sonido](firmware/graficos/Pelusa-voz.mp4), Pelusa mueve la boc
 
 Para ensayar mensajes con cada gesto, abre [Pelusa-visor.html](firmware/graficos/pelusa/Pelusa-visor.html) desde la copia local del proyecto. Conserva la estructura de carpetas. Desmarca **Usar texto del gesto** para probar el espacio sin rótulo inferior. **Ver halo fijo** añade el borde de una captura del firmware. La [guía del motor gráfico](firmware/README.md#pelusa-v2) explica los estados y las actualizaciones parciales.
 
-El firmware de la A2 y la BOX ahora busca **30 fps con voz y 10 fps en las pausas**. El objetivo está pendiente de [medición en placa](firmware/README.md#medir-la-fluidez-en-el-esp32-s3). La [comparación de consumo de la A2](A2/autonomia/HALO.md) evalúa por separado la diferencia respecto a la versión anterior y el objetivo de 72 horas.
+El firmware de la 1.75C, la A2 y la BOX busca **30 fps con voz y 10 fps en las pausas**. El objetivo está pendiente de [medición en placa](firmware/README.md#medir-la-fluidez-en-el-esp32-s3). La [comparación de consumo de la A2](A2/autonomia/HALO.md) evalúa por separado la diferencia respecto a la versión anterior y el objetivo de 72 horas.
 
 ### Prueba de activación en el Mac
 
