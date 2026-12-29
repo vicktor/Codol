@@ -354,7 +354,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             box.controlSize = .large; page.addSubview(box)
         }
         caption("La activación se procesa en el Mac.\nSolo se envía la voz si lo confirmas.",y:53)
-        label(NSTextField(labelWithString:"BAUBER    /    SIMULADOR MAC  1.2.3"),NSRect(x:485,y:14,width:300,height:22),
+        label(NSTextField(labelWithString:"BAUBER    /    SIMULADOR MAC  1.2.4"),NSRect(x:485,y:14,width:300,height:22),
               11,.semibold,0x92abc5,.left)
         update(1,"Hola, soy Còdol","Prueba la demo o enséñame tu frase de activación.")
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in self?.tick() }

@@ -1,4 +1,4 @@
-#include "face.h"
+#include "frame_stats.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -27,7 +27,35 @@ static stats_t render(enum codol_mood mood, uint32_t ms, unsigned energy,
     return result;
 }
 
+static void test_frames(void) {
+    frame_stats_t stats={0};
+    const int centre=R*SIDE+R;
+    int64_t t=5000000000LL;
+    frame_render(&stats,pixels,LISTENING,t,0,0);
+    assert(!frame_sample(&stats,t,t+10000,t+18000));
+    pixels[centre]=0xbabe;
+    for(int i=1;i<=34;i++) {
+        t+=60000;
+        frame_render(&stats,pixels,LISTENING,t,i==1?100:0,0);
+        if(i==1) assert(stats.level>70 && stats.level<100);
+        assert(pixels[centre]==0xbabe);
+        unsigned fps10=frame_sample(&stats,t,t+10000,t+18000);
+        if(i==1) assert(stats.render==10000 && stats.submit==8000 && stats.peak==18000);
+        assert(fps10==(i<34?0:167));
+    }
+    assert(!stats.count && !stats.level);
+    t+=60000;
+    frame_render(&stats,pixels,SPEAKING,t,200,0);
+    assert(!pixels[centre] && stats.level==100 && !stats.window);
+    assert(!frame_sample(&stats,t,t+10000,t+18000));
+    frame_render(&stats,pixels,SPEAKING,t+2000000,0,0);
+    assert(!stats.window && !stats.level);
+    assert(frame_interval(LISTENING,30)==60 && frame_interval(LEARNING,45)==90);
+    assert(frame_interval(READY,30)==100);
+}
+
 int main(void) {
+    test_frames();
     static const enum codol_mood modes[] = {LISTENING, SPEAKING, LEARNING};
     enum { COUNT = sizeof modes/sizeof modes[0] };
     static uint16_t snapshots[COUNT][N];

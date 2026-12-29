@@ -13,7 +13,7 @@
 #include "nvs_flash.h"
 #include "audio.h"
 #include "box.h"
-#include "face.h"
+#include "frame_stats.h"
 #include "kws.h"
 #include "vad.h"
 #include "voice.h"
@@ -38,20 +38,25 @@ static void publish(void) {
     xQueueOverwrite(views,&v);
 }
 static void animate(void *unused) {
+    (void)unused;
     uint16_t *pixels=heap_caps_malloc(480*480*2,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     ESP_ERROR_CHECK(pixels?ESP_OK:ESP_ERR_NO_MEM);
+    frame_stats_t stats={0};
     view_t v;
     for(;;) {
         xQueuePeek(views,&v,portMAX_DELAY);
         TickType_t start=xTaskGetTickCount();
         unsigned level=v.mood==SPEAKING ? box_volume() : v.energy;
-        face_draw(pixels,v.mood,now(),level,v.takes);
+        int64_t begin=esp_timer_get_time();
+        frame_render(&stats,pixels,v.mood,begin,level,v.takes);
 #if CONFIG_CODOL_VOICE
         caption(pixels,v.mood,true);
 #else
         caption(pixels,v.mood,false);
 #endif
+        int64_t drawn=esp_timer_get_time();
         ESP_ERROR_CHECK(box_draw(pixels,v.mood==REST));
+        frame_sample(&stats,begin,drawn,esp_timer_get_time());
         if(!xTaskDelayUntil(&start,pdMS_TO_TICKS(v.mood==REST?150:60))) vTaskDelay(1);
     }
 }

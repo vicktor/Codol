@@ -16,7 +16,7 @@
 #include "nvs.h"
 #include "audio.h"
 #include "display.h"
-#include "face.h"
+#include "frame_stats.h"
 #include "kws.h"
 #include "vad.h"
 #include "voice.h"
@@ -31,7 +31,7 @@ static int16_t block[FRAME],*utterance,*answer;
 static uint16_t *pixels;
 static nvs_handle_t nv;
 static enum codol_mood mood=REST;
-static uint32_t since,painted;
+static uint32_t since,painted,interval_ms=100;
 static bool on;
 static uint32_t now(void) { return (uint32_t)(esp_timer_get_time()/1000); }
 static bool save_voice(void) {
@@ -45,13 +45,20 @@ static bool save_voice(void) {
     return saved;
 }
 static esp_err_t draw_frame(enum codol_mood state,int takes,unsigned energy) {
-    face_draw(pixels,state,now(),energy,takes);
-    return codol_display_draw(pixels);
+    static frame_stats_t stats;
+    int64_t start=esp_timer_get_time();
+    frame_render(&stats,pixels,state,start,energy,takes);
+    int64_t drawn=esp_timer_get_time();
+    esp_err_t result=codol_display_draw(pixels);
+    if(result==ESP_OK) frame_sample(&stats,start,drawn,esp_timer_get_time());
+    return result;
 }
 static void paint(void) {
     if(!on) return;
     painted=now();
     ESP_ERROR_CHECK(draw_frame(mood,codol_kws_count(),vad.energy));
+    /* Dejar tiempo al lector I²S si el cuadro tarda más de 30 ms. */
+    interval_ms=frame_interval(mood,now()-painted);
 }
 
 #if CONFIG_CODOL_PANEL_EXPERIMENTAL
@@ -247,7 +254,7 @@ void app_main(void) {
             memset(utterance,0,ASK_FRAMES*sizeof(*utterance));
             transition(REST);
         }
-        if(on && now()-painted>=100) paint();
+        if(on && now()-painted>=interval_ms) paint();
         if(gpio_get_level(KEY)) { vad_reset(&vad); continue; }
         if(mood==REST||mood==READY||mood==LEARNING||mood==LISTENING) {
             size_t cap=mood==LISTENING?ASK_FRAMES:CODOL_KWS_MAX_SAMPLES;

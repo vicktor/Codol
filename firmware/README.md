@@ -54,6 +54,12 @@ Con `CONFIG_CODOL_PANEL_EXPERIMENTAL` activo, [main.c](main/main.c) crea una tar
 
 En banco, contrastar la animación con la señal I²S y el silencio entre frases, comprobar el retorno al saludo o al error, medir la pila libre y vigilar discontinuidades de captura. Verificar que el panel se apaga al entrar en reposo y que el equipo no se activa con su propia respuesta.
 
+### Medir la fluidez en el ESP32-S3
+
+En escucha y aprendizaje, la A2 intenta iniciar un cuadro cada 60 ms (16,7 fps). Si tarda más de 30 ms en dibujarlo y entregarlo, duplica ese tiempo para fijar el siguiente intervalo y dejar margen a la captura. La BOX usa una tarea independiente con un periodo objetivo de 60 ms. En ambas, después del primer cuadro de escucha o respuesta solo se vuelve a dibujar el borde. El controlador sigue recibiendo el cuadro completo.
+
+Con la pantalla ya validada y activa, abre `idf.py monitor` y mantén una frase más de dos segundos. Busca las líneas `halo` del [medidor](main/frame_stats.h). Cada ventana de unos dos segundos empieza tras la primera entrega de ese estado. Los estados 2, 4 y 5 corresponden a escucha, respuesta y aprendizaje. El campo `fps` mide entregas completadas por segundo, incluidas las pausas. Los campos `dibujo_us` y `entrega_us` son promedios en microsegundos de dibujo y del tiempo dentro del controlador. El campo `max_us` recoge el peor tiempo conjunto. El barrido físico del LCD queda fuera de esta medición. Contrasta los datos con la imagen y comprueba también que no se pierden bloques de voz.
+
 ## Diseño y pruebas locales
 
 [face.c](main/face.c) dibuja directamente en RGB565 a 480 × 480. Los ojos, el parpadeo, la mirada, los puntos de espera, el nivel de escucha y los tres indicadores de aprendizaje se calculan a partir del estado y del tiempo. El halo de [aurora.h](main/aurora.h) responde a la entrada al escuchar y a la salida al hablar. El volumen modifica el brillo y la anchura del degradado. La escucha usa tonos fríos y la respuesta, tonos cálidos. Los siete PNG son capturas del mismo código. El panel circular recorta el área exterior. Las conexiones están en [GPIO.csv](../A2/KiCad/GPIO.csv).
