@@ -25,13 +25,15 @@ static inline enum decision175 confirmation175_poll(confirmation175_t *c,uint32_
 typedef struct {
     contacts175_t keys;
     uint32_t last_busy;
-    bool armed;
+    bool armed,ignored;
 } install_key175_t;
 
 static inline bool install_key175_poll(install_key175_t *k,uint32_t now,bool boot) {
     if(!k->armed) {
-        if(boot) k->last_busy=now;
-        if(now-k->last_busy>=250) k->armed=true;
+        /* Don't let the second half of a double press that straddled
+         * WEB_PENDING count as an independent approval. */
+        if(boot) { k->last_busy=now; k->ignored=true; }
+        if(now-k->last_busy>=(k->ignored?BTN175_DOUBLE_MS+1:250)) k->armed=true;
         return false;
     }
     enum button175_event event=contacts175_sample(&k->keys,now,false,boot);

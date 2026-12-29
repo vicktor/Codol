@@ -12,6 +12,26 @@ Firmware de prototipo para la **1.75C de 32 MB de flash y 8 MB de PSRAM**. Las r
 | Respuesta | Anima el halo y estima las nueve formas de la boca a partir del audio que llega al altavoz. No acepta interrupciones por voz durante el envío y la reproducción. Al terminar vuelve a escuchar en USB o se duerme en batería. |
 | Cambio de alimentación | Al quitar el cable deja la escucha de fondo y permite terminar una consulta ya iniciada. En reposo comprueba la alimentación cada 4 s. Al conectar el cable puede tardar ese intervalo más el arranque en aparecer. |
 
+## Botones PWR y BOOT
+
+Con la pantalla de frente, PWR es el botón superior y BOOT el inferior. Espera al arranque para usar BOOT. Mantenerlo pulsado al conectar el cable o reiniciar puede activar el modo de programación. Una pulsación corta se reconoce unos 350 ms después de soltar para dar tiempo a un segundo clic.
+
+| Botón | Resultado |
+|---|---|
+| PWR | Despierta la pantalla. Con batería permite mirar a Pelusa durante 8 s sin activar el audio ni la red. También cancela una consulta. |
+| Doble PWR | Silencia el micro o permite volver a usarlo. La elección se guarda y se conserva al girar la placa o reiniciarla. En USB se reanuda la escucha al quitar el silencio. |
+| PWR durante 4 s | El AXP2101 puede cortar la alimentación aunque la aplicación esté ocupada. Evita pulsarlo durante la instalación. Después del apagado enciende con PWR. |
+| BOOT | Pregunta sin decir «Hola Còdol». Espera al tono. Si ya está escuchando cancela la toma. Si hay una confirmación pendiente, responde a esa petición. |
+| Doble BOOT | Pide el resumen de hoy a Empremta. Reproduce la respuesta incluso con el micro silenciado y muestra las citas pendientes, la hora de la siguiente y los correos de hoy durante 8 s. Con volumen cero solo muestra los datos. |
+| BOOT desde 1,2 s y menos de 3 s | Avanza por la galería en espera con USB. |
+| BOOT desde 3 s | Al soltarlo en espera con USB, abre el modo de mantenimiento para [codol.local](http://codol.local). |
+
+El resumen requiere la opción 2 del instalador, el [puente actualizado con Empremta](https://github.com/vicktor/Codol/tree/main/relay#consultar-empremta) y que el proxy permita `POST /summary`. Usa el mismo token de la voz. La consulta se hace al pulsar, sin grabar ni consultar en segundo plano. Los recuentos corresponden a los datos sincronizados. «Parcial» indica que podrían faltar elementos. La locución se oye en voz alta. Coloca Còdol boca abajo para interrumpirla.
+
+**Ensayar una confirmación**. Con USB, avanza a un gesto de la galería y mantén la pantalla pulsada 2–5 s. Al soltar verás «DEMO CORREO» o «DEMO CITA» según la posición. Pulsa BOOT una sola vez para aceptar. Tocar, pulsar PWR, poner la pantalla boca abajo, quitar el USB o esperar 15 s cancela. Estas dos demostraciones conservan intacta la cuenta. El borrado del perfil y la instalación OTA sí tienen efecto real. La OTA tiene su propio plazo dentro de la sesión de mantenimiento.
+
+Puedes probar las pulsaciones con el ratón o con **Botones ▾** en el [simulador del Mac](https://github.com/vicktor/Codol/tree/main/prototipo/mac#probar-pwr-y-boot). En **Simular movimientos** se usan ejemplos locales.
+
 ## Levantar Còdol y los gestos de Pelusa
 
 En batería, deja primero Còdol horizontal en una mesa con la pantalla hacia arriba. Levántalo e inclínalo hacia ti. El movimiento despierta al procesador y se comprueba la postura antes de encender el panel. El acelerómetro mide aceleración y orientación. Al subirlo completamente horizontal no puede distinguir de forma fiable la altura.
@@ -27,7 +47,7 @@ En batería, deja primero Còdol horizontal en una mesa con la pantalla hacia ar
 | Boca arriba | Una postura estable durante 320 ms permite volver a escuchar en USB. En batería vuelve al reposo. |
 | Dejar en la mesa | En batería, al pasar de inclinada a horizontal durante unos 480 ms, se cierra la vista o se cancela la captura. En USB se conserva la escucha. |
 
-El reconocimiento de gestos se ejecuta en espera y durante la captura. Una vez enviada una consulta, girar la placa no anula el envío ni interrumpe la reproducción en curso. El modo semidúplex descarta ese audio de entrada. Si falla el sensor, el toque y el USB siguen disponibles salvo que hubiera un silencio de privacidad pendiente de confirmar.
+Poner la placa boca abajo detiene la captura y la reproducción. Si ya se envió una pregunta, el gesto no puede retirarla del servidor. Si falla el sensor, el toque y el USB siguen disponibles salvo que hubiera un silencio de privacidad pendiente de confirmar.
 
 Puedes probarlo ahora en el [simulador de Mac](../prototipo/mac/) con **Simular movimientos**. Usa el mismo clasificador y las mismas transformaciones de Pelusa, con aceleraciones sintéticas. En esa pantalla el Mac no abre el micrófono.
 
@@ -43,7 +63,15 @@ Para poder comparar, cada compilación produce dos paquetes con el mismo instala
 2. Prueba 20 levantamientos con inclinación, 20 desplazamientos horizontales, 20 toques desde reposo, un trayecto en el bolsillo y un minuto de vibraciones. Registra falsos encendidos, aciertos y tiempo hasta ver a Pelusa. Si el encendido tarda sistemáticamente unos 4 s, revisa INT1 y el cableado de tu revisión.
 3. Para 72 h con 400 mAh utilizables, la suma del consumo de reposo y las interacciones debe quedar por debajo de 133,3 mAh diarios. Verifica el resultado con una descarga de uso real. No hay autonomía medida todavía.
 
-La implementación de los gestos es propia. [bog.cool](https://github.com/mitcr006/bog.cool) usa la misma placa y ha servido para contrastar la orientación del sensor y las sacudidas.
+### Qué hemos contrastado con otros proyectos
+
+- [figOS · placa y despertar](https://github.com/lcoutodemos/figOS/blob/b82f0420d1c4a9c386278a0101a6349d3eb4d0fb/components/figos/core/board.c#L191-L202) confirma el inversor de PWR en GPIO3, activo alto, y BOOT en GPIO0, activo bajo. figOS usa sueño ligero. En Còdol usamos EXT0 para PWR y compartimos EXT1 entre BOOT, el táctil y, si está activado, el acelerómetro. El muestreo de botones se detiene antes del sueño profundo. Hay que medir el consumo de EXT0 y el tiempo del primer doble clic tras despertar.
+- [bog.cool · control de BOOT](https://github.com/mitcr006/bog.cool/blob/66ca27e77a141cea2d8594edabf2bb632126010e/main/core/input.c#L245-L283) comprueba ambos flancos durante 30 ms y espera 350 ms para resolver el doble clic. Aplicamos estos intervalos y evitamos que una pulsación mantenida al arrancar autorice una acción.
+- [OpenAI Live ESP32 · audio](https://github.com/openai/openai-live-esp32/blob/4d7aacd963479d09f14b685946e8e4d0c42b8fa2/components/live_esp32/live_esp32.cpp#L695-L705) separa el silencio de la sesión de voz y pone a cero la entrada antes de codificar. Aquí cerramos la captura y abrimos solo la salida para leer el resumen. Conservamos el puente de voz y las conexiones propias de la 1.75C.
+
+Como referencia para el primer ensayo, [figOS registra 29,7 fps](https://github.com/lcoutodemos/figOS/blob/b82f0420d1c4a9c386278a0101a6349d3eb4d0fb/design/os/performance.md#L80-L88) en una escena animada con QSPI a 80 MHz y sincronización con el refresco. Còdol mantiene el bus a 40 MHz y envía solo las zonas modificadas mientras habla. Para comparar, mide por separado los tiempos de dibujo y de envío del halo, la boca y el cuerpo. A 30 fps hay 33,3 ms por cuadro. El planificador intenta reservar un 20 % del intervalo para otras tareas, así que el objetivo conjunto es 26,7 ms.
+
+En [las pruebas de reposo de figOS](https://github.com/lcoutodemos/figOS/blob/b82f0420d1c4a9c386278a0101a6349d3eb4d0fb/design/os/power.md#results) el indicador de batería bajó un punto en 2 h 17 min. Una sola variación del indicador es insuficiente para predecir la autonomía de Còdol. Mide la corriente en reposo y los mAh de cada interacción con ambos perfiles antes de estimar las 72 h.
 
 ## Primera instalación desde el Mac
 
@@ -82,7 +110,7 @@ La detección de frase es local. El turno posterior al tono se manda al servidor
 
 1. Descarga y descomprime el kit de confianza para la 1.75C en el Mac usado para la primera instalación. En esa carpeta ejecuta `bash Firmar.command`. Verifica el origen, versión y huella mostrados y escribe `FIRMAR`. El script genera un único archivo `.codol`. No subas el ZIP, el cargador ni un binario suelto. El archivo de sumas permite detectar corrupción, pero no identifica por sí solo al autor del kit.
 2. Abre el panel, elige el archivo y envíalo. La placa escribe por bloques en el espacio inactivo. Comprueba la firma de propietario, la cabecera ESP32-S3, el proyecto, la versión y la integridad de la aplicación. Admite reinstalar la misma versión. Rechaza versiones numéricas anteriores a la instalada.
-3. Cuando veas **FIRMA VALIDA** en la placa comprueba la versión. Una pulsación breve de **BOOT** confirma el cambio. Para cancelar antes de confirmar usa el navegador o toca la pantalla. Mantén la alimentación durante la instalación. Al reiniciarse se cierra la web.
+3. Cuando veas **FIRMA VALIDA** en la placa comprueba la versión. Deja los botones libres al menos un cuarto de segundo y pulsa **BOOT** una sola vez, brevemente. Una pulsación anterior, larga o doble no confirma. Para cancelar antes de confirmar usa el navegador o toca la pantalla. Mantén la alimentación durante la instalación. Al reiniciarse se cierra la web.
 4. El primer arranque comprueba el gestor de energía, NVS, la PSRAM, el controlador táctil y una transferencia a la pantalla. Si falla antes de validar, el [cargador de ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32s3/api-reference/system/ota.html) permite recuperar la versión anterior al reiniciar. Este diagnóstico no prueba el altavoz, la IA ni la calidad del reconocimiento. Comprueba el número de versión abriendo el panel de nuevo. Si fuera necesario, reinstala el kit por USB.
 
 **Comparar autonomía**. Los dos kits de una misma ejecución de GitHub Actions comparten número de versión. Puedes alternar por OTA entre el perfil con levantamiento y el de solo toque en cualquier orden. Si solo quieres desactivar el gesto, basta con cambiar el ajuste del panel en el perfil con levantamiento.
@@ -93,17 +121,19 @@ Para ensayar la operación sin hardware usa el [simulador de Mac](../prototipo/m
 
 ## Ver las animaciones en la placa
 
-Con Pelusa en espera y el USB conectado, pulsa brevemente **BOOT** para avanzar por los 21 gestos y las 9 bocas. Hazlo después del arranque. Tras 6 segundos sin pulsar, vuelve la escena normal. La frase de activación y el toque directo siguen disponibles en la galería. En espera, los rótulos desaparecen a los 10 segundos para evitar texto fijo en la AMOLED. Pelusa sigue visible.
+Con Pelusa en espera y el USB conectado, mantén **BOOT** unos 1,5 s y suéltalo para avanzar por los 21 gestos y las 9 bocas. Hazlo después del arranque. Tras 6 segundos sin pulsar, vuelve la escena normal. La frase de activación y el toque directo siguen disponibles en la galería. En espera, los rótulos desaparecen a los 10 segundos para evitar texto fijo en la AMOLED. Pelusa sigue visible.
 
 ## Personalizar la activación en USB
 
 El detector de serie reconoce ambas formas sin entrenamiento. Es un clasificador pequeño de la placa, diferente del modelo de Whisper del Mac. Si falla con tu voz puedes probar un perfil personal.
 
-- Mantén pulsada la pantalla entre 2 y 5 segundos con el programa ya arrancado. Suelta y di la misma frase tras cada tono. Los tres puntos muestran el progreso. Evita mezclar «Còdol» y «Hola Còdol».
+- Con el micro activo y fuera de la galería, mantén pulsada la pantalla entre 2 y 5 segundos. Suelta y di la misma frase tras cada tono. Los tres puntos muestran el progreso. Evita mezclar «Còdol» y «Hola Còdol».
 - Al completar tres tomas se guarda el perfil local en lugar del detector de serie. Una toma rechazada se repite. Un toque breve cancela el entrenamiento y recupera el perfil anterior. El perfil guarda características acústicas, sin grabaciones completas.
-- Mantén pulsada la pantalla durante 7 segundos y suelta para eliminar el perfil personal y volver a las dos frases del detector de serie. El ajuste de Wi-Fi se conserva.
+- Para eliminar el perfil personal y volver a las dos frases del detector de serie, mantén pulsada la pantalla 7 s y suelta. Comprueba que ves «BORRAR PERFIL» y confirma con una pulsación corta de BOOT. El ajuste de Wi-Fi se conserva.
 
 ## Pruebas que faltan en la placa
+
+Comprueba PWR y BOOT desde reposo y tras encender con batería. Alterna clics cortos y dobles, repite al conectar USB y verifica que el silencio manual sobrevive al apagado. Ensaya la salida del panel y el apagado de 4 s con y sin USB, fuera de una actualización.
 
 1. Comprueba primero la respuesta táctil, el tono y el eco. Verifica que la imagen aparece centrada y sin franjas. Con USB, espera más de un minuto para confirmar que Pelusa sigue visible.
 2. Con la batería original instalada según Waveshare, quita el USB. Tras apagarse la pantalla, prueba veinte toques separados y cuenta los que abren una consulta al primer toque. Espera el tono antes de hablar. Prueba también el retorno a USB sin tocar la pantalla.

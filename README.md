@@ -8,6 +8,8 @@ Prototipo de asistente de voz con ESP32-S3, pantalla circular táctil y un perfi
 
 [Ver las pantallas y los resultados de activación en audio continuo](pruebas/amoled175/) · [Guía de la 1.75C](amoled175/)
 
+**Prueba rápida de los botones**. En el [simulador del Mac](prototipo/mac/#probar-pwr-y-boot), elige **Simular movimientos** y **Batería**. Pulsa **PWR** para despertar a Pelusa, **BOOT** para simular una pregunta y dos veces **BOOT** para ver el resumen de ejemplo. En esta vista el micrófono permanece apagado. El [firmware de la 1.75C](amoled175/#botones-pwr-y-boot) y el Mac comparten el código que distingue las pulsaciones.
+
 | Para qué | Primer paso |
 |---|---|
 | Probar en Mac, sin placa | [Simulador de macOS](prototipo/mac/). Desde la raíz, ejecuta `./prototipo/mac/Abrir.command`. Abre **Simular movimientos** para probar los ocho gestos sin usar el micrófono. También puedes probar tu voz. |

@@ -8,7 +8,7 @@ static uint16_t screen[480*480];
 static void verify_ota(void) {
     /* A key spanning the upload, a double tap, noise and the two long
      * gestures cannot switch the boot slot. Use the real 10 ms cadence. */
-    for(unsigned scenario=0;scenario<7;scenario++) {
+    for(unsigned scenario=0;scenario<8;scenario++) {
         uint32_t start=UINT32_MAX-100;
         install_key175_t k={.last_busy=start};
         unsigned accepted=0;
@@ -20,6 +20,7 @@ static void verify_ota(void) {
             if(scenario==4) down=t>=500 && t<1800;
             if(scenario==5) down=t>=500 && t<3700;
             if(scenario==6 && t==700) k=(install_key175_t){.last_busy=start+t};
+            if(scenario==7) down=t<200 || (t>=520 && t<620);
             if(install_key175_poll(&k,start+t,down)) {
                 assert(!down && t>950);
                 accepted++;

@@ -110,14 +110,14 @@ static void animate(void *unused) {
         if(v.card.kind!=CARD_NONE) {
             card175_draw(pixels,v.card,now()-v.card_since);
             stats=(frame_stats_t){.mood=READY,.started=begin,.origin=begin};
+        } else if(v.mood==READY && v.pose) {
+            gallery175_draw(pixels,v.pose,now()-v.pose_since);
+            stats=(frame_stats_t){.mood=READY,.started=begin,.origin=begin};
         } else if(v.mood==READY && (v.muted || v.angry || v.preview)) {
             enum pelusa_gesture gesture=v.muted?PELUSA_DORMIR:v.angry?PELUSA_ENFADARSE:PELUSA_RESPIRAR;
             face_draw_gesture(pixels,gesture,v.angry?now()-v.angry_since:now());
             if(v.muted || (v.preview && !v.angry))
                 letters(pixels,v.muted?"MICRO APAGADO":"TOCA PARA HABLAR",386,3,18,0xcefc);
-            stats=(frame_stats_t){.mood=READY,.started=begin,.origin=begin};
-        } else if(v.mood==READY && v.pose) {
-            gallery175_draw(pixels,v.pose,now()-v.pose_since);
             stats=(frame_stats_t){.mood=READY,.started=begin,.origin=begin};
         } else if(v.mood==READY && frame_continues(&stats,READY,begin) &&
                   stats.origin && begin-stats.origin>=10000000) {
@@ -435,7 +435,9 @@ static void run(bool usb,enum boot175 mode) {
             if(usb) preview=false;
         }
         if(angry && t-angry_since>=2000) angry=false;
-        if(pose && t-pose_since>=6000) pose=0;
+        /* A touch begun in the gallery must never turn into enrollment
+         * because its six-second preview expired before finger-up. */
+        if(pose && !controls.held && t-pose_since>=6000) pose=0;
         enum button175_event side=keypad175_next();
         bool busy=keypad175_busy();
         if(side==BTN175_OFF) shutdown_board();
@@ -475,7 +477,7 @@ static void run(bool usb,enum boot175 mode) {
         if(motion.muted || motion.down || (events&MOTION_UNMUTE)) {
             filled=0;
             if(audio_on) close_audio();
-            if(mood!=READY || vad.active || card.kind) finish();
+            if(mood!=READY || vad.active || card.kind || pose) finish();
             if(motion.muted && !usb) standby();
             controls=(controls175_t){.ignore=true,.last_active=t};
             publish();
