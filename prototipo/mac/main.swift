@@ -122,12 +122,47 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         completionHandler(nil)
     }
 }
+// Only display trusted labels. Separate manual relay sessions may omit
+// their provider information, so never guess the recipient in the alert.
+struct VoiceDisclosure {
+    let name: String?
+    let personal: Bool?
+    init(provider: String?, personal: String?) {
+        switch provider?.lowercased() {
+        case "openai": name = "OpenAI"
+        case "gemini": name = "Gemini"
+        default: name = nil
+        }
+        self.personal = personal == "1" ? true : personal == "0" ? false : nil
+    }
+    var recipient: String { name ?? "tu proveedor de IA" }
+    var title: String { "¿Enviar esta grabación a \(recipient)?" }
+    var details: String {
+        var message = "Se enviará la última grabación de «Grabar mi voz» a \(recipient). Las tomas de activación quedan en el Mac. La consulta puede consumir crédito de API."
+        if personal != false {
+            let when = personal == true ? "Si consultas el correo o la agenda" :
+                "Si el servidor tiene activado el modo personal y consultas el correo o la agenda"
+            message += "\n\n\(when), Empremta recibirá las fechas y las solicitudes de detalle de correos o citas. El proveedor podrá recibir hasta cuatro resultados breves con remitentes, asuntos, extractos u horarios. El acceso es de solo lectura."
+            message += "\n\nCòdol no identifica a quien habla. Cualquier persona cerca del Mac podría oír datos personales."
+        }
+        return message + "\n\nLa respuesta se reproducirá con voz generada por IA."
+    }
+    var badge: String {
+        let service = name ?? "Servidor local"
+        switch personal {
+        case true: return "\(service) · Empremta de solo lectura"
+        case false: return "\(service) · Sin acceso a Empremta"
+        case nil: return "\(service) · Sesión manual"
+        }
+    }
+}
+
 func makeRequest(_ pcm: Data, _ token: String, _ port: Int) -> URLRequest? {
     guard (8000...256000).contains(pcm.count), pcm.count % 2 == 0,
           (1...65535).contains(port), token.range(of: #"^[a-zA-Z0-9._~-]{32,128}$"#, options: .regularExpression) != nil,
           !token.contains("\n"), !token.contains("\r"),
           let url = URL(string: "http://127.0.0.1:\(port)/voice") else { return nil }
-    var req = URLRequest(url: url, timeoutInterval: 35)
+    var req = URLRequest(url: url, timeoutInterval: 65)
     req.httpMethod = "POST"
     req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
     req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
@@ -170,6 +205,13 @@ func verify() throws {
     precondition(!failed && level > 0 && (15000...16000).contains(data.count))
     let clip = wav(data)
     precondition(clip.count == data.count + 44 && clip.suffix(data.count) == data)
+    let openAI = VoiceDisclosure(provider:"openai",personal:"0")
+    precondition(openAI.title.contains("OpenAI") && !openAI.details.contains("Empremta"))
+    let gemini = VoiceDisclosure(provider:"gemini",personal:"1")
+    precondition(gemini.title.contains("Gemini") && !gemini.details.contains("OpenAI"))
+    precondition(gemini.details.contains("solo lectura") && gemini.details.contains("oír datos personales"))
+    let manual = VoiceDisclosure(provider:"invalid-value",personal:nil)
+    precondition(manual.name == nil && !manual.details.contains("invalid-value") && manual.details.contains("Si el servidor"))
     let dummy = String(repeating: "x", count: 32)
     let req = makeRequest(data, dummy, 8787)!
     precondition(req.url!.host == "127.0.0.1" && req.httpBody == data)
@@ -658,6 +700,8 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         addGroup("Bocas", options: mouthLabels.enumerated().map { "\($0.offset + 1) · \($0.element)" })
         return menu
     }()
+    private let disclosure = VoiceDisclosure(provider:ProcessInfo.processInfo.environment["CODOL_PROVIDER"],
+                                             personal:ProcessInfo.processInfo.environment["CODOL_PERSONAL"])
     private let token = ProcessInfo.processInfo.environment["CODOL_TOKEN"] ?? ""
     private let port = Int(ProcessInfo.processInfo.environment["CODOL_PORT"] ?? "8787") ?? 0
     private var idle: Bool { webPanel == nil && motionPanel == nil && demoStart == nil && engine == nil && player == nil && !waiting && request == nil }
@@ -699,7 +743,9 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         control(replay,"Reproducir",232,115,198,#selector(repeatClip))
         control(tone,"Probar audio",30,61,126,#selector(testSound))
         control(erase,"Borrar",166,61,85,#selector(clear))
-        control(send,"Enviar a la IA…",261,61,169,#selector(ask))
+        let sendTitle = token.isEmpty ? "Enviar a la IA…" : disclosure.name.map { "Enviar a \($0)…" } ?? "Enviar a la IA…"
+        control(send,sendTitle,261,61,169,#selector(ask))
+        send.toolTip = token.isEmpty ? "Abre Con_IA.command para elegir OpenAI o Gemini." : disclosure.details
         // Dos listas planas para acceder a cada gesto y boca sin el menú contextual.
         for (box, x, name, options) in [
             (gesturePicker, 72, "Gestos", gestures.map { $0.name }),
@@ -778,7 +824,8 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         maintenance.toolTip = "Prueba el panel y las actualizaciones de la 1.75C en este Mac."
         movements.frame.size.height = 39
         movements.toolTip = "Inclina la 1.75C y prueba el modo batería sin usar el micrófono."
-        caption("La activación se procesa en el Mac.\nSolo se envía la voz si lo confirmas.",y:33)
+        let notice = token.isEmpty ? "La activación se procesa en el Mac." : disclosure.badge
+        caption(notice + "\nSolo se envía la voz si lo confirmas.",y:33)
         label(NSTextField(labelWithString:"BAUBER    /    SIMULADOR MAC  1.4.0"),NSRect(x:485,y:7,width:300,height:22),
               11,.semibold,0x92abc5,.left)
         update(1,"Hola, soy Còdol",boardHint)
@@ -1574,19 +1621,19 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func ask() {
         guard idle, !clip.isEmpty else { return }
         guard let req = makeRequest(clip,token,port) else {
-            update(1,"Modo local","Configura CODOL_TOKEN y el servidor según README.md. Tu voz sigue aquí.")
+            update(1,"Modo local","Abre Con_IA.command para elegir OpenAI o Gemini.\nTu grabación sigue en el Mac.")
             return
         }
         let confirm = NSAlert()
-        confirm.messageText = "¿Enviar esta grabación a OpenAI?"
-        confirm.informativeText = "Se enviará la última grabación de «Grabar mi voz» a OpenAI. Las tomas de activación quedan en el Mac. La respuesta será voz generada por IA. Puede consumir crédito de API."
+        confirm.messageText = disclosure.title
+        confirm.informativeText = disclosure.details
         confirm.addButton(withTitle:"Cancelar")
         confirm.addButton(withTitle:"Enviar una vez")
         guard confirm.runModal() == .alertSecondButtonReturn else { return }
         let config = URLSessionConfiguration.ephemeral
         config.connectionProxyDictionary = [:]
         config.urlCache = nil; config.httpCookieStorage = nil
-        config.timeoutIntervalForResource = 35
+        config.timeoutIntervalForResource = 65
         let session = URLSession(configuration:config, delegate:NoRedirect(), delegateQueue:nil)
         let id = UUID()
         currentID = id
@@ -1598,11 +1645,11 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     self.update(6,"Sin respuesta de IA","Comprueba el servidor y su configuración. Puedes reproducir tu voz.")
                     return
                 }
-                self.play(bytes, name:"Respuesta de IA", line:"Voz generada por inteligencia artificial.")
+                self.play(bytes, name:"Respuesta de \(self.disclosure.name ?? "IA")", line:"Voz generada por inteligencia artificial.")
             }
         }
         request = task
-        update(3,"Consultando a la IA","La petición se ha enviado al servidor local.")
+        update(3,"Consultando a \(disclosure.recipient)","La petición se ha enviado al servidor local.")
         task.resume(); session.finishTasksAndInvalidate()
     }
     private var currentID = UUID()

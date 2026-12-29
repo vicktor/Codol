@@ -1,8 +1,8 @@
 # Còdol · Servidor de voz opcional
 
-Para un prototipo privado. El ESP32-S3 detecta la frase de activación en local. Cuando está habilitada la voz por red, envía la consulta al servidor. El servidor llama a OpenAI y devuelve audio mono para el altavoz. Cada petición es independiente. El dispositivo debe indicar al usuario cuándo se envía su voz y que la respuesta está generada por IA.
+Para un prototipo privado. El ESP32-S3 detecta la frase de activación en local. Cuando está habilitada la voz por red, envía la consulta al servidor. El servidor llama al proveedor elegido, OpenAI o Gemini, y devuelve audio mono para el altavoz. También puede consultar correo y calendario sincronizados en Empremta si habilitas esa opción. Cada petición es independiente. El dispositivo debe indicar al usuario cuándo se envía su voz y que la respuesta está generada por IA.
 
-El servidor usa Python 3.11 o posterior y su biblioteca estándar. Solo escucha en `127.0.0.1`. Requiere un proxy HTTPS en la misma máquina para conectar el dispositivo. Este paquete no crea cuentas, no registra dominios ni abre puertos.
+Para probar con el [simulador de Mac](../prototipo/mac/#hablar-con-openai-o-gemini), abre `Con_IA.command` y elige proveedor. El servidor usa Python 3.11 o posterior y su biblioteca estándar, con la zona de sistema `Europe/Madrid` instalada. Solo escucha en `127.0.0.1`. Requiere un proxy HTTPS en la misma máquina para conectar el dispositivo. Este paquete no crea cuentas, no registra dominios ni abre puertos.
 
 ## Comprobar sin credenciales ni red
 
@@ -12,7 +12,7 @@ Desde este directorio, ejecutar el siguiente comando.
 python3 -B -m unittest -v
 ```
 
-[test_server.py](test_server.py) simula el proveedor y el intercambio HTTP en memoria, con la apertura de sockets y la resolución DNS bloqueadas. Se han superado nueve pruebas en Python 3.11 y 3.15. Se comprueban el cuerpo de entrada y salida, la autenticación, los tamaños extremos, los fallos del proveedor, los límites simultáneos, el tiempo de espera simulado, la configuración, el remuestreo y la atenuación de una señal por encima de la frecuencia admisible. Queda por hacer una prueba real del proveedor y del enlace HTTPS desde el dispositivo. Ninguna prueba incluida consume crédito de API.
+Las 29 pruebas en [test_server.py](test_server.py), [test_voice.py](test_voice.py) y [test_empremta.py](test_empremta.py) usan voces y registros sintéticos, bloquean conexiones y DNS y simulan las respuestas HTTPS. Cubren el recorrido por los dos proveedores, la separación de credenciales, los límites del audio y el acceso de solo lectura. Quedan por validar el servicio desplegado, las cuentas reales, la latencia y la reproducción en placa.
 
 ## Arranque local
 
@@ -22,24 +22,51 @@ python3 -B -m unittest -v
 
 ```sh
 export CODOL_TOKEN="$(python3 -c 'from getpass import getpass; print(getpass("Token propio de Còdol > "))')"
+export CODOL_PROVIDER=openai
 export OPENAI_API_KEY="$(python3 -c 'from getpass import getpass; print(getpass("Clave del proveedor > "))')"
 python3 -B server.py
 ```
 
-El mensaje de arranque indica la dirección de bucle local. Con Ctrl+C se detiene el servicio. Al terminar, retirar las variables de la terminal con `unset CODOL_TOKEN OPENAI_API_KEY`. Para uso continuado, inyectar los secretos desde el gestor del servicio bajo una cuenta dedicada. Rotar el token del dispositivo si se comparte un binario o un archivo de configuración que lo contenga.
+Para usar Gemini cambia las dos líneas del proveedor por las siguientes antes de arrancar. Deja `CODOL_MODEL` sin definir para usar el modelo predeterminado del proveedor.
+
+```sh
+export CODOL_PROVIDER=gemini
+export GEMINI_API_KEY="$(python3 -c 'from getpass import getpass; print(getpass("Clave de Gemini > "))')"
+```
+
+El mensaje de arranque indica la dirección de bucle local. Con Ctrl+C se detiene el servicio. Al terminar, retirar las variables de la terminal con `unset CODOL_TOKEN OPENAI_API_KEY GEMINI_API_KEY CODOL_EMPREMTA_TOKEN`. Para uso continuado, inyectar los secretos desde el gestor del servicio bajo una cuenta dedicada. Rotar el token del dispositivo si se comparte un binario o un archivo de configuración que lo contenga.
 
 | Variable | Valor inicial | Límites |
 |---|---|---|
 | `CODOL_TOKEN` | Obligatorio | 32–128 caracteres ASCII, letras, cifras, punto, guion, guion bajo o virgulilla |
-| `OPENAI_API_KEY` | Obligatoria | Diferente del token del equipo |
-| `CODOL_MODEL` | `gpt-audio-1.5` | Modelo de Chat Completions compatible con entrada y salida de audio WAV |
+| `CODOL_PROVIDER` | `openai` | `openai` o `gemini` |
+| `OPENAI_API_KEY` o `GEMINI_API_KEY` | Obligatoria para el proveedor elegido | Distinta del token del equipo |
+| `CODOL_MODEL` | `gpt-audio-1.5` o `gemini-3.8-flash` | Modelo compatible con entrada de audio y llamadas a funciones |
+| `CODOL_TTS_MODEL` | `gemini-3.8-flash-tts` | Solo Gemini, síntesis en WAV |
+| `CODOL_EMPREMTA_TOKEN` | Desactivado | Token personal `emps_…`, exclusivo de la cuenta del propietario |
+| `CODOL_EMPREMTA_URL` | `https://empremta.bauber.xyz/mcp` | Único origen admitido |
 | `CODOL_PORT` | 8787 | 1–65535, solo en 127.0.0.1 |
-| `CODOL_TIMEOUT` | 20 s | 2–60 s para operaciones de red del proveedor |
+| `CODOL_TIMEOUT` | 20 s | 2–60 s compartidos entre las llamadas externas de cada consulta |
 | `CODOL_CONCURRENCY` | 2 | 1–8 conexiones locales simultáneas |
 | `CODOL_RPM` | 12 | 1–120 consultas autenticadas por ventana móvil de 60 s |
 | `CODOL_MAX_TOKENS` | 512 | 64–1024 tokens como máximo en la respuesta del modelo |
 
-El modelo elegido figura como reemplazo de `gpt-audio-mini` en el [calendario oficial de OpenAI](https://developers.openai.com/api/docs/deprecations), que anuncia su retirada para el 20 de enero de 2027. Verificar acceso y precio del [modelo configurado](https://developers.openai.com/api/docs/models/gpt-audio-1.5) antes de usarlo. No hay reintentos automáticos ni cambio silencioso de proveedor. El límite de consultas se aplica por proceso y se restablece al reiniciar. Mantener el tiempo del proveedor por debajo del tiempo de espera del equipo, configurado inicialmente en 30 s. La resolución DNS y el transporte pueden añadir latencia.
+OpenAI recibe WAV con [Chat Completions](https://developers.openai.com/api/docs/guides/audio-chat-completions) y devuelve voz directamente. Gemini recibe [audio en Interactions](https://ai.google.dev/gemini-api/docs/audio) y su respuesta breve pasa a [síntesis](https://ai.google.dev/gemini-api/docs/speech-generation). Elige un proyecto con los modelos habilitados y límites de coste. No hay reintentos ni cambio automático de proveedor. Se hace una llamada de generación con OpenAI o dos con Gemini, más una si hay que resumir resultados. El límite de consultas se aplica por proceso y se restablece al reiniciar. Mantén el plazo total por debajo de los 30 s del dispositivo. La resolución DNS y el transporte pueden añadir latencia.
+
+## Consultar Empremta
+
+1. Comprueba en tu cuenta de Empremta que están sincronizadas las fuentes que quieras consultar y que la zona horaria del perfil coincide con Madrid. El servicio solo ve la información sincronizada y permitida por tu cuenta. Por ejemplo, puede faltar una repetición de una cita, un correo reciente o un mensaje excluido por el conector.
+2. En Mac, activa Empremta cuando lo pregunte `Con_IA.command`. Para el servidor independiente carga antes de iniciarlo la variable siguiente con un token personal de Empremta. No utilices claves de administración ni de producto.
+
+```sh
+export CODOL_EMPREMTA_TOKEN="$(python3 -c 'from getpass import getpass; print(getpass("Token personal de Empremta > "))')"
+```
+
+3. Prueba «¿Qué reuniones tengo mañana?» o «¿Hay correo de Ana de ayer?». Se admite una fuente por pregunta, de uno a siete días naturales, con un filtro de hasta 80 caracteres. Las horas usan la zona local del perfil. Para desactivar la integración reinicia el proceso sin la variable o abre otra sesión en el Mac sin Empremta.
+
+El modelo puede pedir una búsqueda. El servidor valida los argumentos y solo admite `review_period` y `read_item` en el MCP de Empremta. El listado que llega al servidor puede contener otras fuentes. Se filtra por tipo, fecha y estado antes de leer detalles. Como máximo se consultan tres páginas y seis detalles. El proveedor puede recibir hasta cuatro resultados con título, autor, hora y un extracto de hasta 180 caracteres por resultado. Una respuesta parcial se marca como tal. Un error de acceso no equivale a una agenda vacía. La voz generada puede equivocarse. Comprueba la fuente si la decisión es importante.
+
+**Uso privado.** Cada proceso del servidor corresponde a una sola cuenta. Un dispositivo con el token del puente puede pedir los datos de esa cuenta. Còdol no verifica la identidad de quien habla. En la placa, una activación accidental puede iniciar una pregunta. El Mac pide confirmación antes de cada envío. Los extractos se tratan como datos y nunca habilitan una segunda búsqueda o cambios en la cuenta. Aun filtrados, pueden contener datos sensibles. Nunca introduzcas el token personal en la placa ni en el panel. Para retirar el acceso de un dispositivo, cambia el token del puente y reinicia el servidor. No compartas la misma instancia entre clientes.
 
 ## Enlace TLS con el ESP32-S3
 
@@ -83,6 +110,6 @@ El proxy debe preservar `Authorization`, el cuerpo binario, el tipo MIME y una l
 | Salida correcta | HTTP 200 con el mismo formato y MIME, longitud par explícita y hasta 640000 bytes, 20 s |
 | Fallos | Cuerpo vacío. 400 por formato, 401 por token, 404 por ruta, 405 por método, 408 por espera de lectura, 411 por falta de longitud, 413 por exceso, 415 por MIME, 417 por `Expect`, 429 por cuota, 502 por respuesta externa inválida, 503 por saturación y 504 por espera del proveedor |
 
-[server.py](server.py) envuelve el PCM en WAV en memoria, usa [Audio en Chat Completions](https://developers.openai.com/api/docs/guides/audio-chat-completions) y pide respuestas de hasta 25 palabras en el idioma de la consulta. La respuesta debe ser un WAV PCM de 16 bits a 8, 12, 16, 22,05, 24, 32, 44,1 o 48 kHz. Si es estéreo, se promedian ambos canales. Se convierte a 16 kHz mediante un filtro de paso bajo y remuestreo polifásico. Una respuesta truncada, sin audio o de más de 20 segundos produce error para evitar reproducir una frase incompleta.
+[server.py](server.py) pide respuestas de hasta 25 palabras en el idioma de la consulta. Convierte el WAV PCM de 16 bits a 16 kHz mediante un filtro de paso bajo y remuestreo polifásico. Si hay dos canales, promedia ambos. Una respuesta truncada, sin audio o de más de 20 segundos produce error.
 
-**Privacidad.** El programa no escribe archivos de audio, transcripciones ni registros de peticiones. Procesa los datos en memoria y envía la pregunta de voz a la API de OpenAI con `store=false`. Se aplican además las [condiciones de tratamiento de datos del proveedor](https://developers.openai.com/api/docs/guides/your-data). Para Chat Completions estas contemplan audio de salida durante hasta 24 horas y, por defecto, registros de prevención de abuso durante hasta 30 días. Comprobar la configuración específica de la organización. La activación local y la consulta de red son funciones distintas y pueden probarse por separado.
+**Privacidad.** El servidor procesa los datos en memoria sin escribir audio, transcripciones ni registros de peticiones. Solo el proveedor elegido recibe el audio. Si hay búsqueda, el turno enviado para resumir los resultados incluye la pregunta original. Gemini recibe únicamente el texto de la respuesta en la fase de síntesis. Las peticiones de generación usan `store=false`. Esto no garantiza retención cero por parte de los servicios externos. Consulta las condiciones de [OpenAI](https://developers.openai.com/api/docs/guides/your-data) o [Google](https://ai.google.dev/gemini-api/terms) antes de usar datos personales.

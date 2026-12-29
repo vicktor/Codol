@@ -1,9 +1,8 @@
-#!/bin/sh
+#!/bin/bash
 set -eu
 umask 022
-token="${CODOL_TOKEN-}"
-unset CODOL_TOKEN OPENAI_API_KEY
-cd "$(dirname "$0")"
+case "$0" in */*) cd -- "${0%/*}" ;; esac
+source ./private_env.sh
 case "${1-}" in
   ""|--test|--test-panel|--preview|--build) ;;
   *) echo 'Ejecuta ./Abrir.command, ./Abrir.command --build, ./Abrir.command --test o ./Abrir.command --preview' >&2; exit 2 ;;
@@ -57,6 +56,15 @@ case "${1-}" in
     --build) /usr/bin/codesign --verify --strict "$app"; echo "$app" ;;
     --test|--test-panel) exec "$exe" "$1" ;;
     --preview) exec /usr/bin/open -n -W -g "$app" --args --preview ;;
-    "") if [ -n "$token" ]; then export CODOL_TOKEN="$token"; exec "$exe"; fi
+    "") if [ -n "${CODOL_TOKEN-}" ]; then
+            shopt -s nocasematch
+            case "$CODOL_TOKEN" in
+                sk-*|aiza*|aq.*|emp_*|emps_*)
+                    echo "CODOL_TOKEN debe ser el token del puente local. Guarda las claves del proveedor y de Empremta en el servidor." >&2
+                    exit 1 ;;
+            esac
+            export CODOL_TOKEN CODOL_PORT CODOL_PROVIDER CODOL_PERSONAL
+            exec "$exe"
+        fi
         exec /usr/bin/open "$app" ;;
 esac

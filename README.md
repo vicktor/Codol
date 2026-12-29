@@ -17,6 +17,12 @@ Prototipo de asistente de voz con ESP32-S3, pantalla circular táctil y un perfi
 
 El simulador comparte con el ESP32 el dibujo y la detección de actividad vocal. Se puede elegir el detector de la 1.75C, los perfiles personales o el modelo neuronal opcional del Mac. El audio se procesa en el Mac de forma predeterminada. El [servidor de IA](relay/README.md) es opcional. Para probar una conversación, [Con_IA.command](prototipo/mac/Con_IA.command) arranca la app y el servidor juntos y solicita la clave solo para la sesión. Para descargar el proyecto completo, usa el [ZIP de la rama principal](https://github.com/vicktor/Codol/archive/refs/heads/main.zip).
 
+### Preguntar a Pelusa por voz
+
+Abre [Con_IA.command](prototipo/mac/Con_IA.command) y elige OpenAI o Gemini. La [integración con Empremta](relay/#consultar-empremta) es opcional, de solo lectura y para uso privado. Prueba «¿Qué reuniones tengo mañana?» o «¿Hay algún correo de Ana de ayer?». El proveedor recibe la grabación que confirmas y puede recibir hasta cuatro resultados breves sincronizados. [Guía de la prueba en Mac](prototipo/mac/#hablar-con-openai-o-gemini).
+
+En la placa elige la opción **2** del instalador y configura el [servidor HTTPS](relay/). El servidor guarda las claves y decide el proveedor. En batería no se consulta Empremta en segundo plano. La voz de activación no identifica al hablante. Cualquier persona cerca del dispositivo podría pedir y oír información personal.
+
 ### Actualizar la AMOLED 1.75C por Wi-Fi
 
 Puedes ensayar el proceso desde [Panel web en el Mac](prototipo/mac/#panel-web-y-actualizaciones-de-prueba) sin placa ni micrófono. En la 1.75C instala el [kit con soporte OTA](amoled175/#panel-web-y-actualizaciones-ota) una vez por USB. Con Pelusa en espera y alimentación USB, mantén **BOOT** tres segundos y suelta. Abre [codol.local](http://codol.local) desde la misma red y escribe el PIN del dispositivo. Puedes ajustar el brillo, el volumen y los gestos o subir una actualización firmada. El servidor solo funciona en este modo durante diez minutos.
@@ -27,7 +33,7 @@ Puedes ensayar el proceso desde [Panel web en el Mac](prototipo/mac/#panel-web-y
 
 En el [simulador 1.4.0](prototipo/mac/) encontrarás **21 gestos** y **9 bocas** debajo de Pelusa. Elige cualquiera de los dos menús o recorre las 30 opciones con las flechas. Toca a Pelusa para volver al saludo. La [demo de 12 segundos](firmware/graficos/Pelusa.mp4) muestra el ciclo de una conversación.
 
-En la [prueba con sonido](firmware/graficos/Pelusa-voz.mp4), Pelusa mueve la boca al ritmo de una voz sintética local. El simulador y las placas estiman la forma de la boca a partir del audio que reproducen, incluida la respuesta de OpenAI. El cálculo local es aproximado y no necesita otra petición al servidor.
+En la [prueba con sonido](firmware/graficos/Pelusa-voz.mp4), Pelusa mueve la boca al ritmo de una voz sintética local. El simulador y las placas estiman la forma de la boca a partir del audio que reproducen, incluida la respuesta de OpenAI o Gemini. El cálculo local es aproximado y no necesita otra petición al servidor.
 
 Para ensayar mensajes con cada gesto, abre [Pelusa-visor.html](firmware/graficos/pelusa/Pelusa-visor.html) desde la copia local del proyecto. Conserva la estructura de carpetas. Desmarca **Usar texto del gesto** para probar el espacio sin rótulo inferior. **Ver halo fijo** añade el borde de una captura del firmware. La [guía del motor gráfico](firmware/README.md#pelusa-v2) explica los estados y las actualizaciones parciales.
 

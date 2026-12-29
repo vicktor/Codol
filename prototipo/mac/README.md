@@ -20,7 +20,7 @@ Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de c
 4. Prueba otra vez y pulsa **Simular fallo**. Comprueba que se recupera el número de versión anterior. Prueba también **Desconectar USB** durante el proceso. Cierra la pestaña antigua y abre de nuevo el panel desde la app después de reconectar.
 5. Al pulsar **Volver al simulador**, desconectar USB o agotarse los diez minutos se cierra el servidor. Un nuevo enlace genera otra dirección y otro PIN. Los ajustes y versiones de prueba duran mientras la app sigue abierta.
 
-El simulador utiliza el [mismo HTML](../../amoled175/web/index.html) que el ESP32 y una clave efímera independiente. Solo procesa su propia imagen ficticia y nunca la ejecuta. No modifica la placa, no abre el micrófono y no necesita cuenta de OpenAI. La prueba por navegador comprueba el flujo de uso. La [instalación real](../../amoled175/#panel-web-y-actualizaciones-ota) requiere probar la radio, la memoria flash y la recuperación del cargador en la placa.
+El simulador utiliza el [mismo HTML](../../amoled175/web/index.html) que el ESP32 y una clave efímera independiente. Solo procesa su propia imagen ficticia y nunca la ejecuta. No modifica la placa, no abre el micrófono y no necesita cuenta de IA. La prueba por navegador comprueba el flujo de uso. La [instalación real](../../amoled175/#panel-web-y-actualizaciones-ota) requiere probar la radio, la memoria flash y la recuperación del cargador en la placa.
 
 Para comprobar el protocolo en macOS, usa `./Abrir.command --test` y `./Abrir.command --test-panel` en la carpeta de la app. La segunda prueba necesita permiso para escuchar conexiones locales.
 
@@ -38,7 +38,7 @@ Cada botón reproduce un gesto completo desde su postura inicial. El panel prueb
 
 ## Probar la AMOLED 1.75C
 
-La 1.4.0 arranca con **AMOLED 1.75C · ESP32-S3** seleccionado. Usa el [clasificador de la placa](../../amoled175/main/wake175.c), los mismos pesos y un umbral de 0,95. No necesita Whisper, entrenamiento ni una cuenta de OpenAI. Es la escucha de fábrica en USB. El micrófono, la acústica y la conversión de entrada del Mac pueden cambiar los resultados.
+La 1.4.0 arranca con **AMOLED 1.75C · ESP32-S3** seleccionado. Usa el [clasificador de la placa](../../amoled175/main/wake175.c), los mismos pesos y un umbral de 0,95. No necesita Whisper, entrenamiento ni una cuenta de IA. Es la escucha de fábrica en USB. El micrófono, la acústica y la conversión de entrada del Mac pueden cambiar los resultados.
 
 1. Pulsa **Probar frase**, espera a que se encienda el indicador del micrófono y di «Hola, Còdol» o «Còdol». Haz una pausa. El detector procesa segmentos de hasta 2 segundos.
 2. Para una serie de intentos elige **Escucha continua**. Alterna las dos frases, deja un segundo entre ellas y prueba palabras parecidas como «Codo» y «Todo». Puedes parar antes del minuto. Este modo cuenta detecciones locales sin iniciar una conversación.
@@ -110,25 +110,42 @@ CODOL_WHISPER_TINY="$HOME/Downloads/model.bin" ./prototipo/mac/Abrir.command --t
 
 Las opciones de **Tareas** muestran únicamente gestos. **Conversación → Hablar** recorre las nueve formas de la boca en una secuencia de ejemplo. El audio real activa las nueve formas según el sonido. El [analizador](../../firmware/main/viseme.c) reconoce indicios de cierre, apertura, cinco vocales y fricción labial. Puede confundir sonidos rápidos o superpuestos. No transcribe lo que dices ni utiliza una llamada adicional a la IA.
 
-## Respuesta de IA opcional
+## Hablar con OpenAI o Gemini
 
-**Inicio en un solo paso.** Guarda lo que necesites antes de cerrar la sesión local, ya que el perfil y la última frase se borran al salir. Abre [Con_IA.command](Con_IA.command) con doble clic. Requiere Python 3.11 o posterior. La terminal pide la clave de API de OpenAI de forma oculta. No se guarda en el proyecto ni se pasa a la app. Se crea un token nuevo para esa sesión y se arranca el servidor en el mismo Mac. Si ya hay otro servidor en el puerto 8787, usa otro puerto con `CODOL_PORT=8788 ./prototipo/mac/Con_IA.command` desde la raíz.
+Las pruebas de voz, activación y movimientos funcionan en local. Para escuchar una respuesta de IA, abre [Con_IA.command](Con_IA.command) con doble clic. Requiere Python 3.11 o posterior y una clave de API del proveedor elegido. Si ya tienes abierto el simulador, se abrirá otra sesión. Los perfiles y grabaciones en memoria quedan en su ventana original.
 
-En Còdol, pulsa **Grabar mi voz**, habla, detén la grabación y elige **Enviar a la IA…**. Confirma la consulta si quieres enviarla. El audio del aprendizaje se procesa siempre en local. Cuando cierres esta segunda aplicación también se detendrá su servidor. Las consultas son independientes y pueden consumir crédito de API.
+1. Elige **1** para OpenAI o **2** para Gemini. Introduce la clave de ese proveedor en la terminal. La entrada se oculta. Intro sin clave cancela el inicio.
+2. Elige si quieres dar acceso de **solo lectura** a correo y agenda mediante Empremta. Por defecto está desactivado. Para activarlo, responde **s**, lee el aviso y escribe de forma oculta tu token personal de Empremta con prefijo `emps_`. Intro sin token cancela el inicio.
+3. En la app, comprueba el proveedor y el estado de Empremta en la esquina inferior derecha. Pulsa **Grabar mi voz**, habla y detén la grabación. Elige **Enviar a OpenAI…** o **Enviar a Gemini…** y confirma el envío de esa grabación. Las tomas de activación quedan en el Mac. Cada consulta puede consumir crédito de API y la respuesta se reproduce en voz alta. Cancelar la espera puede dejar una petición ya enviada.
+4. Cierra esa ventana para detener también el servidor local. Vuelve a abrir el comando para cambiar de proveedor o de permisos.
 
-### Configuración manual
+**Qué comparte el modo personal.** El proveedor elegido recibe el audio que confirmes. Si preguntas por el correo o la agenda y el modelo solicita una búsqueda, el servidor local pide a Empremta el intervalo de fechas y los detalles de los mensajes o citas. El filtrado se hace en el Mac. El proveedor puede recibir hasta cuatro resultados breves con remitentes, asuntos, extractos y horarios. Se consultan los datos sincronizados en Empremta. Còdol no identifica a quien habla y cualquier persona cerca del Mac podría oír esos datos. Evita activar el modo personal en espacios compartidos.
 
-Para usar la IA con un servidor gestionado por separado hace falta arrancar en este mismo Mac el [servidor de voz](../../relay/README.md) con su configuración privada. El servidor gestiona la clave de OpenAI. La app solo necesita el token que comparte con ese servidor. Cierra la app y, desde la raíz del proyecto en otra terminal, inicia una sesión con ese token.
+**Prueba de ejemplo.** Pregunta «¿Qué citas tengo mañana?» o «¿Hay algún correo de Ana de esta semana?». La integración con Empremta no modifica citas, no envía mensajes y no realiza búsquedas en segundo plano.
+
+El lanzador compila antes de pedir secretos. La clave del proveedor y el token personal se usan en el servidor Python y no se guardan en el proyecto ni se pasan a Swift. El simulador recibe un token local aleatorio que cambia en cada sesión. El servidor escucha en `127.0.0.1`, en el puerto 8787 por defecto.
+
+### Ajustes de inicio opcionales
+
+Puedes abrir la terminal en la raíz y elegir Gemini como opción predeterminada o cambiar el puerto si otra sesión ya está usando el habitual.
+
+```sh
+CODOL_PROVIDER=gemini CODOL_PORT=8788 ./prototipo/mac/Con_IA.command
+```
+
+El [servidor de voz](../../relay/README.md) permite definir `CODOL_MODEL`, `CODOL_TTS_MODEL` para la síntesis Gemini y `CODOL_TIMEOUT` entre 2 y 60 segundos. Si cambias de proveedor, usa un modelo compatible o deja las opciones de modelo sin definir. El único destino admitido para Empremta es `https://empremta.bauber.xyz/mcp`.
+
+### Servidor gestionado por separado
+
+Si ya tienes el servidor de voz en este Mac, inicia la app con el token **local de Còdol**. Usa este método solo si conoces la configuración del servidor. `CODOL_PROVIDER` y `CODOL_PERSONAL` informan a la app de los permisos para que el aviso corresponda con el servicio real. El servidor determina el destino y el acceso efectivo.
 
 ```sh
 export CODOL_TOKEN="$(python3 -c 'from getpass import getpass; print(getpass("Token local de Còdol > "))')"
-./prototipo/mac/Abrir.command
+CODOL_PROVIDER=openai CODOL_PERSONAL=0 ./prototipo/mac/Abrir.command
 unset CODOL_TOKEN
 ```
 
-El destino está limitado a `127.0.0.1`, puerto 8787. Si el servidor usa otro puerto, define también `CODOL_PORT` en la misma terminal. El token se pasa en memoria al proceso. El script excluye la clave del proveedor de la compilación y del arranque.
-
-Tras grabar una frase elige **Enviar a la IA…**. Cada envío exige una confirmación específica. El servidor local remite la grabación a OpenAI y la solicitud puede consumir crédito. La respuesta se identifica como voz generada por IA. Cancelar la espera interrumpe la recepción, aunque la consulta podría haberse enviado ya. Con el servidor desactivado se mantiene la reproducción local.
+Usa `CODOL_PROVIDER=gemini` si corresponde y `CODOL_PERSONAL=1` solo cuando el servidor tenga habilitada la lectura de Empremta. Para otro puerto, indica también `CODOL_PORT`. Si omites la información del proveedor o de los permisos, lee las advertencias de la sesión manual y comprueba la configuración del servidor antes del envío.
 
 ## Qué se prueba
 
@@ -143,6 +160,12 @@ Desde la raíz del proyecto, el primer comando genera el paquete sin abrirlo. El
 ```sh
 ./prototipo/mac/Abrir.command --build
 ./prototipo/mac/Abrir.command --test
+```
+
+Para verificar la selección del proveedor, el consentimiento, la ocultación de secretos y el cierre de sesión sin llamar a servicios externos, ejecuta el siguiente comando desde la raíz.
+
+```sh
+(cd prototipo/mac && python3 -B -m unittest -v test_session)
 ```
 
 Si hay voces instaladas en macOS, `python3 prototipo/mac/voces.py` ejecuta también un ensayo con voces sintéticas. Genera las muestras en una carpeta temporal sin reproducir sonido.
