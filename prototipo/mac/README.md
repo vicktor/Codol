@@ -10,7 +10,7 @@ Si recibiste **Codol.app**, ábrela con doble clic. Si tienes el código fuente,
 ./prototipo/mac/Abrir.command
 ```
 
-Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de comandos de Xcode con Swift. Si faltan, se instalan con `xcode-select --install`. El script compila para la arquitectura del Mac y deja una app con firma local en `prototipo/mac/build/1.5.0/Codol.app`. No requiere paquetes adicionales. Una copia compilada en Apple Silicon necesita un Mac compatible. La firma local carece de notarización de Apple.
+Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de comandos de Xcode con Swift. Si faltan, se instalan con `xcode-select --install`. El script compila para la arquitectura del Mac y deja una app con firma local en `prototipo/mac/build/1.6.0/Codol.app`. No requiere paquetes adicionales. Una copia compilada en Apple Silicon necesita un Mac compatible. La firma local carece de notarización de Apple.
 
 ## Probar PWR y BOOT
 
@@ -35,7 +35,7 @@ El resumen real usa `POST /summary` con el token del puente y cuerpo vacío. No 
 
 ## Panel web y actualizaciones de prueba
 
-1. Desde la pantalla principal de Còdol 1.5.0 pulsa **Panel web** y luego **Abrir en navegador**. Introduce el PIN de seis cifras de la ventana del simulador. El servidor escucha en una dirección `127.0.0.1` con puerto temporal. Así puedes probar a la vez una placa real en `codol.local` sin conflictos de nombre.
+1. Desde la pantalla principal de Còdol 1.6.0 pulsa **Panel web** y luego **Abrir en navegador**. Introduce el PIN de seis cifras de la ventana del simulador. El servidor escucha en una dirección `127.0.0.1` con puerto temporal. Así puedes probar a la vez una placa real en `codol.local` sin conflictos de nombre.
 2. Cambia brillo, volumen, despertar al levantar o gestos y guarda los ajustes. Comprueba en la app que coinciden. El volumen del sistema no cambia. El brillo y los gestos se reflejan en la simulación. El silencio boca abajo sigue funcionando.
 3. Pulsa **Probar actualización** en la web. El Mac genera y firma una imagen de prueba. Puedes cancelar desde la web mientras está pendiente. Para instalarla en el simulador, vuelve a la ventana de Còdol y haz un solo clic corto en el botón lateral **BOOT** cuando aparezca **Pulsa BOOT para instalar**. Tras la simulación del arranque debe subir el número de versión.
 4. Prueba otra vez y pulsa **Simular fallo**. Comprueba que se recupera el número de versión anterior. Prueba también **Desconectar USB** durante el proceso. Cierra la pestaña antigua y abre de nuevo el panel desde la app después de reconectar.
@@ -59,7 +59,7 @@ Cada botón reproduce un gesto completo desde su postura inicial. El panel prueb
 
 ## Probar la AMOLED 1.75C
 
-La 1.5.0 arranca con **AMOLED 1.75C · ESP32-S3** seleccionado. Usa el [clasificador de la placa](../../amoled175/main/wake175.c), los mismos pesos y un umbral de 0,95. No necesita Whisper, entrenamiento ni una cuenta de IA. Es la escucha de fábrica en USB. El micrófono, la acústica y la conversión de entrada del Mac pueden cambiar los resultados.
+La 1.6.0 arranca con **AMOLED 1.75C · ESP32-S3** seleccionado. Usa el [clasificador de la placa](../../amoled175/main/wake175.c), los mismos pesos y un umbral de 0,95. No necesita Whisper, entrenamiento ni una cuenta de IA. Es la escucha de fábrica en USB. El micrófono, la acústica y la conversión de entrada del Mac pueden cambiar los resultados.
 
 1. Pulsa **Probar frase**, espera a que se encienda el indicador del micrófono y di «Hola, Còdol» o «Còdol». Haz una pausa. El detector procesa segmentos de hasta 2 segundos.
 2. Para una serie de intentos elige **Probar un minuto**. Alterna las dos frases, deja un segundo entre ellas y prueba palabras parecidas como «Codo» y «Todo». Puedes parar antes del minuto. Este modo cuenta detecciones locales sin iniciar una conversación.
@@ -67,7 +67,7 @@ La 1.5.0 arranca con **AMOLED 1.75C · ESP32-S3** seleccionado. Usa el [clasific
 4. Si el historial muestra un guion, el modelo no devolvió una puntuación para las frases de activación. «Por debajo del umbral» indica una candidata con una puntuación inferior a 0,95. Las pruebas sin voz detectable no se cuentan como intentos puntuados.
 5. Con **Probar nota de voz…** puedes probar hasta doce frases en un WAV o M4A local y repetir el mismo archivo en IA Mac. Los historiales son independientes. **Borrar** borra solo los resultados del detector seleccionado. La app descarta los resultados al salir.
 
-Para verificar la equivalencia con el firmware se pueden generar los [480 clips de examen](../../pruebas/amoled175/) y ejecutar desde la raíz `prototipo/mac/build/1.5.0/Codol.app/Contents/MacOS/Codol --verify-175 /tmp/codol/test`. La prueba verifica la segmentación y las dos matrices de resultados de referencia.
+Para verificar la equivalencia con el firmware se pueden generar los [480 clips de examen](../../pruebas/amoled175/) y ejecutar desde la raíz `prototipo/mac/build/1.6.0/Codol.app/Contents/MacOS/Codol --verify-175 /tmp/codol/test`. La prueba verifica la segmentación y las dos matrices de resultados de referencia.
 
 ## IA Mac
 
@@ -94,7 +94,7 @@ CODOL_WHISPER_TINY="$HOME/Downloads/model.bin" ./prototipo/mac/Abrir.command --t
 
 ## Probar el comparador de la placa
 
-1. Comprueba que la esquina inferior indica **CÒDOL / MAC 1.5.0**. Selecciona la frase que quieras probar. Cada perfil tiene sus propias tres tomas, correcciones, sensibilidad y resultados. El selector sirve para separarlos. El detector compara sonidos y no transcribe lo que dices.
+1. Comprueba que la esquina inferior indica **CÒDOL / MAC 1.6.0**. Selecciona la frase que quieras probar. Cada perfil tiene sus propias tres tomas, correcciones, sensibilidad y resultados. El selector sirve para separarlos. El detector compara sonidos y no transcribe lo que dices.
 2. Pulsa **Grabar toma 1**, espera a que se indique que el micrófono está activo y di la frase elegida a tu ritmo habitual. Deja una pausa. Repite con las dos tomas restantes, variando un poco el ritmo de forma natural. Se admite una frase de 0,3 a 2 segundos y se espera hasta cinco segundos por toma.
    Si aparece **Tomas diferentes** y se ha guardado una variante, repite la frase con el mismo ritmo sin borrar el perfil. Si las dos últimas tomas coinciden entre sí y difieren de la primera, verás **Dos tomas coinciden**. En ese caso solo falta una toma válida. Si ves **Voz muy baja**, **Audio saturado** o **Frase incompleta**, corrige la causa indicada antes de volver a grabar.
 3. Para alternar las dos formas elige el otro perfil y graba también sus tres tomas. Activa **Ambas**. Aparece disponible cuando los dos perfiles están completos. Si solo quieres probar uno, basta con dejarlo seleccionado.
@@ -131,6 +131,18 @@ CODOL_WHISPER_TINY="$HOME/Downloads/model.bin" ./prototipo/mac/Abrir.command --t
 
 Las opciones de **Tareas** muestran únicamente gestos. **Conversación → Hablar** recorre las nueve formas de la boca en una secuencia de ejemplo. El audio real activa las nueve formas según el sonido. El [analizador](../../firmware/main/viseme.c) reconoce indicios de cierre, apertura, cinco vocales y fricción labial. Puede confundir sonidos rápidos o superpuestos. No transcribe lo que dices ni utiliza una llamada adicional a la IA.
 
+## Voz y personalidad
+
+Abre **Manos libres…** o **Conectar IA…** para elegir la voz y cómo responde Pelusa. Si ya hay una sesión, pulsa **Parar** si está escuchando y **Desconectar IA** antes de cambiarla.
+
+1. Elige el proveedor. En **Voz** encontrarás las voces en español instaladas y compatibles con **En este Mac**, diez opciones para OpenAI y treinta para Gemini. Las voces de la nube dependen del modelo y de la cuenta. Cambiar de proveedor borra la clave del formulario.
+2. Pulsa **Probar voz** para comparar el mismo saludo de Pelusa con distintas voces. **Detener** corta la reproducción. El micrófono permanece apagado. Con Apple la muestra es local. Con OpenAI o Gemini se necesita la clave y la muestra puede consumir crédito. Solo se solicita el saludo fijo, sin personalidad, historial ni acceso a Empremta.
+3. En **Personalidad**, elige **Pelusa**, **Serena**, **Chispeante** o **Directa**. Cada opción carga un texto que puedes editar. **Restaurar Pelusa** recupera el original. Admite hasta 900 bytes de texto en UTF-8. El texto guía el tono de las respuestas y deja intactos los límites de acceso a cuentas.
+4. Si marcas **Guardar voz y personalidad en este Mac**, la app guarda ambos ajustes por proveedor al iniciar una sesión. El texto se guarda en las preferencias locales. Para retirarlo, desmarca la casilla e inicia una sesión de ese proveedor. Las claves y los permisos de manos libres nunca se guardan en este perfil.
+5. Prueba la personalidad en una conversación. Por ejemplo, di «Me ha salido bien la primera prueba de la placa» y después «Ahora me preocupa que la batería dure poco». Comprueba si celebra el avance, adapta el tono y propone un paso útil sin prometer cifras de autonomía.
+
+La [personalidad inicial](../../relay/voices.json) propone hablar de tú, responder con calidez y curiosidad, usar humor suave y hacer una sola pregunta corta si falta información. En los servicios de nube el proveedor recibe el texto de personalidad con cada pregunta. Evita introducir información privada o credenciales.
+
 ## Hablar con OpenAI o Gemini
 
 1. Pulsa **Manos libres…** en la pantalla principal o abre [Con_IA.command](Con_IA.command). Aparecerá **Habla con Pelusa**.
@@ -139,7 +151,7 @@ Las opciones de **Tareas** muestran únicamente gestos. **Conversación → Habl
 4. Cuando aparezca **Di «Hola Còdol»**, di «Hola Còdol» o «Còdol» y haz una pausa. Espera a **Te escucho**, pregunta «¿Cuál es la capital de Italia?» y deja una pausa al final. Cada intervención puede durar hasta ocho segundos. El micrófono se cierra durante la consulta y la respuesta.
 5. Cuando vuelva **Te escucho**, pregunta «¿Qué río pasa por esa ciudad?» sin repetir la activación. Después de 15 segundos sin hablar, se borra el contexto en la app y vuelve la escucha local de la frase. **Parar** cierra el micrófono. Para cambiar de proveedor, usa **Desconectar IA** al salir del modo manos libres.
 
-**Privacidad y consumo.** La activación se detecta en el Mac con IA Mac si está incluida o con el detector de la 1.75C. No verifica quién habla y puede activarse por error. En la nube, el saludo y las preguntas pueden consumir crédito de API. Al iniciar manos libres autorizas el envío automático de cada pregunta de voz y hasta tres turnos anteriores de la misma conversación al proveedor elegido. El borrado del contexto local no controla la retención del proveedor. Con **En este Mac**, la transcripción, la respuesta y la síntesis son locales. Ninguna sesión automática tiene acceso a Empremta.
+**Privacidad y consumo.** La activación se detecta en el Mac con IA Mac si está incluida o con el detector de la 1.75C. No verifica quién habla y puede activarse por error. En la nube, el saludo y las preguntas pueden consumir crédito de API. Al iniciar manos libres autorizas el envío automático de cada pregunta de voz, la personalidad y hasta tres turnos anteriores de la misma conversación al proveedor elegido. El borrado del contexto local no controla la retención del proveedor. Con **En este Mac**, la transcripción, la respuesta y la síntesis son locales. Ninguna sesión automática tiene acceso a Empremta.
 
 **Modo manual y Empremta.** Para hacer una consulta suelta, elige **Modo manual** y pulsa **Una pregunta** o BOOT. Confirma los envíos al proveedor. Para preguntar «¿Qué citas tengo mañana?» activa antes **Empremta de solo lectura** con tu token personal. El filtrado de resultados se hace en el Mac. El proveedor puede recibir hasta cuatro resultados breves con remitentes, asuntos, extractos y horarios. Cualquier persona cerca del Mac podría oírlos. La integración no modifica citas, envía mensajes ni realiza búsquedas en segundo plano.
 
@@ -147,17 +159,17 @@ Las opciones de **Tareas** muestran únicamente gestos. **Conversación → Habl
 
 La app gráfica pasa las credenciales al proceso auxiliar por un canal privado en memoria. No las guarda en archivos ni las pasa como argumentos o variables de entorno. Al cerrar la app se detiene el servicio. El modo gráfico de voz no abre un puerto de escucha.
 
-Desde esta carpeta ejecuta `./Abrir.command --test-ia` y luego `bash test_dialogue.sh` para comprobar el saludo, cuatro preguntas, el reinicio del contexto y otra pregunta con respuestas simuladas, sin micrófono ni red. Con los [480 clips sintéticos](../../pruebas/amoled175/) también puedes ejecutar `build/1.5.0/Codol.app/Contents/MacOS/Codol --verify-handsfree /tmp/codol/test`. Estos ensayos no miden el acierto con tu propia voz.
+Desde esta carpeta ejecuta `./Abrir.command --test-ia` y luego `bash test_dialogue.sh` para comprobar el saludo, cuatro preguntas, el reinicio del contexto y otra pregunta con respuestas simuladas, sin micrófono ni red. Con los [480 clips sintéticos](../../pruebas/amoled175/) también puedes ejecutar `build/1.6.0/Codol.app/Contents/MacOS/Codol --verify-handsfree /tmp/codol/test`. Estos ensayos no miden el acierto con tu propia voz.
 
 ### Ajustes de inicio opcionales
 
 Para usar la interfaz anterior de Terminal añade `--terminal`. Este modo usa un servidor en `127.0.0.1` con un token aleatorio y el puerto 8787 por defecto. Por ejemplo, puedes cambiar el puerto y elegir Gemini como opción predeterminada.
 
 ```sh
-CODOL_PROVIDER=gemini CODOL_PORT=8788 ./prototipo/mac/Con_IA.command --terminal
+CODOL_PROVIDER=gemini CODOL_VOICE=Sulafat CODOL_PORT=8788 ./prototipo/mac/Con_IA.command --terminal
 ```
 
-El [servidor de voz](../../relay/README.md) permite definir `CODOL_MODEL`, `CODOL_TTS_MODEL` para la síntesis Gemini y `CODOL_TIMEOUT` entre 2 y 60 segundos. Si cambias de proveedor, usa un modelo compatible o deja las opciones de modelo sin definir. El único destino admitido para Empremta es `https://empremta.bauber.xyz/mcp`.
+El [servidor de voz](../../relay/README.md) permite elegir `CODOL_VOICE` y `CODOL_PERSONALITY`, y definir `CODOL_MODEL`, `CODOL_TTS_MODEL` para la síntesis Gemini y `CODOL_TIMEOUT` entre 2 y 60 segundos. Si cambias de proveedor, usa un modelo compatible o deja las opciones de modelo sin definir. El único destino admitido para Empremta es `https://empremta.bauber.xyz/mcp`.
 
 ### Servidor gestionado por separado
 

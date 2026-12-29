@@ -703,6 +703,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var request: (() -> Void)?
     private var voice: VoiceSession?
     private var voiceStarting = false
+    private var voiceSetup: VoiceSetup?
     private var hasVoice: Bool { voice != nil || !token.isEmpty }
     private let voiceNotice = NSTextField(labelWithString:"")
     private let disconnect = NSButton()
@@ -729,13 +730,13 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                              personal:ProcessInfo.processInfo.environment["CODOL_PERSONAL"])
     private let token = ProcessInfo.processInfo.environment["CODOL_TOKEN"] ?? ""
     private let port = Int(ProcessInfo.processInfo.environment["CODOL_PORT"] ?? "8787") ?? 0
-    private var idle: Bool { powered && !handsFree && !voiceStarting && pending == nil && webPanel == nil && motionPanel == nil && demoStart == nil && engine == nil && player == nil && !waiting && request == nil }
+    private var idle: Bool { powered && voiceSetup == nil && !handsFree && !voiceStarting && pending == nil && webPanel == nil && motionPanel == nil && demoStart == nil && engine == nil && player == nil && !waiting && request == nil }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 810, height: 694),
                           styleMask: [.titled,.closable,.miniaturizable,.fullSizeContentView],
                           backing: .buffered, defer: false)
-        window.title = "Còdol 1.5.0"
+        window.title = "Còdol 1.6.0"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
@@ -857,7 +858,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         disconnect.target = self
         disconnect.action = #selector(endVoice)
         page.addSubview(disconnect)
-        label(NSTextField(labelWithString:"CÒDOL    /    MAC  1.5.0"),NSRect(x:485,y:7,width:170,height:22),
+        label(NSTextField(labelWithString:"CÒDOL    /    MAC  1.6.0"),NSRect(x:485,y:7,width:170,height:22),
               11,.semibold,0x92abc5,.left)
         buttons.perform = { [weak self] event in self?.physical(event) }
         buttons.rehearse = { [weak self] sample in self?.beginConfirmation(.rehearse(sample)) }
@@ -877,6 +878,8 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         submenu.addItem(withTitle: "Cerrar Còdol", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = submenu; menu.addItem(appItem)
         let edit = NSMenu(title:"Edición"), editItem = NSMenuItem()
+        edit.addItem(withTitle:"Cortar",action:#selector(NSText.cut(_:)),keyEquivalent:"x")
+        edit.addItem(withTitle:"Copiar",action:#selector(NSText.copy(_:)),keyEquivalent:"c")
         edit.addItem(withTitle:"Pegar",action:#selector(NSText.paste(_:)),keyEquivalent:"v")
         edit.addItem(withTitle:"Seleccionar todo",action:#selector(NSText.selectAll(_:)),keyEquivalent:"a")
         editItem.submenu = edit; menu.addItem(editItem)
@@ -1119,18 +1122,33 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func connectVoice() {
-        guard idle, !hasVoice, !isPreview, window.attachedSheet == nil,
-              let (provider,key,personal,automatic) = VoiceSession.settings() else { return }
+        guard idle, !hasVoice, !isPreview, window.attachedSheet == nil else { return }
+        guard let setup = VoiceSetup.make() else {
+            update(6,"Faltan las voces","Vuelve a compilar Còdol con Abrir.command.")
+            return
+        }
+        voiceSetup = setup
+        setup.show(in:window) { [weak self] selection in
+            guard let self else { return }
+            self.voiceSetup = nil
+            if let selection, self.idle { self.openVoice(selection) }
+        }
+    }
+
+    private func openVoice(_ selection:VoiceSetup.Selection) {
+        let provider = selection.provider, key = selection.key, personal = selection.personal
+        let automatic = selection.automatic
+        let voiceID = selection.voiceID, personality = selection.personality
         let info = VoiceDisclosure(provider:provider,personal:personal.isEmpty ? "0" : "1")
         if provider == "local" {
-            connected(VoiceSession.onThisMac(),info,automatic)
+            connected(VoiceSession.onThisMac(voiceID:voiceID,personality:personality),info,automatic)
             return
         }
         let service = VoiceSession()
         voiceStarting = true
         update(3,"Preparando la voz","Iniciando el servicio en el Mac. El micrófono sigue apagado.")
         DispatchQueue.global(qos:.userInitiated).async { [weak self] in
-            let result = Result { try service.start(provider:provider,key:key,personal:personal) }
+            let result = Result { try service.start(provider:provider,key:key,personal:personal,voiceID:voiceID,personality:personality) }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.voiceStarting else { service.stop(); return }
                 self.voiceStarting = false
@@ -1210,6 +1228,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func sleepOrLock(_ note:Notification) {
+        voiceSetup?.cancel()
         guard handsFree else { return }
         stopConversation()
         update(1,"Escucha detenida","Se ha cerrado la conversación al suspender la sesión del Mac.")
@@ -1498,7 +1517,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         send.isEnabled = idle && (!hasVoice || !clip.isEmpty)
         send.title = hasVoice ? (voice?.onDevice == true ? "Preguntar al Mac" : disclosure.name.map { "Enviar a \($0)…" } ?? "Enviar a la IA…") : "Conectar IA…"
         send.accent = !hasVoice && idle ? 0x9fe0ff : nil
-        send.toolTip = !hasVoice ? "Elige OpenAI, Gemini o la IA del Mac." : voice?.onDevice == true ? "Consulta en este Mac." : disclosure.details
+        send.toolTip = !hasVoice ? "Elige proveedor, voz y personalidad de Pelusa." : voice?.onDevice == true ? "Consulta en este Mac." : disclosure.details
         if handsFree {
             voiceNotice.stringValue = "Manos libres · \(disclosure.recipient)\n" +
                 (voice?.onDevice == true ? "La voz se procesa en este Mac." :
@@ -2192,6 +2211,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationWillTerminate(_ note: Notification) {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         stopConversation()
+        voiceSetup?.cancel()
         voiceStarting = false; voice?.stop(); voice = nil
         buttons.reset(); webPanel?.stop(); timer?.invalidate(); waiting = false; request?(); request = nil
         stopInput(); capture = nil; stream = nil; player?.stop(); playbackMouth = nil; clip = Data(); codol_kws_clear_all()
@@ -2248,6 +2268,7 @@ if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--icon" {
 } else if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--verify-handsfree" {
     try HandsFreeAudio.verify(URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
 } else if CommandLine.arguments.contains("--test-ia") {
+    try VoiceSetup.verify()
     try VoiceSession.verify()
 } else if CommandLine.arguments.contains("--test-panel") {
     try Maintenance175.testLoopback()

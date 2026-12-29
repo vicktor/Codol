@@ -21,7 +21,8 @@ class TestGui(unittest.TestCase):
         result = subprocess.run(
             [session.sys.executable, "-IB", str(session.HERE / "session.py"), "--gui"],
             cwd=session.HERE.parent, capture_output=True, timeout=10, input=commands,
-            env={"CODOL_PORT": "invalid", "CODOL_EMPREMTA_TOKEN": "invalid"})
+            env={"CODOL_PORT": "invalid", "CODOL_EMPREMTA_TOKEN": "invalid",
+                 "CODOL_VOICE": "invalid", "CODOL_PERSONALITY": "sk-fake"})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, b"")
         self.assertEqual([json.loads(line) for line in result.stdout.splitlines()],
@@ -45,6 +46,31 @@ class TestGui(unittest.TestCase):
                     b'{"provider":"openai","key":"mock-key"}', b'\xff\n', b'x' * 4096 + b'\n'):
             reply, = self.run_gui(bad, expected=1)
             self.assertEqual(set(reply), {"error"})
+
+    def test_voice_and_personality_are_session_options_only(self):
+        opts = {"provider": "openai", "key": "mock-key", "voice": "marin",
+                "personality": "Habla con calma.\nExplica con ejemplos."}
+        script = [opts, {"greeting": True}, self.question(str(uuid4()), 1),
+                  {"voice": self.question(None, 2)["voice"], "personality": "Otra"},
+                  {"greeting": True, "voice": "shimmer"}]
+        data = b"".join(json.dumps(item).encode() + b"\n" for item in script)
+        with patch.object(session.relay, "provider_json", return_value=self.openai_reply(b"\x00\x05" * 4000)) as api:
+            ready, *results = self.run_gui(data)
+            self.assertEqual(ready, {"ready": True})
+            self.assertEqual([x["status"] for x in results], [200, 200, 400, 400])
+            preview, question = api.call_args_list
+            for call in (preview, question):
+                self.assertEqual(call.args[1]["audio"]["voice"], opts["voice"])
+                self.assertEqual(call.args[0].personality, opts["personality"])
+            self.assertNotIn("Habla con calma", str(preview.args[1]))
+            self.assertIn("Habla con calma", str(question.args[1]))
+        for bad in ({"voice": "Kore"}, {"voice": []}, {"personality": ""},
+                    {"personality": "Estilo privado mock-key"}, {"personality": 10},
+                    {"personality": "Estilo privado" + "á" * 450}):
+            line = json.dumps({**opts, **bad}, ensure_ascii=False).encode() + b"\n"
+            reply, = self.run_gui(line, expected=1)
+            self.assertEqual(set(reply), {"error"})
+            self.assertNotIn("Estilo privado", reply["error"])
 
     def test_audio_and_summary(self):
         token = "emps_" + "0" * 43
@@ -224,6 +250,7 @@ class TestSession(unittest.TestCase):
                      "CODOL_TOKEN": "stale-local", "CODOL_EMPREMTA_TOKEN": "stale-private",
                      "CODOL_PERSONAL": "1", "CODOL_PROVIDER": "other", "CODOL_PORT": "8788",
                      "CODOL_TIMEOUT": "39", "CODOL_MODEL": "fake-model", "CODOL_TTS_MODEL": "fake-tts",
+                     "CODOL_VOICE": "mock-voice", "CODOL_PERSONALITY": "mock-style",
                      "CODOL_EMPREMTA_URL": "https://empremta.bauber.xyz/mcp", "OTHER_TOOL_TOKEN": "dummy"}
 
         def config(env):
@@ -247,6 +274,8 @@ class TestSession(unittest.TestCase):
                     self.assertEqual(raw["CODOL_MODEL"], "fake-model")
                     self.assertEqual(raw["CODOL_TIMEOUT"], "39")
                     self.assertEqual(raw["CODOL_TTS_MODEL"], "fake-tts")
+                    self.assertEqual(raw["CODOL_VOICE"], "mock-voice")
+                    self.assertEqual(raw["CODOL_PERSONALITY"], "mock-style")
                     self.assertNotIn("stale-", str(raw))
                     self.assertNotIn("mock-", str(start.call_args) + output.getvalue())
                     env = start.call_args.kwargs["env"]

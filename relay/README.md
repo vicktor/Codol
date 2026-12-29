@@ -1,6 +1,6 @@
 # Còdol · Servidor de voz opcional
 
-Para un prototipo privado. El ESP32-S3 detecta la frase de activación en local. Cuando está habilitada la voz por red, envía la consulta al servidor. El servidor llama al proveedor elegido, OpenAI o Gemini, y devuelve audio mono para el altavoz. También puede consultar correo y calendario sincronizados en Empremta si habilitas esa opción. Cada petición HTTP de la placa es independiente. El dispositivo debe indicar al usuario cuándo se envía su voz y que la respuesta está generada por IA.
+Para un prototipo privado. Mantén [voices.json](voices.json) junto a `server.py` y `empremta.py` en la instalación. El ESP32-S3 detecta la frase de activación en local. Cuando está habilitada la voz por red, envía la consulta al servidor. El servidor llama al proveedor elegido, OpenAI o Gemini, y devuelve audio mono para el altavoz. También puede consultar correo y calendario sincronizados en Empremta si habilitas esa opción. Cada petición HTTP de la placa es independiente. El dispositivo debe indicar al usuario cuándo se envía su voz y que la respuesta está generada por IA.
 
 Para probar con el [simulador de Mac](../prototipo/mac/#hablar-con-openai-o-gemini), abre `Con_IA.command` y elige proveedor. La interfaz gráfica usa un canal privado con el proceso auxiliar. En manos libres, tras el saludo, envía cada pregunta automáticamente con hasta tres turnos anteriores. El contexto local se borra tras 15 segundos de silencio o al parar. La opción de Apple Intelligence funciona sin este servidor. El servidor usa Python 3.11 o posterior y su biblioteca estándar, con la zona de sistema `Europe/Madrid` instalada. Solo escucha en `127.0.0.1`. Requiere un proxy HTTPS en la misma máquina para conectar el dispositivo. Este paquete no crea cuentas, no registra dominios ni abre puertos.
 
@@ -41,6 +41,8 @@ El mensaje de arranque indica la dirección de bucle local. Con Ctrl+C se detien
 | `CODOL_TOKEN` | Obligatorio | 32–128 caracteres ASCII, letras, cifras, punto, guion, guion bajo o virgulilla |
 | `CODOL_PROVIDER` | `openai` | `openai` o `gemini` |
 | `OPENAI_API_KEY` o `GEMINI_API_KEY` | Obligatoria para el proveedor elegido | Distinta del token del equipo |
+| `CODOL_VOICE` | `alloy` o `Kore` | Nombre exacto del [catálogo](voices.json) del proveedor |
+| `CODOL_PERSONALITY` | Pelusa | Estilo de conversación de hasta 900 bytes UTF-8, sin credenciales |
 | `CODOL_MODEL` | `gpt-audio-1.5` o `gemini-3.8-flash` | Modelo compatible con entrada de audio y llamadas a funciones |
 | `CODOL_TTS_MODEL` | `gemini-3.8-flash-tts` | Solo Gemini, síntesis en WAV |
 | `CODOL_EMPREMTA_TOKEN` | Desactivado | Token personal `emps_…`, exclusivo de la cuenta del propietario |
@@ -52,6 +54,18 @@ El mensaje de arranque indica la dirección de bucle local. Con Ctrl+C se detien
 | `CODOL_MAX_TOKENS` | 512 | 64–1024 tokens como máximo en la respuesta del modelo |
 
 OpenAI recibe WAV con [Chat Completions](https://developers.openai.com/api/docs/guides/audio-chat-completions) y devuelve voz directamente. Gemini recibe [audio en Interactions](https://ai.google.dev/gemini-api/docs/audio) y su respuesta breve pasa a [síntesis](https://ai.google.dev/gemini-api/docs/speech-generation). Elige un proyecto con los modelos habilitados y límites de coste. No hay reintentos ni cambio automático de proveedor. Se hace una llamada de generación con OpenAI o dos con Gemini, más una si hay que resumir resultados. El límite de consultas se aplica por proceso y se restablece al reiniciar. Mantén el plazo total por debajo de los 30 s del dispositivo. La resolución DNS y el transporte pueden añadir latencia.
+
+### Elegir voz y personalidad para la placa
+
+El ESP32 utiliza la voz que genera el servidor. Para cambiar el perfil, configura el proceso del servidor antes de arrancarlo o reinícialo con los ajustes nuevos. Por ejemplo, para OpenAI puedes usar lo siguiente.
+
+```sh
+export CODOL_PROVIDER=openai
+export CODOL_VOICE=coral
+export CODOL_PERSONALITY='Habla de tú, con calma y humor suave. Ofrece un paso concreto cuando haya un problema.'
+```
+
+Para Gemini, usa `CODOL_PROVIDER=gemini` y una voz de su catálogo como `Sulafat`. Elige un modelo y una cuenta que admitan la voz. La misma voz lee el saludo del Mac y el resumen del día. El proveedor recibe el estilo como preferencia de tono de las preguntas de conversación. Los textos fijos de prueba y resumen quedan fuera de ese ajuste. Evita incluir datos privados. El simulador gráfico mantiene sus propios ajustes por proveedor y no cambia la configuración de un servidor externo.
 
 ## Consultar Empremta
 

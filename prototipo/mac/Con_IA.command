@@ -16,5 +16,5 @@ if ! python3 -I -c 'import sys; sys.exit(sys.version_info < (3,11))'; then
     exit 1
 fi
 ./Abrir.command --build
-export CODOL_PROVIDER CODOL_MODEL CODOL_TTS_MODEL CODOL_PORT CODOL_TIMEOUT CODOL_EMPREMTA_URL
+export CODOL_PROVIDER CODOL_VOICE CODOL_PERSONALITY CODOL_MODEL CODOL_TTS_MODEL CODOL_PORT CODOL_TIMEOUT CODOL_EMPREMTA_URL
 exec python3 -IB session.py

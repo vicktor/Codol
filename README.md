@@ -21,9 +21,9 @@ El simulador comparte con el ESP32 el dibujo y la detección de actividad vocal.
 
 ### Preguntar a Pelusa por voz
 
-En el Mac abre [Con_IA.command](prototipo/mac/Con_IA.command), elige OpenAI, Gemini o, si está disponible, **En este Mac · Apple Intelligence**. Pulsa **Iniciar manos libres** una vez y espera el saludo. Di «Hola Còdol», espera a ver **Te escucho** y pregunta. Puedes seguir hablando al terminar cada respuesta. Tras 15 segundos sin hablar, la app olvida el diálogo y vuelve a esperar la frase. **Parar** apaga la escucha.
+En el Mac abre [Con_IA.command](prototipo/mac/Con_IA.command), elige OpenAI, Gemini o, si está disponible, **En este Mac · Apple Intelligence**. Con **Probar voz** puedes escuchar el mismo saludo con distintas voces. Elige un estilo en [Voz y personalidad](prototipo/mac/#voz-y-personalidad), edita el texto si quieres y pulsa **Iniciar manos libres** una vez. Espera el saludo. Di «Hola Còdol», espera a ver **Te escucho** y pregunta. Puedes seguir hablando al terminar cada respuesta. Tras 15 segundos sin hablar, la app olvida el diálogo y vuelve a esperar la frase. **Parar** apaga la escucha.
 
-Con OpenAI o Gemini, el saludo y las preguntas pueden consumir crédito. Se envían automáticamente la pregunta y hasta tres turnos anteriores. Para consultar el correo o la agenda con [Empremta](relay/#consultar-empremta), elige **Modo manual** y confirma cada envío. [Guía de la prueba en Mac](prototipo/mac/#hablar-con-openai-o-gemini).
+Con OpenAI o Gemini, las pruebas de voz, el saludo y las preguntas pueden consumir crédito. En manos libres se envían automáticamente la pregunta, la personalidad y hasta tres turnos anteriores. Para consultar el correo o la agenda con [Empremta](relay/#consultar-empremta), elige **Modo manual** y confirma cada envío. [Guía de la prueba en Mac](prototipo/mac/#hablar-con-openai-o-gemini).
 
 En la placa elige la opción **2** del instalador y configura el [servidor HTTPS](relay/). El servidor guarda las claves y decide el proveedor. En batería no se consulta Empremta en segundo plano. La voz de activación no identifica al hablante. Cualquier persona cerca del dispositivo podría pedir y oír información personal.
 
@@ -35,7 +35,7 @@ Puedes ensayar el proceso desde [Panel web en el Mac](prototipo/mac/#panel-web-y
 
 ![Pelusa saluda, escucha, piensa y habla](firmware/graficos/expresiones.png)
 
-En el [simulador 1.5.0](prototipo/mac/) encontrarás **21 gestos** y **9 bocas** debajo de Pelusa. Elige cualquiera de los dos menús o recorre las 30 opciones con las flechas. Toca a Pelusa para volver al saludo. La [demo de 12 segundos](firmware/graficos/Pelusa.mp4) muestra el ciclo de una conversación.
+En el [simulador 1.6.0](prototipo/mac/) encontrarás **21 gestos** y **9 bocas** debajo de Pelusa. Elige cualquiera de los dos menús o recorre las 30 opciones con las flechas. Toca a Pelusa para volver al saludo. La [demo de 12 segundos](firmware/graficos/Pelusa.mp4) muestra el ciclo de una conversación.
 
 En la [prueba con sonido](firmware/graficos/Pelusa-voz.mp4), Pelusa mueve la boca al ritmo de una voz sintética local. El simulador y las placas estiman la forma de la boca a partir del audio que reproducen, incluida la respuesta de OpenAI o Gemini. El cálculo local es aproximado y no necesita otra petición al servidor.
 

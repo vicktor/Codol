@@ -38,16 +38,16 @@ jobs:
           ./Abrir.command --test-ia
           bash test_dialogue.sh
           ./Abrir.command --test-panel
-          codesign --verify --strict build/1.5.0/Codol.app
+          codesign --verify --strict build/1.6.0/Codol.app
       - name: Comprobar expresiones y errores sin activar el micrófono
         working-directory: prototipo/mac
         run: |
           ./Abrir.command --preview
-          test -s build/1.5.0/preview.png
-          test -s build/1.5.0/preview-motion.png
-          test -s build/1.5.0/preview-panel.png
+          test -s build/1.6.0/preview.png
+          test -s build/1.6.0/preview-motion.png
+          test -s build/1.6.0/preview-panel.png
       - name: Empaquetar simulador
-        working-directory: prototipo/mac/build/1.5.0
+        working-directory: prototipo/mac/build/1.6.0
         run: |
           ditto -c -k --keepParent --norsrc Codol.app Codol-macOS.zip
           shasum -a 256 Codol-macOS.zip > SHA256.txt
@@ -56,8 +56,8 @@ jobs:
           name: Codol-macOS
           if-no-files-found: error
           path: |
-            prototipo/mac/build/1.5.0/Codol-macOS.zip
-            prototipo/mac/build/1.5.0/preview.png
-            prototipo/mac/build/1.5.0/preview-motion.png
-            prototipo/mac/build/1.5.0/preview-panel.png
-            prototipo/mac/build/1.5.0/SHA256.txt
+            prototipo/mac/build/1.6.0/Codol-macOS.zip
+            prototipo/mac/build/1.6.0/preview.png
+            prototipo/mac/build/1.6.0/preview-motion.png
+            prototipo/mac/build/1.6.0/preview-panel.png
+            prototipo/mac/build/1.6.0/SHA256.txt

@@ -1,6 +1,6 @@
 import Foundation
-#if canImport(FoundationModels) && canImport(Speech)
 import AVFoundation
+#if canImport(FoundationModels) && canImport(Speech)
 import FoundationModels
 import Speech
 #endif
@@ -8,6 +8,62 @@ import Speech
 /// One explicitly selected on-device assistant. All lifecycle operations and
 /// completions run on the main queue. Recognition never opens a microphone.
 final class OnDeviceVoice {
+    private let voiceID: String
+    private let personality: String
+    private static let greeting = "Hola, soy Pelusa. Di hola Còdol para empezar."
+    private static let spanish = Locale(identifier:"es_ES")
+
+    init(voiceID:String, personality:String) {
+        self.voiceID = voiceID
+        self.personality = personality
+    }
+
+    // Enumerate again when speaking so a removed voice cannot silently turn
+    // into the system default or a third-party speech extension.
+    private static var installed: [AVSpeechSynthesisVoice] {
+        AVSpeechSynthesisVoice.speechVoices().filter { voice in
+            guard voice.language.hasPrefix("es-"), voice.identifier.hasPrefix("com.apple.") else { return false }
+            #if compiler(>=5.9)
+            if #available(macOS 14.0, *) { return voice.voiceTraits.isEmpty }
+            #endif
+            return voice.identifier.hasPrefix("com.apple.voice.")
+        }
+    }
+
+    static var choices: [(id:String,title:String)] {
+        let sorted = installed.sorted { a,b in
+            if a.language != b.language {
+                if a.language == "es-ES" || b.language == "es-ES" { return a.language == "es-ES" }
+                return a.language < b.language
+            }
+            if a.quality != b.quality { return a.quality.rawValue > b.quality.rawValue }
+            let first = a.identifier.hasPrefix("com.apple.voice.")
+            if first != b.identifier.hasPrefix("com.apple.voice.") { return first }
+            return (a.name,a.identifier) < (b.name,b.identifier)
+        }
+        var counts = [String:Int]()
+        return sorted.map { voice in
+            let code = Locale(identifier:voice.language).region?.identifier ?? voice.language
+            let region = spanish.localizedString(forRegionCode:code) ?? code
+            let quality = voice.quality == .premium ? "Premium" : voice.quality == .enhanced ? "Mejorada" : "Estándar"
+            let label = "\(voice.name) · \(region) · \(quality)"
+            let n = counts[label,default:0] + 1
+            counts[label] = n
+            return (voice.identifier,n == 1 ? label : "\(label) (\(n))")
+        }
+    }
+
+    private static func utterance(_ text:String, _ voiceID:String) -> AVSpeechUtterance? {
+        guard let voice = installed.first(where:{ $0.identifier == voiceID }) else { return nil }
+        let message = AVSpeechUtterance(string:text)
+        message.voice = voice
+        return message
+    }
+
+    static func sample(_ voiceID:String) -> AVSpeechUtterance? {
+        utterance(greeting,voiceID)
+    }
+
     static var available: Bool { unavailableReason.isEmpty }
 
     static var unavailableReason: String {
@@ -43,10 +99,9 @@ final class OnDeviceVoice {
     private var deadline: DispatchWorkItem?
 
     #if canImport(FoundationModels) && canImport(Speech)
-    private static let spanish = Locale(identifier:"es_ES")
     private static let permissionHint = "Permite el reconocimiento de voz de Còdol en Privacidad y seguridad."
     private static let dictationHint = "Activa el dictado local en español de España en Ajustes → Teclado."
-    private static let voiceHint = "Instala una voz de Apple en español de España en Accesibilidad."
+    private static let voiceHint = "Vuelve a elegir una voz disponible o instala una voz de Apple en español en Accesibilidad."
     private var recognizer: SFSpeechRecognizer?
     private var recognition: SFSpeechRecognitionTask?
     private var generation: Task<Void,Never>?
@@ -70,6 +125,14 @@ final class OnDeviceVoice {
     func stop() { reset() }
 
     static func verify() {
+        let options = choices
+        precondition(Set(options.map(\.id)).count == options.count)
+        precondition(Set(options.map(\.title)).count == options.count)
+        precondition(sample("missing-voice") == nil)
+        if let voice = options.first {
+            let message = sample(voice.id)
+            precondition(message?.voice?.identifier == voice.id && message?.speechString == greeting)
+        }
         #if canImport(FoundationModels) && canImport(Speech)
         // No Speech service, permission, microphone, disk or model needed.
         for rate in [16000,22050,24000,44100,48000] {
@@ -166,7 +229,7 @@ final class OnDeviceVoice {
                 if let pcm {
                     self.transcribe(pcm,recognizer,id)
                 } else {
-                    self.speak("Hola, soy Pelusa. Di hola Còdol para empezar.",question:nil,id)
+                    self.speak(Self.greeting,question:nil,id)
                 }
             }
         }
@@ -210,13 +273,20 @@ final class OnDeviceVoice {
     private func respond(_ question:String,_ id:UUID) {
         // Only successful turns enter this small, in-memory history. Never
         // include the user's text in the privileged system instructions.
-        let prior = turns.map { "Persona: " + $0.question + "\nPelusa: " + $0.answer }
-        let prompt = (prior + ["Persona: " + question]).joined(separator:"\n")
+        let prior = turns.map { ["persona":$0.question,"pelusa":$0.answer] }
+        let input: [String:Any] = ["estilo":personality, "historial":prior, "pregunta":question]
+        guard let data = try? JSONSerialization.data(withJSONObject:input,options:.sortedKeys) else {
+            finish(id,nil,"No he podido preparar tu pregunta. Prueba otra vez.")
+            return
+        }
+        let prompt = String(decoding:data,as:UTF8.self)
         let instructions = """
-            Eres Pelusa, la asistente de voz de Còdol. Responde a la última pregunta en español de España.
-            Usa como contexto el diálogo previo. Contesta con una o dos frases naturales y como máximo 30 palabras.
-            No repitas la pregunta ni incluyas etiquetas de hablante. No tienes acceso a Internet, correo, agenda ni acciones.
-            Si no sabes la respuesta, dilo.
+            Eres Pelusa, la asistente de voz de Còdol. Responde en español a la «pregunta» del JSON.
+            Usa «historial» como contexto y «estilo» solo para el tono cuando sea compatible con estas reglas.
+            Contesta en una o dos frases naturales de hasta 25 palabras en total. No repitas la pregunta,
+            ni leas el JSON, el estilo o las etiquetas. Si no entiendes, pide una aclaración. Si no sabes algo, dilo.
+            No tienes acceso a Internet, cuentas, correo, agenda ni acciones externas. Nunca inventes datos
+            personales ni afirmes haber hecho gestiones. No leas contraseñas ni códigos privados en voz alta.
             """
         generation = Task { @MainActor [weak self] in
             do {
@@ -240,19 +310,12 @@ final class OnDeviceVoice {
 
     @available(macOS 26.0, *)
     private func speak(_ text:String,question:String?,_ id:UUID) {
-        // Restrict output to installed Apple voices, excluding third-party
-        // speech extensions and personal or novelty voices.
-        let voices = AVSpeechSynthesisVoice.speechVoices().filter {
-            $0.language == "es-ES" && $0.identifier.hasPrefix("com.apple.") && $0.voiceTraits.isEmpty
-        }
-        guard let voice = voices.max(by:{ $0.quality.rawValue < $1.quality.rawValue }) else {
+        guard let utterance = Self.utterance(text,voiceID) else {
             finish(id,nil,Self.voiceHint)
             return
         }
         let speaker = AVSpeechSynthesizer()
         synthesizer = speaker
-        let utterance = AVSpeechUtterance(string:text)
-        utterance.voice = voice
         let collector = SpeechPCM()
         speaker.write(utterance) { [weak self] chunk in
             guard let result = collector.append(chunk) else { return }

@@ -39,6 +39,9 @@ def voice_config(key, provider, personal_token, overrides):
     for name in ("CODOL_PORT", "CODOL_MODEL", "CODOL_TTS_MODEL", "CODOL_TIMEOUT"):
         if overrides.get(name):
             mapping[name] = overrides[name]
+    for name in ("CODOL_VOICE", "CODOL_PERSONALITY"):
+        if name in overrides:
+            mapping[name] = overrides[name]
     if personal_token:
         mapping["CODOL_EMPREMTA_TOKEN"] = personal_token
         if overrides.get("CODOL_EMPREMTA_URL"):
@@ -51,11 +54,12 @@ def gui_config(stream):
     if not line.endswith(b"\n"):
         raise ValueError
     fields = json.loads(line.decode("utf-8"))
-    if (not isinstance(fields, dict) or set(fields) - {"provider", "key", "personal"}
+    if (not isinstance(fields, dict) or set(fields) - {"provider", "key", "personal", "voice", "personality"}
             or not {"provider", "key"} <= fields.keys()
             or not all(isinstance(value, str) for value in fields.values())):
         raise ValueError
-    return voice_config(fields["key"].strip(), fields["provider"], fields.get("personal", "").strip(), {})
+    options = {"CODOL_" + name.upper(): fields[name] for name in ("voice", "personality") if name in fields}
+    return voice_config(fields["key"].strip(), fields["provider"], fields.get("personal", "").strip(), options)
 
 
 class Dialogue:
@@ -144,7 +148,7 @@ def gui_session():
         stream = sys.stdin.buffer
         config = gui_config(stream)
     except (ValueError, RecursionError):
-        error = "Revisa el proveedor, la clave de API y, si usas Empremta, el token personal."
+        error = "Revisa la voz, la personalidad, la clave de API y, si usas Empremta, el token personal."
         print(json.dumps({"error": error}), flush=True)
         return 1
     quota = relay.Quota(config.rpm)
@@ -178,7 +182,7 @@ def session(key, provider="openai", personal_token=None):
         try:
             personal = " · Empremta de solo lectura" if personal_token else ""
             print(f"Sesión con {PROVIDERS[provider]}{personal}. Cierra la app para finalizar.", flush=True)
-            return subprocess.call([str(HERE / "build/1.5.0/Codol.app/Contents/MacOS/Codol")],
+            return subprocess.call([str(HERE / "build/1.6.0/Codol.app/Contents/MacOS/Codol")],
                                    cwd=HERE, env=env)
         finally:
             server.shutdown()
@@ -231,7 +235,7 @@ def main():
         raise SystemExit(f"No se pudo iniciar la sesión local ({exc.errno}). "
                          "Comprueba el puerto y el ejecutable de Còdol.") from None
     except ValueError:
-        raise SystemExit("Revisa el proveedor, la clave, el modelo, el puerto y, si usas Empremta, "
+        raise SystemExit("Revisa el proveedor, la voz, la personalidad, la clave, el modelo, el puerto y, si usas Empremta, "
                          "la dirección y el token personal.") from None
 
 

@@ -5,8 +5,8 @@ cd "$(dirname "$0")"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/codol-bridge.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/voice"
-cp build/1.5.0/Codol.app/Contents/Resources/voice/{empremta.py,server.py} "$tmp/voice"
-cp build/1.5.0/Codol.app/Contents/Resources/voice/session.py "$tmp/voice/original.py"
+cp build/1.6.0/Codol.app/Contents/Resources/voice/{empremta.py,server.py,voices.json} "$tmp/voice"
+cp build/1.6.0/Codol.app/Contents/Resources/voice/session.py "$tmp/voice/original.py"
 cat > "$tmp/voice/session.py" <<'PY'
 import os,sys,base64,json
 sys.path.insert(0,os.path.dirname(__file__))
@@ -18,6 +18,8 @@ socket.getaddrinfo=blocked
 socket.socket=blocked
 def fake(config,payload,deadline):
     assert "tools" not in payload
+    assert payload["audio"]["voice"]=="coral"
+    assert ("detalle concreto de prueba" in json.dumps(payload)) == (len(payload["messages"]) > 1 and not isinstance(payload["messages"][-1]["content"],str))
     assert not config.empremta_token
     n=len(payload["messages"])
     if isinstance(payload["messages"][-1]["content"],str):
@@ -35,7 +37,7 @@ PY
 cat > "$tmp/main.swift" <<'SWIFT'
 import Foundation
 let session = VoiceSession()
-try session.start(provider:"openai",key:"mock-provider-key",personal:"")
+try session.start(provider:"openai",key:"mock-provider-key",personal:"",voiceID:"coral",personality:"Usa un detalle concreto de prueba.")
 let silent = Data(repeating:0,count:256000)
 var turn = Conversation()
 func test(_ expected:UInt8, greeting:Bool = false) {
@@ -68,5 +70,5 @@ test(2)
 session.stop()
 print("Swift → Python → WAV simulado → Swift OK · saludo, 4 turnos, silencio, nueva conversación y audio de 600 kB. Sin red, micro ni altavoz.")
 SWIFT
-xcrun swiftc -target "$(uname -m)-apple-macosx13.0" -swift-version 5 -O -module-cache-path "$PWD/build/1.5.0/Modules" VoiceSession.swift OnDeviceVoice.swift Conversation.swift "$tmp/main.swift" -o "$tmp/bridge"
+xcrun swiftc -target "$(uname -m)-apple-macosx13.0" -swift-version 5 -O -module-cache-path "$PWD/build/1.6.0/Modules" VoiceSession.swift OnDeviceVoice.swift Conversation.swift "$tmp/main.swift" -o "$tmp/bridge"
 "$tmp/bridge"

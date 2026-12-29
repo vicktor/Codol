@@ -1,90 +1,5 @@
 import AppKit
 
-// The choice to send automatically is scoped to the current session. There
-// is no saved checkbox and no automatic restart on launch or after a mute.
-private final class VoiceSetup: NSObject {
-    private let provider = NSPopUpButton(frame:NSRect(x:0,y:177,width:378,height:32))
-    private let key = NSSecureTextField(frame:NSRect(x:2,y:139,width:374,height:30))
-    private let personal = NSButton(checkboxWithTitle:"Empremta de solo lectura (modo manual)",target:nil,action:nil)
-    private let note = NSTextField(wrappingLabelWithString:"")
-    private let alert = NSAlert()
-
-    @objc private func providerChanged() {
-        let local = provider.indexOfSelectedItem == 2
-        key.isEnabled = !local
-        key.placeholderString = local ? "Sin clave de API" : "Clave de API de " + (provider.titleOfSelectedItem ?? "")
-        key.stringValue = ""
-        if local { personal.state = .off }
-        personal.isEnabled = !local
-        note.stringValue = local ?
-            "El Mac transcribe y responde en español con Apple Intelligence. La voz se procesa en el dispositivo. Para hablar necesitarás permitir el reconocimiento de voz." :
-            "El saludo y las consultas pueden consumir crédito. Después de «Hola Còdol», las preguntas y hasta tres turnos anteriores se envían a \(provider.titleOfSelectedItem ?? "") sin pedir confirmación cada vez."
-        if !local { alert.window.makeFirstResponder(key) }
-    }
-
-    func run() -> (String,String,String,Bool)? {
-        alert.messageText = "Habla con Pelusa"
-        alert.informativeText = "En manos libres, espera el saludo y di «Hola Còdol». El micro espera la frase en el Mac. Tras 15 s de silencio se olvida el diálogo y vuelve a esperar. Pulsa Parar para salir."
-        let form = NSView(frame:NSRect(x:0,y:0,width:378,height:212))
-        provider.addItems(withTitles:["OpenAI","Gemini","En este Mac · Apple Intelligence"])
-        provider.setAccessibilityLabel("Proveedor de voz")
-        provider.autoenablesItems = false
-        provider.item(at:2)?.isEnabled = OnDeviceVoice.available
-        if !OnDeviceVoice.available { provider.item(at:2)?.toolTip = OnDeviceVoice.unavailableReason }
-        provider.target = self
-        provider.action = #selector(providerChanged)
-        key.setAccessibilityLabel("Clave de API")
-        personal.frame = NSRect(x:0,y:105,width:378,height:26)
-        note.frame = NSRect(x:3,y:0,width:372,height:97)
-        note.font = .systemFont(ofSize:13)
-        note.textColor = .secondaryLabelColor
-        for v in [provider,key,personal,note] as [NSView] { form.addSubview(v) }
-        alert.accessoryView = form
-        alert.addButton(withTitle:"Iniciar manos libres")
-        alert.addButton(withTitle:"Modo manual")
-        alert.addButton(withTitle:"Cancelar").keyEquivalent = "\u{1b}"
-        alert.window.initialFirstResponder = key
-        providerChanged()
-        defer { key.stringValue = "" }
-        while true {
-            let response = alert.runModal()
-            guard response == .alertFirstButtonReturn || response == .alertSecondButtonReturn else { return nil }
-            let automatic = response == .alertFirstButtonReturn
-            if provider.indexOfSelectedItem == 2 { return ("local","","",automatic) }
-            let value = key.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
-            guard !value.isEmpty else {
-                note.stringValue = "Falta la clave de API de \(provider.titleOfSelectedItem ?? ""). Pégala con ⌘V. En manos libres, el saludo y los turnos automáticos de voz y contexto pueden consumir crédito."
-                continue
-            }
-            var token = ""
-            if personal.state == .on {
-                guard !automatic else {
-                    note.stringValue = "Para consultar correo y agenda, elige Modo manual. Para hablar sin confirmar cada envío, desmarca Empremta. Los turnos automáticos pueden consumir crédito."
-                    continue
-                }
-                let consent = NSAlert()
-                consent.messageText = "Empremta de solo lectura"
-                consent.informativeText = "Empremta recibirá las fechas y solicitudes de detalle. \(provider.titleOfSelectedItem ?? "El proveedor") podrá recibir hasta cuatro resultados con remitentes, asuntos, extractos u horarios. Cualquier persona cerca del Mac podría oír la respuesta."
-                let field = NSSecureTextField(frame:NSRect(x:0,y:0,width:320,height:30))
-                field.placeholderString = "Token personal de Empremta (emps_…)"
-                field.setAccessibilityLabel("Token personal de Empremta")
-                consent.accessoryView = field
-                consent.addButton(withTitle:"Activar solo lectura")
-                consent.addButton(withTitle:"Volver").keyEquivalent = "\u{1b}"
-                consent.window.initialFirstResponder = field
-                defer { field.stringValue = "" }
-                guard consent.runModal() == .alertFirstButtonReturn else { continue }
-                token = field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
-                guard !token.isEmpty else {
-                    note.stringValue = "Falta el token personal. Desmarca Empremta para hablar solo con Pelusa."
-                    continue
-                }
-            }
-            return (provider.indexOfSelectedItem == 1 ? "gemini" : "openai",value,token,automatic)
-        }
-    }
-}
-
 // The GUI and its helper exchange one bounded JSON line per turn. No shell,
 // open port, temporary config, or provider credentials in argv/environment.
 final class VoiceSession {
@@ -107,13 +22,9 @@ final class VoiceSession {
     private var local: OnDeviceVoice?
     var onDevice: Bool { local != nil }
 
-    static func settings() -> (String,String,String,Bool)? {
-        let form = VoiceSetup()
-        return withExtendedLifetime(form) { form.run() }
-    }
-    static func onThisMac() -> VoiceSession {
+    static func onThisMac(voiceID:String,personality:String) -> VoiceSession {
         let service = VoiceSession()
-        service.local = OnDeviceVoice()
+        service.local = OnDeviceVoice(voiceID:voiceID,personality:personality)
         return service
     }
 
@@ -124,7 +35,7 @@ final class VoiceSession {
             .map { URL(fileURLWithPath:$0) }
     }
 
-    func start(provider:String, key:String, personal:String) throws {
+    func start(provider:String, key:String, personal:String, voiceID:String? = nil, personality:String? = nil) throws {
         guard key.utf8.count <= 512, personal.utf8.count <= 128 else {
             throw Failure("Revisa la longitud de la clave de API y del token de Empremta.")
         }
@@ -145,7 +56,10 @@ final class VoiceSession {
         _ = fcntl(input.fileHandleForWriting.fileDescriptor,F_SETNOSIGPIPE,1)
         do {
             try child.run()
-            let reply = try exchange(["provider":provider,"key":key,"personal":personal],timeout:8)
+            var settings = ["provider":provider,"key":key,"personal":personal]
+            settings["voice"] = voiceID
+            settings["personality"] = personality
+            let reply = try exchange(settings,timeout:8)
             guard reply.ready == true else {
                 throw Failure(reply.error ?? "Revisa la clave y el proveedor seleccionado.")
             }
@@ -222,7 +136,7 @@ final class VoiceSession {
         case "quota": return ("Límite de uso","Espera un minuto y revisa la cuota de la API de \(provider).")
         case "network": return ("Sin conexión","No se pudo llegar a \(provider). Revisa Internet o la configuración de red.")
         case "certificate": return ("Certificado no válido","Revisa la fecha del Mac y los certificados de Python. No se pudo establecer una conexión segura.")
-        case "request": return ("Solicitud rechazada","\(provider) no admite esta configuración de audio. Prueba otro proveedor.")
+        case "request": return ("Solicitud rechazada","\(provider) no admite esta configuración de audio. Prueba otra voz o revisa el modelo.")
         case "timeout": return ("Tiempo agotado","\(provider) ha tardado demasiado en responder. Prueba otra vez.")
         case "audio": return ("Respuesta sin voz","\(provider) no devolvió un audio que se pueda reproducir.")
         case "echo": return ("Eco descartado","La respuesta coincidía con tu grabación. He descartado el audio.")

@@ -54,9 +54,9 @@ class VoiceTools(unittest.TestCase):
         self.conn = self.upstream.return_value
         self.conn.sock = None
 
-    def configure(self, provider="gemini", enabled=True):
+    def configure(self, provider="gemini", enabled=True, **options):
         mapping = {"CODOL_TOKEN": voice.TOKEN, "CODOL_PROVIDER": provider,
-                   "GEMINI_API_KEY": "google-test", "OPENAI_API_KEY": "openai-test"}
+                   "GEMINI_API_KEY": "google-test", "OPENAI_API_KEY": "openai-test", **options}
         if enabled:
             mapping["CODOL_EMPREMTA_TOKEN"] = personal.TOKEN
         config = s.Config.from_env(mapping)
@@ -94,6 +94,72 @@ class VoiceTools(unittest.TestCase):
                     self.assertEqual(headers["Authorization"], "Bearer openai-test")
                     self.assertNotIn("google-test", str(request))
         return bodies
+
+    def test_select_voice_and_personality_for_conversation_only(self):
+        style = "Tono tranquilo, natural y breve."
+        for provider, name in (("gemini", "Sulafat"), ("openai", "coral")):
+            with self.subTest(provider=provider):
+                opts = {"CODOL_VOICE": name, "CODOL_PERSONALITY": style}
+                self.configure(provider, enabled=False, **opts)
+                self.assertNotIn(style, repr(self.app.config))
+                self.conn.request.reset_mock()
+                if provider == "gemini":
+                    reply = output("audio")
+                    request, tts = self.submit(output(), reply)
+                    system = request["system_instruction"]
+                    turn = request["input"][-1]
+                    self.assertNotIn(style, str(tts))
+                    self.assertEqual(tts["generation_config"]["speech_config"], [{"voice": name}])
+                else:
+                    request, = self.submit(voice.ApiReply(voice.api_response()))
+                    system = request["messages"][0]["content"]
+                    turn = request["messages"][-1]
+                    self.assertEqual(request["audio"]["voice"], name)
+                self.assertNotIn(style, system)
+                self.assertIn("Eres Pelusa", system)
+                self.assertIn("No tienes acceso a correo", system)
+                self.assertNotIn("tools", request)
+                self.assertIn(style, turn["content"][-1]["text"])
+                self.assertIn(s.VOICE_TURN, turn["content"][-1]["text"])
+                for greeting in (True, False):
+                    self.configure(provider, enabled=not greeting, **opts)
+                    self.conn.getresponse.side_effect = [
+                        output("audio") if provider == "gemini" else voice.ApiReply(voice.api_response())]
+                    day = dict(first=None, events=0, emails=0, incomplete=False)
+                    with patch("server.empremta.today", return_value=day) as today:
+                        s.answer(None, self.app.config, greeting=greeting)
+                    self.assertEqual(today.call_count, int(not greeting))
+                    body = json.loads(self.conn.request.call_args.args[2])
+                    self.assertNotIn(style, str(body))
+                    self.assertNotIn("tools", body)
+                    if provider == "gemini":
+                        self.assertEqual(body["generation_config"]["speech_config"], [{"voice": name}])
+                    else:
+                        self.assertEqual(body["audio"]["voice"], name)
+
+    def test_validate_voice_and_style_without_leaking_input(self):
+        settings = {"CODOL_TOKEN": voice.TOKEN, "OPENAI_API_KEY": "openai-test",
+                    "CODOL_EMPREMTA_TOKEN": personal.TOKEN}
+        for provider, default in (("gemini", "Kore"), ("openai", "alloy")):
+            self.configure(provider)
+            self.assertEqual(self.app.config.voice, default)
+            self.assertEqual(self.app.config.personality, s.CATALOG["personality"])
+            for name in s.CATALOG[provider]:
+                self.configure(provider, CODOL_VOICE=name)
+                self.assertEqual(self.app.config.voice, name)
+        edge = "á" * 449 + "\nX"
+        self.assertEqual(s.Config.from_env({**settings, "CODOL_PERSONALITY": edge}).personality, edge)
+        for invalid in ("", " \n ", edge+"!", "Tono\ttranquilo", "\r", "\x00", "\x7f",
+                        "A\u202eB", "X\ud800", "Voz " + personal.TOKEN, voice.TOKEN, "openai-test",
+                        "Clave sk-fake", "AIzafake", "clave AQ.fake", "emp_example", "Bearer secret"):
+            with self.assertRaisesRegex(ValueError, "^Revisa CODOL_PERSONALITY") as failure:
+                s.Config.from_env({**settings, "CODOL_PERSONALITY": invalid})
+            if invalid.strip():
+                self.assertNotIn(invalid, str(failure.exception))
+        for provider, name in (("openai", "Kore"), ("gemini", "alloy"), ("openai", ""), ("gemini", "puck")):
+            with self.assertRaisesRegex(ValueError, "CODOL_VOICE"):
+                self.configure(provider, CODOL_VOICE=name)
+        self.upstream.assert_not_called()
 
     def test_calendar_gemini(self):
         self.configure()

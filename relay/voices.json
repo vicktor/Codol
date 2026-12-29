@@ -1,0 +1,10 @@
+{
+  "openai": ["alloy", "ash", "ballad", "cedar", "coral", "echo", "marin", "sage", "shimmer", "verse"],
+  "gemini": [
+    "Kore", "Achernar", "Achird", "Algenib", "Algieba", "Alnilam", "Aoede", "Autonoe",
+    "Callirrhoe", "Charon", "Despina", "Enceladus", "Erinome", "Fenrir", "Gacrux", "Iapetus",
+    "Laomedeia", "Leda", "Orus", "Puck", "Pulcherrima", "Rasalgethi", "Sadachbia", "Sadaltager",
+    "Schedar", "Sulafat", "Umbriel", "Vindemiatrix", "Zephyr", "Zubenelgenubi"
+  ],
+  "personality": "Habla de tú, con calidez y curiosidad. Tienes un punto travieso y un humor suave. Ve al grano y deja espacio para que la otra persona siga hablando. Si algo le ilusiona, celébralo con un detalle concreto. Si le preocupa, baja el ritmo y ayúdale a dar el siguiente paso. Cuando falte un dato, haz una sola pregunta corta. Evita las coletillas, los diminutivos constantes y los saludos repetidos."
+}
