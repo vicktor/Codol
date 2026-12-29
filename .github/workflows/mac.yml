@@ -28,14 +28,14 @@ jobs:
         run: |
           python3 -B -m unittest -v test_session
           ./Abrir.command --test
-          codesign --verify --strict build/1.2.7/Codol.app
+          codesign --verify --strict build/1.2.8/Codol.app
       - name: Comprobar expresiones y errores sin activar el micrófono
         working-directory: prototipo/mac
         run: |
           ./Abrir.command --preview
-          test -s build/1.2.7/preview.png
+          test -s build/1.2.8/preview.png
       - name: Empaquetar simulador
-        working-directory: prototipo/mac/build/1.2.7
+        working-directory: prototipo/mac/build/1.2.8
         run: |
           ditto -c -k --keepParent --norsrc Codol.app Codol-macOS.zip
           shasum -a 256 Codol-macOS.zip > SHA256.txt
@@ -44,6 +44,6 @@ jobs:
           name: Codol-macOS
           if-no-files-found: error
           path: |
-            prototipo/mac/build/1.2.7/Codol-macOS.zip
-            prototipo/mac/build/1.2.7/preview.png
-            prototipo/mac/build/1.2.7/SHA256.txt
+            prototipo/mac/build/1.2.8/Codol-macOS.zip
+            prototipo/mac/build/1.2.8/preview.png
+            prototipo/mac/build/1.2.8/SHA256.txt

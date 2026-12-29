@@ -1,4 +1,4 @@
-# Activación local por frase aprendida · 1.2.7
+# Activación local por frase aprendida · 1.2.8
 
 Còdol compara una frase breve con tres ejemplos de la misma voz. La activación funciona sin Internet. El ESP32 y el simulador usan el mismo motor en C. El Mac permite además corregir el último intento durante la sesión.
 
@@ -27,11 +27,17 @@ Còdol compara una frase breve con tres ejemplos de la misma voz. La activación
 
 ### Correcciones opcionales del Mac
 
-Con tres tomas y un intento válido, pulsa **«Sí, era mi frase»** si Còdol la rechazó por error o **«Era otra frase»** si se activó por equivocación. En «Escucha continua», pulsa «Parar escucha» antes de corregir. La escucha dura hasta un minuto. Solo puede corregirse el último intento disponible, una vez. Cambiar de sensibilidad descarta la revisión pendiente.
+Con tres tomas y un intento válido, pulsa **«Sí, dije…»** si Còdol la rechazó por error o **«Era otra frase»** si se activó por equivocación. En «Escucha continua», pulsa «Parar escucha» antes de corregir. La escucha dura hasta un minuto. Solo puede corregirse el último intento disponible, una vez. Cambiar de sensibilidad descarta la revisión pendiente.
 
 El simulador mantiene dos perfiles en RAM, «Hola, Còdol» y «Còdol». Cada uno conserva las tres tomas iniciales y hasta 16 ejemplos positivos y 16 negativos. Al llenar un grupo se sustituye su ejemplo más antiguo. Una corrección con una similitud de al menos 0,995 frente a una previa de la misma clase refresca su posición y evita duplicar votos. Si la clase es opuesta, retira el ejemplo contradictorio. Las correcciones se excluyen del bloque CKWS y del firmware de las placas.
 
 El selector cambia de perfil sin mezclar ejemplos. Cambiar de perfil o de sensibilidad descarta la posibilidad de corregir el último intento pendiente. **Borrar** vacía el perfil seleccionado y cerrar la app vacía los dos. **Historial** muestra hasta 12 decisiones por perfil y señala cuándo la decisión fue distinta de la que habría dado el perfil inicial.
+
+### Reconocer las dos frases en el simulador
+
+Tras las tres tomas de cada frase, **Ambas** compara el mismo segmento con los dos perfiles manteniendo sus umbrales independientes. Una coincidencia tiene prioridad sobre un rechazo. Si ambos dan la misma decisión se muestra la mejor similitud, con preferencia por el perfil largo en empate exacto. El historial combinado muestra los valores del perfil elegido. El dispositivo físico conserva el funcionamiento con una sola frase.
+
+**Indicar qué dije…** permite dirigir la confirmación al perfil que corresponde, incluso si los dos fallaron. El otro perfil recibe un ejemplo negativo únicamente si se activó por error. **Ninguna** marca la señal como negativa en ambos. El motor conserva temporalmente la plantilla acústica del último intento válido, sin guardar el PCM. Cada intento admite una sola corrección.
 
 ## Cómo se toma la decisión
 
@@ -72,6 +78,7 @@ La interfaz se declara en [kws.h](main/kws.h). Usa una única tarea o serializa 
 | `codol_kws_count()` | Cuenta las tomas de alta almacenadas en RAM. |
 | `codol_kws_consistency()` | Mediana de las tres similitudes entre tomas, o −1 con el perfil incompleto. |
 | `codol_kws_select_profile(0 o 1)` y `codol_kws_clear_all()` | En el Mac, seleccionar un perfil o vaciar los dos. |
+| `codol_kws_both_ready()`, `codol_kws_match_both()` y `codol_kws_correct_both()` | En el Mac, consultar si ambos perfiles están completos, comparar y corregir con 0 para la frase larga, 1 para la corta o −1 para ninguna. |
 | `codol_kws_corrections(bool)` y `codol_kws_review_used()` | En el Mac, consultar cuántas correcciones siguen activas por clase y si cambiaron la decisión. |
 | `codol_kws_clear()` | Vacía plantillas, correcciones y espacio de trabajo en RAM. El llamante gestiona el borrado en NVS. |
 | `codol_kws_export(NULL, 0)` | Devuelve el tamaño exacto del perfil, entre 12 y 4767 bytes. |

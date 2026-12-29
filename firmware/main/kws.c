@@ -55,6 +55,13 @@ static struct review_state {
     float anchor[KEEP], pair[KEEP][KEEP], last_cutoff, last_base;
 } review;
 
+/* Only the winner retains a feature vector. The other profile needs just
+ * its original training score and decision for a directed correction. */
+static struct {
+    bool pending, other_hit;
+    float other_base;
+} dual;
+
 int codol_kws_corrections(bool intended)
 {
     int count = 0;
@@ -71,6 +78,7 @@ float codol_kws_comparison_threshold(void)
 }
 void codol_kws_discard_review(void)
 {
+    memset(&dual, 0, sizeof dual);
     memset(&review.last, 0, sizeof review.last);
     review.excluded = false;
     review.applied = false;
@@ -482,6 +490,9 @@ float codol_kws_threshold(void)
 bool codol_kws_train(const int16_t *pcm, size_t n)
 {
     reset_result();
+#ifdef CODOL_KWS_INTERACTIVE
+    codol_kws_discard_review();
+#endif
     reason = used == CODOL_KWS_MAX_TAKES ? CODOL_KWS_FULL : extract(pcm, n);
     if (reason == CODOL_KWS_OK && used) {
         last_score = 0;
@@ -645,6 +656,7 @@ int codol_kws_count(void)
 void codol_kws_clear(void)
 {
 #ifdef CODOL_KWS_INTERACTIVE
+    memset(&dual, 0, sizeof dual);
     memset(&review, 0, sizeof review);
 #endif
     used = 0;
@@ -777,5 +789,82 @@ void codol_kws_clear_all(void)
     codol_kws_clear();
     sensitivity = CODOL_AUTO;
     selected = 0;
+}
+
+bool codol_kws_both_ready(void)
+{
+    return used == CODOL_KWS_MAX_TAKES && inactive.used == CODOL_KWS_MAX_TAKES;
+}
+
+bool codol_kws_match_both(const int16_t *pcm, size_t n, float *score, unsigned *which)
+{
+    codol_kws_discard_review();
+    if (score) *score = 0;
+    if (which) *which = 0;
+    if (!codol_kws_both_ready()) {
+        reset_result();
+        reason = CODOL_KWS_EMPTY;
+        return false;
+    }
+
+    codol_kws_select_profile(0);
+    float score0, score1;
+    bool hit0 = codol_kws_match(pcm,n,&score0);
+    /* Extraction does not depend on the profile. Invalid inputs have no
+     * second comparison or correction, and both profiles would tie. */
+    if (!codol_kws_can_review()) return false;
+    float base0 = review.last_base, cutoff0 = last_cutoff, second0 = second;
+    bool excluded0 = review.excluded, applied0 = review.applied;
+    enum codol_kws_reason reason0 = reason;
+
+    codol_kws_select_profile(1);
+    bool hit1 = codol_kws_match(pcm,n,&score1);
+    float base1 = review.last_base;
+    bool first = hit0 != hit1 ? hit0 : score0 >= score1;
+    if (first) {
+        phrase_t query = review.last;
+        codol_kws_select_profile(0);
+        review.last = query;
+        review.last_base = base0;
+        review.last_cutoff = last_cutoff = cutoff0;
+        review.excluded = excluded0;
+        review.applied = applied0;
+        last_score = score0;
+        second = second0;
+        reason = reason0;
+    }
+    dual.pending = true;
+    dual.other_hit = first ? hit1 : hit0;
+    dual.other_base = first ? base1 : base0;
+    if (score) *score = last_score;
+    if (which) *which = selected;
+    return first ? hit0 : hit1;
+}
+
+bool codol_kws_correct_both(int intended)
+{
+    if (!dual.pending || !codol_kws_can_review() || intended < -1 || intended > 1) {
+        codol_kws_discard_review();
+        return false;
+    }
+    /* Rejecting both marks both banks. A directed confirmation only teaches
+     * the other bank a negative if that profile actually fired. */
+    int winner = (int)selected;
+    int other = 1 - winner;
+    bool update_other = intended < 0 || intended == other || dual.other_hit;
+    phrase_t query = review.last;
+    float other_base = dual.other_base;
+    bool ok = true;
+    if (intended < 0 || intended == winner || reason == CODOL_KWS_OK)
+        ok = codol_kws_correct(intended == winner);
+    if (update_other) {
+        codol_kws_select_profile((unsigned)other);
+        review.last = query;
+        review.last_base = other_base;
+        ok = codol_kws_correct(intended == other) && ok;
+    }
+    codol_kws_select_profile(intended < 0 ? (unsigned)winner : (unsigned)intended);
+    codol_kws_discard_review();
+    return ok;
 }
 #endif

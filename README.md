@@ -16,7 +16,7 @@ El simulador usa las mismas rutinas de dibujo, detección de voz y comparación 
 
 ![Pelusa saluda, escucha, piensa y habla](firmware/graficos/expresiones.png)
 
-En el [simulador 1.2.7](prototipo/mac/) encontrarás **21 gestos** y **9 bocas** debajo de Pelusa. Elige cualquiera de los dos menús o recorre las 30 opciones con las flechas. Toca a Pelusa para volver al saludo. La [demo de 12 segundos](firmware/graficos/Pelusa.mp4) muestra el ciclo de una conversación.
+En el [simulador 1.2.8](prototipo/mac/) encontrarás **21 gestos** y **9 bocas** debajo de Pelusa. Elige cualquiera de los dos menús o recorre las 30 opciones con las flechas. Toca a Pelusa para volver al saludo. La [demo de 12 segundos](firmware/graficos/Pelusa.mp4) muestra el ciclo de una conversación.
 
 En la [prueba con sonido](firmware/graficos/Pelusa-voz.mp4), Pelusa mueve la boca al ritmo de una voz sintética local. El simulador y las placas estiman la forma de la boca a partir del audio que reproducen, incluida la respuesta de OpenAI. El cálculo local es aproximado y no necesita otra petición al servidor.
 
@@ -26,9 +26,9 @@ El firmware de la A2 y la BOX ahora busca **30 fps con voz y 10 fps en las pausa
 
 ### Prueba de activación en el Mac
 
-Elige **Hola, Còdol** o **Còdol** antes de grabar. Cada perfil mantiene tres tomas iniciales y hasta 16 confirmaciones y 16 descartes. Puedes alternar entre las dos frases durante la sesión. Si aparece **Tomas diferentes** con una variante guardada, repite la frase sin borrar el perfil.
+Elige **Hola, Còdol** y graba tres veces la frase completa. Si también quieres activar con **Còdol**, selecciónalo y graba solo esa palabra tres veces. Entonces podrás elegir **Ambas** y alternar las dos formas sin cambiar de perfil. Cada perfil conserva sus propias tomas y hasta 16 confirmaciones y 16 descartes.
 
-Pulsa **Probar frase** para hacer un intento o **Escucha continua** para probar durante un minuto. Para corregir un fallo, detén la escucha y pulsa **Sí, era mi frase**. Para descartar una activación equivocada pulsa **Era otra frase**. **Historial** muestra los últimos 12 resultados y marca con un asterisco los que cambiaron gracias al aprendizaje. Al cerrar la app se vacían ambos perfiles. Consulta [cómo se comprobaron las repeticiones](pruebas/README.md).
+Pulsa **Probar frase** para hacer un intento o **Escucha continua** para probar durante un minuto. En **Ambas**, pulsa **Indicar qué dije…** tras el intento para confirmar la frase pronunciada o descartar las dos. En escucha continua detén la prueba antes de corregir. **Historial** muestra los últimos 12 resultados y marca con un asterisco los que cambiaron gracias al aprendizaje. Al cerrar la app se vacían ambos perfiles. Consulta [cómo se comprobaron las repeticiones](pruebas/README.md).
 
 ## Placa A2
 

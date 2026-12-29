@@ -168,6 +168,107 @@ static void variable_profile(void)
     codol_kws_clear_all();
 }
 
+static void train_both(bool identical)
+{
+    codol_kws_clear_all();
+    unsigned which = 9;
+    float score = -1;
+    for (unsigned slot = 0; slot < 2; ++slot) {
+        CHECK(codol_kws_select_profile(slot));
+        sweep(150,1150,slot == 1 && !identical);
+        for (int i = 0; i < CODOL_KWS_MAX_TAKES; ++i) {
+            CHECK(!codol_kws_both_ready());
+            CHECK(!codol_kws_match_both(pcm,N,&score,&which));
+            CHECK(score == 0 && !codol_kws_can_review());
+            CHECK(codol_kws_last_reason() == CODOL_KWS_EMPTY);
+            CHECK(!codol_kws_correct_both(0));
+            CHECK(codol_kws_train(pcm,N));
+        }
+    }
+    CHECK(codol_kws_both_ready());
+}
+
+static void simultaneous(void)
+{
+    unsigned which;
+    float score;
+    train_both(false);
+    /* Each winner must expose its own diagnostics, including its mode. */
+    codol_kws_sensitivity(CODOL_STRICT);
+    for (unsigned i = 0; i < 6; ++i) {
+        unsigned slot = i % 2;
+        sweep(150,1150,slot == 1);
+        CHECK(codol_kws_match_both(pcm,N,&score,&which) && which == slot);
+        CHECK(score == codol_kws_last_score() && score > 0.995f);
+        CHECK(codol_kws_runner_up() == score && !codol_kws_review_used());
+        CHECK(codol_kws_last_reason() == CODOL_KWS_OK && codol_kws_can_review());
+        CHECK(codol_kws_comparison_threshold() == codol_kws_last_cutoff());
+        CHECK((codol_kws_last_cutoff() == CODOL_KWS_THRESHOLD) == (slot == 1));
+    }
+
+    /* Both rejected. Direct the correction to the loser without teaching
+     * the winner a negative, and verify only that bank fires next time. */
+    sweep(100,250,true);
+    CHECK(!codol_kws_match_both(pcm,N,&score,&which) && codol_kws_can_review());
+    unsigned target = 1 - which;
+    CHECK(codol_kws_correct_both((int)target) && !codol_kws_can_review());
+    CHECK(codol_kws_corrections(true) == 1 && !codol_kws_correct_both(-1));
+    CHECK(codol_kws_select_profile(which) && !codol_kws_corrections(false));
+    CHECK(!codol_kws_corrections(true) && !codol_kws_can_review());
+    CHECK(codol_kws_match_both(pcm,N,&score,&which) && which == target);
+    CHECK(codol_kws_review_used() && codol_kws_last_score() == score);
+    CHECK(codol_kws_correct_both(-1) && !codol_kws_can_review());
+    CHECK(codol_kws_corrections(false) == 1 && !codol_kws_corrections(true));
+    CHECK(codol_kws_select_profile(1-target) && codol_kws_corrections(false) == 1);
+    CHECK(!codol_kws_match_both(pcm,N,NULL,NULL) && codol_kws_excluded());
+
+    /* A real profile change, invalid take, single comparison or explicit
+     * discard must all invalidate the pending multi-profile correction. */
+    sweep(150,1150,false);
+    CHECK(codol_kws_match_both(pcm,N,NULL,NULL) && codol_kws_select_profile(1));
+    CHECK(!codol_kws_correct_both(0) && !codol_kws_can_review());
+    CHECK(codol_kws_match_both(pcm,N,NULL,NULL));
+    codol_kws_discard_review();
+    CHECK(!codol_kws_correct_both(1) && !codol_kws_correct(true));
+    CHECK(codol_kws_match_both(pcm,N,NULL,NULL));
+    CHECK(!codol_kws_match_both(NULL,0,NULL,NULL));
+    CHECK(codol_kws_last_reason() == CODOL_KWS_LENGTH && !codol_kws_correct_both(1));
+    CHECK(codol_kws_match_both(pcm,N,NULL,NULL) && codol_kws_match(pcm,N,NULL));
+    CHECK(!codol_kws_correct_both(0));
+    CHECK(codol_kws_match_both(pcm,N,NULL,NULL) && !codol_kws_correct_both(2));
+    CHECK(!codol_kws_can_review());
+    CHECK(codol_kws_match_both(pcm,N,NULL,NULL));
+    codol_kws_clear();
+    CHECK(!codol_kws_both_ready() && !codol_kws_correct_both(1));
+
+    /* A higher similarity wins when both fire, but an explicitly excluded
+     * exact match must lose to a lower-scoring hit in the other bank. */
+    train_both(false);
+    codol_kws_clear();
+    sweep(150,1050,false);
+    for (int i = 0; i < CODOL_KWS_MAX_TAKES; ++i) CHECK(codol_kws_train(pcm,N));
+    sweep(150,1150,false);
+    CHECK(codol_kws_match(pcm,N,&score) && score < 0.995f);
+    CHECK(codol_kws_match_both(pcm,N,NULL,&which) && which == 0);
+    CHECK(codol_kws_correct(false) && !codol_kws_correct_both(1));
+    CHECK(codol_kws_match_both(pcm,N,NULL,&which) && which == 1);
+    CHECK(codol_kws_last_score() == score && !codol_kws_excluded());
+
+    /* Tie goes to slot zero. Both fired, so a directed positive must
+     * exclude that take from the incorrect bank and no other. */
+    train_both(true);
+    CHECK(codol_kws_match_both(pcm,N,&score,&which) && which == 0);
+    CHECK(codol_kws_correct_both(1) && codol_kws_corrections(true) == 1);
+    CHECK(codol_kws_select_profile(0) && codol_kws_corrections(false) == 1);
+    CHECK(!codol_kws_match(pcm,N,NULL) && codol_kws_excluded());
+    CHECK(codol_kws_match_both(pcm,N,NULL,&which) && which == 1);
+    CHECK(!codol_kws_excluded() && codol_kws_last_reason() == CODOL_KWS_OK);
+    CHECK(codol_kws_correct_both(0) && !codol_kws_corrections(false));
+    CHECK(codol_kws_match_both(pcm,N,NULL,&which) && which == 0);
+    codol_kws_clear_all();
+    CHECK(!codol_kws_correct_both(-1) && !codol_kws_both_ready());
+}
+
 int main(void)
 {
     codol_kws_clear();
@@ -183,6 +284,7 @@ int main(void)
     retention();
     profiles();
     variable_profile();
+    simultaneous();
     codol_kws_clear();
     CHECK(!codol_kws_corrections(true) && !codol_kws_corrections(false));
     puts("Correcciones de sesión, corroboración y retención OK");

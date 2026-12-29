@@ -1,4 +1,20 @@
-# Reconocimiento de Còdol 1.2.7
+# Reconocimiento de Còdol 1.2.8
+
+## Alternar las dos frases sin cambiar de perfil
+
+Desde la raíz del proyecto con las [dependencias de voz](#repetir-las-pruebas-en-macos), ejecuta `python3 -B pruebas/ambas.py`. El [ensayo](ambas.py) entrena tres tomas de cada frase con ocho voces sintéticas. Cada voz alterna diez pares de intentos nuevos con el mismo micrófono simulado. No interviene el micrófono del usuario. La prueba usa el detector interactivo del Mac, sin corregir antes de medir.
+
+| Entrada en el modo Ambas | Resultado |
+|---|---:|
+| «Hola, Còdol» reconocido en el perfil largo | 79/80 |
+| «Còdol» reconocido en el perfil corto | 75/80 |
+| Una frase objetivo se confunde con la otra | 0/160 |
+| Falsas activaciones ante frases o palabras parecidas | 29/272 |
+| Falsas activaciones ante frases distintas | 0/128 |
+
+Las seis frases restantes se rechazaron. Al final se comprueba por separado que cada una de las 16 exclusiones y reconfirmaciones de control se aplique al perfil correcto. Con ambas frases activadas siguen existiendo confusiones con palabras de sonido cercano. Las condiciones del ensayo son más estables que en la prueba de estrés que sigue. Sus tasas no son directamente comparables.
+
+## Perfiles individuales de las versiones 1.2.7 y 1.2.8
 
 ## Qué ocurre después de diez intentos
 

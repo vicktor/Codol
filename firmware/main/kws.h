@@ -72,6 +72,12 @@ bool codol_kws_import(const void *src, size_t len);
  * selected slot. Switching back restores its training and corrections. */
 bool codol_kws_select_profile(unsigned index);
 void codol_kws_clear_all(void);
+/* Both profiles need three takes. Leave the winning profile selected,
+ * preferring a hit, then the higher score, then slot 0. Outputs optional.
+ * Confirm the intended profile (0 or 1) or reject both (-1) exactly once. */
+bool codol_kws_both_ready(void);
+bool codol_kws_match_both(const int16_t *pcm, size_t n, float *score, unsigned *which);
+bool codol_kws_correct_both(int intended);
 #endif
 
 #ifdef __cplusplus
