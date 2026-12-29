@@ -126,3 +126,72 @@ final class ActivationStream {
     }
 }
 
+
+// Decode a user-selected file locally, in small blocks through the microphone's
+// converter and VAD. Call only while idle. The C stream state is shared.
+enum VoiceNote {
+    enum Failure: Error { case format, tooLong, empty, tooMany }
+    static func segments(_ url: URL) throws -> [[Int16]] {
+        guard url.isFileURL else { throw Failure.format }
+        let stream = ActivationStream()
+        var rows = [[Int16]]()
+        func consume(_ data: Data) throws {
+            stream.feed(data) { rows.append($0) }
+            guard rows.count <= 12 else { throw Failure.tooMany }
+        }
+        var handle: ExtAudioFileRef?
+        guard ExtAudioFileOpenURL(url as CFURL,&handle) == noErr, let file = handle else { throw Failure.format }
+        defer { ExtAudioFileDispose(file) }
+        var desc = AudioStreamBasicDescription()
+        var size = UInt32(MemoryLayout.size(ofValue:desc))
+        guard ExtAudioFileGetProperty(file,kExtAudioFileProperty_FileDataFormat,&size,&desc) == noErr,
+              (1...2).contains(desc.mChannelsPerFrame), (8000...192000).contains(desc.mSampleRate),
+              let format = AVAudioFormat(standardFormatWithSampleRate:desc.mSampleRate,channels:desc.mChannelsPerFrame),
+              let chunk = AVAudioPCMBuffer(pcmFormat:format, frameCapacity:4096) else { throw Failure.format }
+        if ExtAudioFileSetProperty(file,kExtAudioFileProperty_ClientDataFormat,size,format.streamDescription) == noErr {
+            let capture = try Capture(format)
+            var read = 0
+            while true {
+                var frames = chunk.frameCapacity
+                chunk.frameLength = frames
+                guard ExtAudioFileRead(file,&frames,chunk.mutableAudioBufferList) == noErr else { throw Failure.format }
+                if frames == 0 { break }
+                chunk.frameLength = frames
+                read += Int(frames)
+                guard Double(read) <= format.sampleRate*60 else { throw Failure.tooLong }
+                capture.accept(chunk)
+                let (bytes, _, failed) = capture.snapshot(drain:true)
+                guard !failed else { throw Failure.format }
+                try consume(bytes)
+            }
+        } else {
+            // Some macOS environments lack an AAC decoder. Restrict the optional
+            // local fallback to a user-selected file descriptor and raw stdout.
+            guard url.pathExtension.lowercased() == "m4a",
+                  let exe = ["/opt/homebrew/bin/ffmpeg","/usr/local/bin/ffmpeg"].first(where:{
+                      FileManager.default.isExecutableFile(atPath:$0)
+                  }) else { throw Failure.format }
+            let reader = try FileHandle(forReadingFrom:url)
+            defer { try? reader.close() }
+            let process = Process(), pipe = Pipe()
+            process.executableURL = URL(fileURLWithPath:exe)
+            process.environment = ["PATH":"/usr/bin:/bin"]
+            process.arguments = ["-loglevel","error","-nostdin","-protocol_whitelist","fd,pipe",
+                                 "-f","mov","-i","fd:","-vn","-t","60.1","-ar","16000","-ac","1","-f","s16le","pipe:1"]
+            process.standardInput = reader
+            process.standardOutput = pipe
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            let audio = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else { throw Failure.format }
+            guard audio.count <= 60*32000 else { throw Failure.tooLong }
+            try consume(audio)
+        }
+        // Close the last voiced interval even if the file ends without a pause.
+        stream.feed(Data(count:16000*2)) { rows.append($0) }
+        guard rows.count <= 12 else { throw Failure.tooMany }
+        guard !rows.isEmpty else { throw Failure.empty }
+        return rows
+    }
+}

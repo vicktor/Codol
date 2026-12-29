@@ -2,6 +2,8 @@ import Foundation
 import Accelerate
 
 struct NeuralResult {
+    let id: Int
+    let similarity: Float
     let label: Int           // 0 = Hola, Còdol, 1 = Còdol, 2 = otra
     let scores: [Float]      // Linear scores, not probabilities
     let adjusted: Bool
@@ -13,8 +15,14 @@ final class LocalDetector {
     private static let skip = Int(CODOL_AUDIO_BINS * CODOL_AUDIO_WIDTH)
     private static let dim = Int(CODOL_AUDIO_FEATURES) - skip
     private let encoder: [Float], head: [Float]
-    private var examples: [(features: [Float], label: Int)] = []
-    private var pending: [Float]?
+    private struct Observation {
+        let id: Int
+        let shape: [Float]
+    }
+    private var nextID = 0
+    private var recent = [Observation]()
+    private var examples: [(observation: Observation, label: Int)] = []
+    private var pending: Int?
     var count: Int { examples.count }
     var canReview: Bool { pending != nil }
 
@@ -55,34 +63,73 @@ final class LocalDetector {
             z[i] = v
             for k in 0..<3 { s[k] += v*head[(k+2)*d+i] }
         }
-        let norm = sqrt(vDSP.dot(z,z))
-        guard norm > 0, s.allSatisfy({ $0.isFinite }) else { return nil }
-        vDSP.divide(z,norm,result:&z)
-        pending = z
+        guard s.allSatisfy({ $0.isFinite }) else { return nil }
+        // Compare how the last two attention layers change across the six
+        // intervals. Remove each channel's steady component across time and
+        // normalise each interval separately so one loud vowel cannot dominate.
+        let width = Int(CODOL_AUDIO_WIDTH), bins = Int(CODOL_AUDIO_BINS)
+        var shape = [Float](repeating:0, count:2*Self.skip)
+        for block in 0..<2 {
+            let from = (block+2)*Self.skip
+            for channel in 0..<width {
+                var mean: Float = 0
+                for t in 0..<bins { mean += z[from+t*width+channel] }
+                mean /= Float(bins)
+                for t in 0..<bins {
+                    let i = t*width+channel
+                    shape[block*Self.skip+i] = z[from+i]-mean
+                }
+            }
+        }
+        for start in stride(from:0,to:shape.count,by:width) {
+            var energy: Float = 0
+            for i in start..<(start+width) { energy += shape[i]*shape[i] }
+            guard energy > 0 else { return nil }
+            let scale = 1/sqrt(energy*Float(2*bins))
+            for i in start..<(start+width) { shape[i] *= scale }
+        }
+        nextID += 1
+        pending = nextID
+        if recent.count == 12 { recent.removeFirst() }
+        recent.append(Observation(id:nextID,shape:shape))
         let base = winner(s)
-        // A close correction overrides a repeat. An unrelated example has
-        // no vote, and the number of copies of an example gives it no weight.
         var closest = [Float](repeating:0,count:3)
-        for e in examples { closest[e.label] = max(closest[e.label],vDSP.dot(z,e.features)) }
+        for e in examples {
+            let similarity = vDSP.dot(shape,e.observation.shape)
+            closest[e.label] = min(1,max(closest[e.label],similarity))
+        }
         let best = winner(closest)
         let rival = (0..<3).filter { $0 != best }.map { closest[$0] }.max() ?? 0
-        let influence = min(1,max(0,(closest[best]-0.38)/0.42),max(0,(closest[best]-rival)/0.16))
+        // Require stronger similarity to accept than to veto. If two labels
+        // have roughly equal support keep the independent model's decision.
+        let start: Float = best == 2 ? 0.34 : 0.46
+        let influence = min(1,max(0,(closest[best]-start)/0.31),max(0,(closest[best]-rival)/0.16))
         for k in 0..<3 { s[k] = (1-influence)*s[k] + (k == best ? influence : 0) }
         let label = winner(s)
-        return NeuralResult(label:label,scores:s,adjusted:label != base)
+        return NeuralResult(id:nextID,similarity:closest[best],label:label,scores:s,adjusted:label != base)
     }
 
-    func correct(_ truth: Int) -> Bool {
-        guard (0...2).contains(truth), let z = pending else { return false }
-        discardReview()
-        examples.removeAll { vDSP.dot(z,$0.features) > 0.995 }
+    func annotation(id: Int) -> Int? {
+        examples.first(where: { $0.observation.id == id })?.label
+    }
+
+    func correct(id: Int, truth: Int) -> Bool {
+        guard (0...2).contains(truth), let item = recent.first(where: { $0.id == id }) else { return false }
+        if pending == id { discardReview() }
+        // An explicitly re-labelled repeat replaces its near-duplicate.
+        examples.removeAll { $0.observation.id == id || vDSP.dot(item.shape,$0.observation.shape) > 0.995 }
         if examples.count >= 32 { examples.removeFirst() }
-        examples.append((z,truth))
+        examples.append((item,truth))
         return true
     }
 
+    func correct(_ truth: Int) -> Bool {
+        guard let id = pending else { return false }
+        return correct(id:id,truth:truth)
+    }
+
     func discardReview() { pending = nil }
-    func reset() { discardReview(); examples.removeAll() }
+    func reset() { discardReview(); examples.removeAll(); recent.removeAll() }
 }
 
 extension LocalDetector {
@@ -107,6 +154,18 @@ extension LocalDetector {
         precondition(model.count == 0 && !model.canReview && model.predict(tone)?.label == first.label)
         model.discardReview()
         precondition(!model.correct(0))
+        precondition(model.correct(id:first.id,truth:2) == false)
+        guard let earlier = model.predict(tone) else { throw Problem.input }
+        model.discardReview()
+        precondition(model.correct(id:earlier.id,truth:0))
+        precondition(model.annotation(id:earlier.id) == 0)
+        precondition(model.correct(id:earlier.id,truth:1) && model.count == 1)
+        precondition(model.predict(tone)?.label == 1)
+        precondition(model.correct(id:earlier.id,truth:2))
+        precondition(model.predict(tone)?.label == 2)
+        for _ in 0..<12 { _ = model.predict(tone) }
+        precondition(!model.correct(id:earlier.id,truth:1))
+        model.reset()
         print("IA Mac OK · silencio, análisis, correcciones, rectificación y borrado.")
         guard let folder = directory else { return }
         var matrix = Array(repeating:[0,0,0],count:3)

@@ -12,7 +12,7 @@
     --line: #d7d0c3;
     --paper: #faf7f0;
     --accent: #914025;
-    --mm: min(0.73vw, 6.2px);
+    --mm: min(0.52vw, 5.75px);
 }
 body {
     margin: 0;
@@ -21,8 +21,8 @@ body {
     font: 16px/1.45 system-ui, sans-serif;
     font-variant-numeric: tabular-nums;
 }
-main { width: min(94%, 940px); margin: clamp(24px, 5vh, 60px) auto }
-header, .tools, .pair, .modes, .calibration, footer, button {
+main { width: min(94%, 1040px); margin: clamp(24px, 5vh, 60px) auto }
+header, .tools, .panels, .modes, .calibration, footer, button {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -34,7 +34,7 @@ header { align-items: end; padding: 0 1% 24px }
 h1, h2, p, figure { margin: 0 }
 h1, h2 { font-family: Georgia, serif; font-weight: 400; letter-spacing: -.04em }
 h1 { margin-top: 6px; font-size: clamp(38px, 6vw, 62px); line-height: 1.06 }
-.summary { font-size: 17px; max-width: 290px }
+.summary { font-size: 17px; max-width: 340px }
 .summary strong { color: var(--accent); white-space: nowrap }
 .tools { border-block: 1px solid var(--line); padding: 14px 1%; font-weight: 550; font-size: 14px }
 select, button { border: 1px solid var(--line); background: transparent; color: inherit; font: inherit; cursor: pointer }
@@ -48,17 +48,30 @@ select { padding: 8px; border-radius: 9px; margin-left: 6px }
 button { padding: 10px 15px; gap: 8px; border-radius: 10px; background: var(--ink); color: white }
 button:hover { background: var(--accent) }
 button:disabled { opacity: .48; cursor: wait }
-.pair {
+.panels {
     --large: calc(53.34 * var(--mm));
-    --small: calc(46.99 * var(--mm));
     padding: clamp(24px, 4vw, 48px) 0 28px;
     justify-content: center;
-    gap: 24px min(9vw, 94px);
+    align-items: flex-start;
+    gap: 24px min(4.5vw, 44px);
     background: radial-gradient(ellipse at 50% 45%, #eae1d380, transparent 70%);
 }
-figure { flex: 0 0 var(--large); text-align: center; --diameter: var(--large) }
-figure:first-child { --diameter: var(--small) }
-.screen { display: grid; place-items: center; height: var(--large) }
+figure { flex: 0 0 var(--large); min-width: 0; text-align: center; --diameter: var(--large) }
+.amoled { --diameter: calc(43.76 * var(--mm)) }
+.box { --diameter: calc(46.99 * var(--mm)) }
+.screen { display: grid; place-items: center; height: var(--large); position: relative }
+.outline .amoled .screen::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: calc(55 * var(--mm));
+    height: calc(55 * var(--mm));
+    box-sizing: border-box;
+    border: 1.5px dashed var(--accent);
+    border-radius: 50%;
+}
 canvas {
     width: var(--diameter);
     height: var(--diameter);
@@ -84,8 +97,13 @@ canvas {
 }
 .measure::before { border-left: 1px solid }
 .measure::after { border-right: 1px solid }
-h2 { font-size: clamp(21px, 3vw, 30px) }
-figcaption p, footer, .calibration { color: var(--muted); font-size: 14px }
+h2 { font-size: clamp(16px, 2.85vw, 30px) }
+figcaption p, footer, .details, .calibration { color: var(--muted); font-size: 14px }
+.details { padding: 18px 1%; border-top: 1px solid var(--line); display: grid; gap: 8px }
+.details strong { color: var(--accent); font-weight: 600 }
+.details label { width: fit-content; cursor: pointer; color: var(--ink) }
+.details input { vertical-align: middle; margin: 0 6px 2px 0; accent-color: var(--accent); width: 16px; height: 16px }
+.details a { color: inherit; text-underline-offset: .15em }
 .calibration { justify-content: center; gap: 12px 36px; border-top: 1px solid var(--line); padding: 22px 0 }
 .calibration label { max-width: 320px }
 input[type=range] { width: 100%; margin: 12px 0 0; accent-color: var(--accent); cursor: ew-resize }
@@ -102,7 +120,14 @@ footer { padding: 16px 1%; border-top: 1px solid var(--line); gap: 8px }
     .measure { font-size: 12px; gap: 4px }
     select { margin-left: 0 }
     .tools button { padding: 10px; font-size: 13px }
-    .pair { column-gap: 5vw }
+    .panels { column-gap: 4vw }
+    figcaption p { font-size: 12px }
+}
+@media screen and (max-width: 500px) {
+    h2 { font-size: 16px }
+    h2 span { display: block }
+    .measure { font-size: 11px; gap: 2px }
+    figcaption p { font-size: 11px }
 }
 @media print {
     @page { margin: 14mm }
@@ -115,7 +140,10 @@ footer { padding: 16px 1%; border-top: 1px solid var(--line); gap: 8px }
     .tools, .calibration label, .hint { display: none }
     .print { display: block }
     .calibration[hidden], .calibration { display: flex }
-    .pair { background: none; gap: 12mm; break-inside: avoid }
+    .panels { background: none; gap: 6mm; break-inside: avoid; flex-wrap: nowrap; padding: 9mm 0 6mm }
+    h2 { font-size: 14pt }
+    .details label { display: none }
+    .details, footer, .calibration { font-size: 10pt }
     canvas { box-shadow: none }
     .measure::before, .measure::after { border-bottom: 1px solid currentColor; height: 6px; background: none }
 }
@@ -134,7 +162,7 @@ footer { padding: 16px 1%; border-top: 1px solid var(--line); gap: 8px }
             </div>
             <h1>Pelusa a escala</h1>
         </div>
-        <p class="summary">La pantalla de la A2 tiene <strong>6,35 mm más</strong> de diámetro que la BOX.</p>
+        <p class="summary">En la AMOLED, la altura de Pelusa se reduce un <strong>7 % frente a la BOX</strong> y un <strong>18 % frente a la A2</strong>.</p>
     </header>
     <div class="tools">
         <label>Estado
@@ -162,12 +190,20 @@ footer { padding: 16px 1%; border-top: 1px solid var(--line); gap: 8px }
     <p id="warning" role="alert" hidden></p>
     <noscript>Activa JavaScript para comparar las pantallas.</noscript>
     <p class="print" id="printedState"></p>
-    <section class="pair" aria-label="Diámetros nominales">
-        <figure>
+    <section class="panels" aria-label="Comparación de diámetros de pantalla">
+        <figure class="amoled">
+            <div class="screen"><canvas id="amoled" width="466" height="466" aria-label="Simulación de Pelusa en la AMOLED de 1,75 pulgadas"></canvas></div>
+            <figcaption>
+                <div class="measure">≈ 43,76 mm</div>
+                <h2>AMOLED <span>1,75″</span></h2>
+                <p>466 × 466 px</p>
+            </figcaption>
+        </figure>
+        <figure class="box">
             <div class="screen"><canvas id="box" width="360" height="360" aria-label="Pelusa en la BOX"></canvas></div>
             <figcaption>
                 <div class="measure">46,99 mm</div>
-                <h2>BOX · 1,85″</h2>
+                <h2>BOX <span>1,85″</span></h2>
                 <p>360 × 360 px</p>
             </figcaption>
         </figure>
@@ -175,11 +211,16 @@ footer { padding: 16px 1%; border-top: 1px solid var(--line); gap: 8px }
             <div class="screen"><canvas id="a2" width="480" height="480" aria-label="Pelusa en la A2"></canvas></div>
             <figcaption>
                 <div class="measure">53,34 mm</div>
-                <h2>A2 · 2,1″</h2>
+                <h2>A2 <span>2,1″</span></h2>
                 <p>480 × 480 px</p>
             </figcaption>
         </figure>
     </section>
+    <aside class="details">
+        <p><strong>La AMOLED es una simulación visual.</strong> El firmware de Còdol aún no admite la Waveshare ESP32-S3-Touch-AMOLED-1.75C (ref. 33691).</p>
+        <p>Para el diámetro visible usamos el círculo interior del <a href="https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-1.75C#dimensions" target="_blank" rel="noopener noreferrer">plano de Waveshare</a>. Las 1,75″ son la medida comercial. La carcasa mide 55 mm de diámetro y 15,05 mm de grosor.</p>
+        <label><input id="outline" type="checkbox">Mostrar el contorno de la carcasa de la AMOLED</label>
+    </aside>
     <div class="calibration" id="calibration" hidden>
         <label>Ajusta la línea hasta que mida 50 mm con una regla. Repite el ajuste si cambias de pantalla o de zoom.
             <input id="scale" type="range" min="2" max="10" step=".01" value="3.78" aria-label="Ajustar la longitud de referencia">
@@ -193,7 +234,7 @@ footer { padding: 16px 1%; border-top: 1px solid var(--line); gap: 8px }
         <p class="print">Comprueba con una regla que la línea mide 50 mm.</p>
     </div>
     <footer>
-        <p>Diámetros nominales de pantalla. La carcasa queda fuera de la comparación.</p>
+        <p>Las pantallas BOX y A2 se muestran con sus diámetros nominales.</p>
         <p class="hint">Al imprimir, elige escala 100 % y desactiva «Ajustar a página».</p>
     </footer>
 </main>
@@ -201,6 +242,7 @@ footer { padding: 16px 1%; border-top: 1px solid var(--line); gap: 8px }
 'use strict';
 const byId = id => document.getElementById(id);
 const state = byId('state');
+const amoled = byId('amoled').getContext('2d');
 const box = byId('box').getContext('2d');
 const a2 = byId('a2').getContext('2d');
 const strip = document.createElement('canvas');
@@ -215,6 +257,9 @@ function source(i) {
 }
 function draw(image) {
     a2.drawImage(image, 0, 0);
+    // Vista aproximada. La 1.75C aún no tiene controlador en Còdol.
+    amoled.imageSmoothingQuality = 'high';
+    amoled.drawImage(image, 0, 0, 466, 466);
     for (let x = 0; x < 360; x++) {
         columns.drawImage(image, source(x), 0, 1, 480, x, 0, 1, 480);
     }
@@ -233,6 +278,7 @@ function refresh() {
     const fail = () => {
         if (current !== revision) return;
         a2.clearRect(0, 0, 480, 480);
+        amoled.clearRect(0, 0, 466, 466);
         box.clearRect(0, 0, 360, 360);
         warning.textContent = 'No se pudo cargar la imagen. Abre Comparar.html desde la carpeta prototipo del proyecto completo.';
         warning.hidden = false;
@@ -260,6 +306,10 @@ for (let i = 0; i <= 50; i++) {
     marks += ' M' + i * 10 + ' 17v-' + height;
 }
 byId('marks').setAttribute('d', marks);
+byId('outline').onchange = () => {
+    document.documentElement.classList.toggle('outline', byId('outline').checked);
+};
+byId('outline').onchange();
 byId('real').onchange = byId('zoom').onchange = calibrate;
 byId('scale').oninput = calibrate;
 byId('print').onclick = () => window.print();

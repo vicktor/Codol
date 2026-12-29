@@ -88,10 +88,12 @@ def evaluate(head, x, y):
 
 if __name__ == "__main__":
     if len(sys.argv) != 4:
-        sys.exit("Uso: aprender.py encoder.f16 carpeta_con_train_y_test Frases.f32")
+        sys.exit("Uso: aprender.py encoder.f16 carpeta_con_train_extra_y_test Frases.f32")
     path = Path(sys.argv[2])
     with tempfile.TemporaryDirectory() as work:
         get = encoder(Path(work), Path(sys.argv[1]))
-        model = fit(*extract(path/"train", get))
+        x, y = extract(path/"train", get)
+        extra, labels = extract(path/"extra", get)
+        model = fit(np.vstack((x, extra)), np.concatenate((y, labels)))
         model.tofile(sys.argv[3])
         evaluate(model, *extract(path/"test", get))

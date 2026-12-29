@@ -8,7 +8,7 @@ case "${1-}" in
   ""|--test|--preview|--build) ;;
   *) echo 'Ejecuta ./Abrir.command, ./Abrir.command --build, ./Abrir.command --test o ./Abrir.command --preview' >&2; exit 2 ;;
 esac
-build="$PWD/build/1.2.9"
+build="$PWD/build/1.3.0"
 app="$build/Codol.app"
 exe="$app/Contents/MacOS/Codol"
 fw="../../firmware/main"

@@ -1,18 +1,25 @@
-# Reconocimiento de Còdol 1.2.9
+# Reconocimiento de Còdol 1.3.0
 
 ## IA Mac sin aprendizaje previo
 
-El clasificador opcional distingue «Hola, Còdol», «Còdol» y otras frases. Se usaron 2.400 ejemplos sintéticos de 12 voces de eSpeak NG. Las primeras 1.900 señales del conjunto de entrenamiento se emplearon para ajustar y las otras 500 para elegir capas y regularización. Con la configuración fijada se volvió a entrenar con las 2.400. El examen se reservó para ocho variantes de voz distintas del mismo sintetizador. No hay muestras humanas. Las grabaciones ya estaban segmentadas antes de entrar al clasificador.
+El clasificador opcional distingue «Hola, Còdol», «Còdol» y otras frases. La versión 1.3.0 usa los 2.400 ejemplos de [frases_base.py](frases_base.py) y 2.304 ejemplos adicionales de [variantes.py](variantes.py). Todos son sintéticos y proceden de eSpeak NG. Las variantes modifican la pronunciación, el ritmo, la respuesta acústica y la reverberación. La prueba original conserva sus 480 señales segmentadas. Al ampliar el entrenamiento pueden coincidir variantes de voz entre los lotes. La comparación usa el mismo sintetizador y no mide la generalización a personas.
 
 | 480 ejemplos de examen | Predice Hola, Còdol | Predice Còdol | Predice otra |
 |---|---:|---:|---:|
 | Hola, Còdol | 119 | 0 | 1 |
-| Còdol | 0 | 120 | 0 |
+| Còdol | 1 | 119 | 0 |
 | Otros sonidos del habla | 1 | 1 | 238 |
 
 El ejecutable de la app y el evaluador de Python dieron la misma matriz sin correcciones. Dos frases distintas activaron el detector. Este ensayo cerrado no estima el rendimiento con voz humana, la tasa de falsas alarmas por hora ni el rendimiento de la placa. Los ensayos de otros modos emplean muestras diferentes.
 
-El codificador de Whisper tiny trabaja con 2,4 segundos de contexto y agrupa la parte pronunciada en seis intervalos. La regresión lineal con penalización L2 usa 9.216 valores estandarizados de las cuatro capas de atención. El modelo base está en [Frases.f32](../prototipo/mac/Frases.f32). Las correcciones del usuario ajustan la decisión en memoria en función de su similitud de coseno. El ejemplo más parecido de cada clase cuenta una vez.
+En un lote adicional de desarrollo se compararon ambas versiones sin correcciones. Cada columna de aciertos exige identificar la frase concreta. El último dato cuenta las activaciones indebidas entre 200 frases diferentes de las dos de activación.
+
+| Versión | Hola, Còdol | Còdol | Falsas activaciones |
+|---|---:|---:|---:|
+| [1.2.9](https://github.com/vicktor/Codol/tree/b23c56497f0d66c98f01d509d224de72ee55e80b) | 68/100 | 60/100 | 2/200 |
+| 1.3.0 | 92/100 | 93/100 | 2/200 |
+
+El codificador de Whisper tiny trabaja con 2,4 segundos de contexto y agrupa la parte pronunciada en seis intervalos. La regresión lineal con penalización L2 usa 9.216 valores estandarizados de las cuatro capas de atención. El modelo base está en [Frases.f32](../prototipo/mac/Frases.f32). Las correcciones del usuario ajustan la decisión en memoria en función de su similitud de coseno. Se compara la evolución temporal de los dos últimos bloques en seis intervalos. Se toma el ejemplo más parecido por clase, se reduce su peso si hay otra clase muy próxima y se admite descartar una falsa activación con un parecido menor que el exigido para activar.
 
 ### Repetir el examen
 
@@ -20,12 +27,21 @@ En macOS, con las dependencias de voz indicadas al final y la app [compilada con
 
 ```sh
 work=$(mktemp -d)
-app=prototipo/mac/build/1.2.9/Codol.app/Contents
+app=prototipo/mac/build/1.3.0/Codol.app/Contents
 python3 -B pruebas/frases_base.py "$work/train"
 python3 -B pruebas/frases_base.py "$work/test" --examen
+python3 -B pruebas/variantes.py "$work/extra"
+python3 -B pruebas/variantes.py --dev "$work/dev"
 python3 -B pruebas/aprender.py "$app/Resources/Encoder.f16" "$work" "$work/Frases.f32"
 "$app/MacOS/Codol" --verify-neural "$work/test"
+"$app/MacOS/Codol" --verify-neural "$work/dev"
 ```
+
+### Comparar una nota local
+
+En la app selecciona **IA Mac → Probar nota de voz…** o ejecuta `"$app/MacOS/Codol" --verify-note /ruta/nota.m4a` para evaluar sin correcciones. Cada línea indica el número de muestras a 16 kHz, la clase y las tres puntuaciones. Las clases son 0 para «Hola, Còdol», 1 para «Còdol» y 2 para otras frases.
+
+Para un WAV PCM16 mono a 16 kHz, `python3 -B pruebas/nota_local.py /ruta/nota.wav --labels 1020` compara la secuencia «Còdol», «Hola Còdol», «Codo» y «Hola Còdol». Deja un segundo de silencio entre frases. El script muestra tiempos y niveles y solo exporta segmentos si se indica `--out` con un directorio temporal nuevo. Mantén las grabaciones fuera del repositorio.
 
 ## Alternar las dos frases sin cambiar de perfil
 

@@ -10,13 +10,17 @@ Si recibiste **Codol.app**, ábrela con doble clic. Si tienes el código fuente,
 ./prototipo/mac/Abrir.command
 ```
 
-Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de comandos de Xcode con Swift. Si faltan, se instalan con `xcode-select --install`. El script compila para la arquitectura del Mac y deja una app con firma local en `prototipo/mac/build/1.2.9/Codol.app`. No requiere paquetes adicionales. Una copia compilada en Apple Silicon necesita un Mac compatible. La firma local carece de notarización de Apple.
+Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de comandos de Xcode con Swift. Si faltan, se instalan con `xcode-select --install`. El script compila para la arquitectura del Mac y deja una app con firma local en `prototipo/mac/build/1.3.0/Codol.app`. No requiere paquetes adicionales. Una copia compilada en Apple Silicon necesita un Mac compatible. La firma local carece de notarización de Apple.
 
 ## IA Mac
 
-Con el codificador incluido, la 1.2.9 arranca en **IA Mac**. Pulsa **Probar frase** y di «Còdol» o «Hola, Còdol» una vez. No necesitas grabar ejemplos previos. Con **Escucha continua** puedes alternar las dos frases durante un minuto, con una pausa entre intentos. Prueba también otras palabras. El contador mide activaciones, incluidas las falsas. No conoce tu intención.
+Con el codificador incluido, la 1.3.0 arranca en **IA Mac**. Pulsa **Probar frase** y di «Còdol» o «Hola, Còdol» una vez. No necesitas grabar ejemplos previos. Con **Escucha continua** puedes alternar las dos frases durante un minuto, con una pausa entre intentos. Prueba también otras palabras. El contador mide activaciones, incluidas las falsas. No conoce tu intención.
 
-**Historial** muestra los últimos doce resultados. Las tres puntuaciones son valores de comparación que pueden salir del intervalo de 0 a 1. Gana la más alta. No son porcentajes. Si falla, pulsa **Indicar qué dije…** y marca la frase correcta o **Ninguna**. Si estás en escucha continua, detenla antes de corregir. Se conserva solo la última toma revisable, como vector de rasgos. Una corrección modifica el resultado de tomas parecidas y el asterisco indica un cambio de decisión. Hasta 32 ejemplos explícitos se guardan en memoria. **Borrar** en este modo restablece los ejemplos y el historial de IA Mac. Al salir se pierden las correcciones.
+**Probar nota de voz…** analiza un archivo del Mac sin activar el micrófono. Prueba un WAV o M4A de hasta un minuto, mono o estéreo, con un máximo de doce frases de 0,3 a 2 segundos. Deja un segundo de silencio entre ellas. Una serie útil es «Còdol», «Hola Còdol», «Codo» y «Hola Còdol». Deberían aparecer cuatro resultados y el tercero debería ser **Otra**. Si macOS no puede configurar la conversión de un M4A, la app intenta usar FFmpeg local si está instalado. También puedes exportar la nota en WAV.
+
+**Historial** permite corregir las doce últimas pruebas evaluadas. Si usas la escucha continua, detenla primero. En **Lo que dije** selecciona la frase correcta o **Otra** y pulsa **Aplicar**. Deja sin marcar las que no recuerdes. Para corregir solo el último resultado también puedes pulsar **Indicar qué dije…**. La app conserva la decisión original y aplica los cambios a las pruebas siguientes. Repite con una nota nueva para comprobar si reconoce otras pronunciaciones.
+
+Las tres puntuaciones de frase pueden quedar fuera del intervalo de 0 a 1. Gana la más alta. La columna **Sim.** indica el parecido con tus ejemplos y el asterisco señala un cambio de decisión. La app conserva en memoria los rasgos de las doce pruebas y hasta 32 ejemplos que marques. **Borrar** elimina el historial y los ejemplos de IA Mac. Al cerrar la app también se pierden. La prueba deja intacto el archivo original y no guarda una copia del audio.
 
 El detector usa el codificador multilingüe Whisper tiny y [un clasificador de tres salidas](../../pruebas/README.md). Clasifica sonidos en el Mac, sin transcribirlos, enviar grabaciones ni iniciar consultas. La prueba de voz del asistente es independiente. El detector neuronal no se ha trasladado al ESP32. Para ensayar el algoritmo de la placa usa los perfiles descritos más abajo.
 
@@ -33,7 +37,7 @@ CODOL_WHISPER_TINY="$HOME/Downloads/model.bin" ./prototipo/mac/Abrir.command --t
 
 ## Probar el comparador de la placa
 
-1. Comprueba que la esquina inferior indica **SIMULADOR MAC 1.2.9**. Selecciona la frase que quieras probar. Cada perfil tiene sus propias tres tomas, correcciones, sensibilidad y resultados. El selector sirve para separarlos. El detector compara sonidos y no transcribe lo que dices.
+1. Comprueba que la esquina inferior indica **SIMULADOR MAC 1.3.0**. Selecciona la frase que quieras probar. Cada perfil tiene sus propias tres tomas, correcciones, sensibilidad y resultados. El selector sirve para separarlos. El detector compara sonidos y no transcribe lo que dices.
 2. Pulsa **Grabar toma 1**, espera a que se indique que el micrófono está activo y di la frase elegida a tu ritmo habitual. Deja una pausa. Repite con las dos tomas restantes, variando un poco el ritmo de forma natural. Se admite una frase de 0,3 a 2 segundos y se espera hasta cinco segundos por toma.
    Si aparece **Tomas diferentes** y se ha guardado una variante, repite la frase con el mismo ritmo sin borrar el perfil. Si las dos últimas tomas coinciden entre sí y difieren de la primera, verás **Dos tomas coinciden**. En ese caso solo falta una toma válida. Si ves **Voz muy baja**, **Audio saturado** o **Frase incompleta**, corrige la causa indicada antes de volver a grabar.
 3. Para alternar las dos formas elige el otro perfil y graba también sus tres tomas. Activa **Ambas**. Aparece disponible cuando los dos perfiles están completos. Si solo quieres probar uno, basta con dejarlo seleccionado.

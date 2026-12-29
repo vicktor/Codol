@@ -26,7 +26,7 @@ def session(key):
         worker.start()
         try:
             print("Servidor local activo. Cierra la app para finalizar la sesión.", flush=True)
-            return subprocess.call([str(HERE / "build/1.2.9/Codol.app/Contents/MacOS/Codol")],
+            return subprocess.call([str(HERE / "build/1.3.0/Codol.app/Contents/MacOS/Codol")],
                                    cwd=HERE, env=env)
         finally:
             server.shutdown()
