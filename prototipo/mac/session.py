@@ -1,5 +1,7 @@
-"""Start the loopback relay and one private Còdol session together."""
+"""Use private pipes for the Mac app, or a loopback relay for the CLI."""
+import base64
 import getpass
+import json
 import os
 from pathlib import Path
 import secrets
@@ -9,7 +11,10 @@ import threading
 import warnings
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parents[1] / "relay"))
+# The signed app packages the relay beside this script. Under python -I
+# neither launch mode relies on the current working directory.
+RELAY = HERE if (HERE / "server.py").is_file() else HERE.parents[1] / "relay"
+sys.path.insert(0, str(RELAY))
 import server as relay
 
 PROVIDERS = {"openai": "OpenAI", "gemini": "Gemini"}
@@ -17,7 +22,7 @@ APP_ENV = ("HOME", "USER", "LOGNAME", "TMPDIR", "PATH", "LANG", "LC_ALL", "LC_CT
            "__CF_USER_TEXT_ENCODING")
 
 
-def session(key, provider="openai", personal_token=None):
+def voice_config(key, provider, personal_token, overrides):
     if provider not in PROVIDERS:
         raise ValueError("Proveedor desconocido.")
     # An explicit map prevents inherited keys from enabling a provider, tool
@@ -28,13 +33,88 @@ def session(key, provider="openai", personal_token=None):
         f"{provider.upper()}_API_KEY": key,
     }
     for name in ("CODOL_PORT", "CODOL_MODEL", "CODOL_TTS_MODEL", "CODOL_TIMEOUT"):
-        if os.getenv(name):
-            mapping[name] = os.environ[name]
+        if overrides.get(name):
+            mapping[name] = overrides[name]
     if personal_token:
         mapping["CODOL_EMPREMTA_TOKEN"] = personal_token
-        if os.getenv("CODOL_EMPREMTA_URL"):
-            mapping["CODOL_EMPREMTA_URL"] = os.environ["CODOL_EMPREMTA_URL"]
-    config = relay.Config.from_env(mapping)
+        if overrides.get("CODOL_EMPREMTA_URL"):
+            mapping["CODOL_EMPREMTA_URL"] = overrides["CODOL_EMPREMTA_URL"]
+    return relay.Config.from_env(mapping)
+
+
+def gui_config(stream):
+    line = stream.readline(4096)
+    if not line.endswith(b"\n"):
+        raise ValueError
+    fields = json.loads(line.decode("utf-8"))
+    if (not isinstance(fields, dict) or set(fields) - {"provider", "key", "personal"}
+            or not {"provider", "key"} <= fields.keys()
+            or not all(isinstance(value, str) for value in fields.values())):
+        raise ValueError
+    return voice_config(fields["key"].strip(), fields["provider"], fields.get("personal", "").strip(), {})
+
+
+def gui_request(line, config, quota):
+    try:
+        fields = json.loads(line.decode("utf-8"))
+        if not isinstance(fields, dict) or len(fields) != 1:
+            return {"status": 400}
+        if fields.get("summary") is True:
+            if not config.empremta_token:
+                return {"status": 403}
+            pcm = None
+        elif isinstance(fields.get("voice"), str):
+            pcm = base64.b64decode(fields["voice"], validate=True)
+            if len(pcm) > relay.MAX_INPUT:
+                return {"status": 413}
+            if (len(pcm) < relay.MIN_INPUT or len(pcm) % 2
+                    or (pcm.startswith(b"RIFF") and pcm[8:12] == b"WAVE")):
+                return {"status": 400}
+        else:
+            return {"status": 400}
+    except (ValueError, RecursionError):
+        return {"status": 400}
+    if not quota.allow():
+        return {"status": 429}
+    try:
+        audio, day = relay.answer(pcm, config)
+        return {"status": 200, "audio": base64.b64encode(audio).decode("ascii"), "day": day}
+    except relay.RelayError as exc:
+        return {"status": exc.status}
+    except Exception:
+        # Never pass exception details, upstream data or credentials to the UI.
+        return {"status": 500}
+
+
+def gui_session():
+    """Only the owning app holds the pipes. No local listening socket or files."""
+    try:
+        if sys.stdin.isatty() or sys.stdout.isatty():
+            raise ValueError
+        stream = sys.stdin.buffer
+        config = gui_config(stream)
+    except (ValueError, RecursionError):
+        error = "Revisa el proveedor, la clave de API y, si usas Empremta, el token personal."
+        print(json.dumps({"error": error}), flush=True)
+        return 1
+    quota = relay.Quota(config.rpm)
+    print(json.dumps({"ready": True}), flush=True)
+    # Foundation can escape each slash in a base64 string. Bound even invalid
+    # frames and discard any excess up to the next message boundary.
+    limit = 8 * ((relay.MAX_INPUT + 2) // 3) + 64
+    while line := stream.readline(limit):
+        if not line.endswith(b"\n"):
+            while line and not line.endswith(b"\n"):
+                line = stream.readline(limit)
+            result = {"status": 413}
+        else:
+            result = gui_request(line, config, quota)
+        print(json.dumps(result), flush=True)
+    return 0
+
+
+def session(key, provider="openai", personal_token=None):
+    config = voice_config(key, provider, personal_token, os.environ)
     # Swift only gets an independent, short-lived credential for the local
     # relay. Neither user-supplied key is put into an environment or argv.
     env = {name: os.environ[name] for name in APP_ENV if name in os.environ}
@@ -46,7 +126,7 @@ def session(key, provider="openai", personal_token=None):
         try:
             personal = " · Empremta de solo lectura" if personal_token else ""
             print(f"Sesión con {PROVIDERS[provider]}{personal}. Cierra la app para finalizar.", flush=True)
-            return subprocess.call([str(HERE / "build/1.4.0/Codol.app/Contents/MacOS/Codol")],
+            return subprocess.call([str(HERE / "build/1.4.1/Codol.app/Contents/MacOS/Codol")],
                                    cwd=HERE, env=env)
         finally:
             server.shutdown()
@@ -105,6 +185,6 @@ def main():
 
 if __name__ == "__main__":
     try:
-        sys.exit(main())
+        sys.exit(gui_session() if sys.argv[1:] == ["--gui"] else main())
     except KeyboardInterrupt:
         sys.exit(130)

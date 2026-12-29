@@ -1,12 +1,101 @@
 """No sockets, recordings, real credentials or paid requests."""
+import base64
 from contextlib import redirect_stdout
 import io
+import json
 import os
 import subprocess
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import session
+
+
+class TestGui(unittest.TestCase):
+    def test_isolated_script(self):
+        # With no Empremta selected, summary must fail locally. Inherited
+        # shell settings must not override anything the app chose.
+        commands = b'{"provider":"openai","key":"mock-key","personal":""}\n' + (
+            b'x' * 700000 + b'\n{"summary":true}\n{"voice":"AA=="}\n')
+        result = subprocess.run(
+            [session.sys.executable, "-IB", str(session.HERE / "session.py"), "--gui"],
+            cwd=session.HERE.parent, capture_output=True, timeout=10, input=commands,
+            env={"CODOL_PORT": "invalid", "CODOL_EMPREMTA_TOKEN": "invalid"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, b"")
+        self.assertEqual([json.loads(line) for line in result.stdout.splitlines()],
+                         [{"ready": True}, {"status": 413}, {"status": 403}, {"status": 400}])
+
+    def run_gui(self, data, expected=0):
+        with patch.object(session.sys, "stdin", io.TextIOWrapper(io.BytesIO(data))), \
+                patch.object(session.relay, "VoiceServer") as server, \
+                redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(session.gui_session(), expected)
+            server.assert_not_called()
+        self.assertNotIn("mock-key", out.getvalue())
+        self.assertNotIn("emps_", out.getvalue())
+        return [json.loads(line) for line in out.getvalue().splitlines()]
+
+    def test_startup_error_is_private(self):
+        for bad in (b'{"provider":"openai","key":"mock-key","personal":"bad"}\n',
+                    b'{"provider":"gemini","key":"sk-mock-key"}\n',
+                    b'{"provider":"other","key":"mock-key"}\n',
+                    b'{"provider":[],"key":"mock-key"}\n', b'{"key":"mock-key"}\n',
+                    b'{"provider":"openai","key":"mock-key"}', b'\xff\n', b'x' * 4096 + b'\n'):
+            reply, = self.run_gui(bad, expected=1)
+            self.assertEqual(set(reply), {"error"})
+
+    def test_audio_and_summary(self):
+        token = "emps_" + "0" * 43
+        pcm = b"\xff" * session.relay.MAX_INPUT
+        voice = base64.b64encode(pcm).replace(b"/", b"\\/")
+        data = (json.dumps({"provider": "gemini", "key": "mock-key", "personal": token}).encode()
+                + b'\n{"voice":"' + voice + b'"}\n{"summary":true}\n')
+        day = "02,01,1435,0"
+        with patch.object(session.relay, "answer", side_effect=[(b"\x00\x01", None),
+                                                                (b"\x01\x02", day)]) as answer:
+            self.assertEqual(self.run_gui(data), [{"ready": True},
+                             {"status": 200, "audio": "AAE=", "day": None},
+                             {"status": 200, "audio": "AQI=", "day": day}])
+        first, second = answer.call_args_list
+        self.assertEqual(first.args[0], pcm)
+        self.assertIsNone(second.args[0])
+        self.assertEqual(first.args[1].provider, "gemini")
+        self.assertEqual(first.args[1].empremta_token, token)
+
+    def test_synthetic_provider_round_trip(self):
+        pcm = b"\x00\x01" * 4000
+        message = b'{"voice":"' + base64.b64encode(pcm) + b'"}\n'
+        wav = base64.b64encode(session.relay.wav_input(pcm)).decode()
+        response = {"choices": [{"finish_reason": "stop", "message": {"audio": {"data": wav}}}]}
+        with patch.object(session.relay, "provider_json", return_value=response) as provider:
+            ready, reply = self.run_gui(b'{"provider":"openai","key":"mock-key"}\n' + message)
+            self.assertEqual(ready, {"ready": True})
+            self.assertEqual(reply["status"], 200)
+            self.assertEqual(base64.b64decode(reply["audio"]), pcm)
+            payload = provider.call_args.args[1]
+            self.assertEqual(payload["messages"][-1]["content"][0]["input_audio"]["data"], wav)
+
+    def test_invalid_queries_and_quota(self):
+        config = session.voice_config("mock-key", "openai", "", {})
+        quota = session.relay.Quota(2)
+        def request(fields):
+            return session.gui_request(json.dumps(fields).encode(), config, quota)
+        def voice(pcm):
+            return request({"voice": base64.b64encode(pcm).decode()})
+        with patch.object(session.relay, "answer", side_effect=[session.relay.RelayError(502),
+                                                                RuntimeError("mock-key")]) as answer:
+            for fields in ([], {"summary": 1}, {"voice": "***"}, {"voice": 5},
+                           {"summary": True, "voice": ""}):
+                self.assertEqual(request(fields), {"status": 400})
+            self.assertEqual(request({"summary": True}), {"status": 403})
+            for pcm in (b"x" * 7998, b"x" * 8001, b"RIFF1234WAVE" + b"x" * 8000):
+                self.assertEqual(voice(pcm), {"status": 400})
+            self.assertEqual(voice(b"x" * 256002), {"status": 413})
+            answer.assert_not_called()
+            for status in (502, 500, 429):
+                self.assertEqual(voice(b"x" * 8000), {"status": status})
+            self.assertEqual(answer.call_count, 2)
 
 
 class TestSession(unittest.TestCase):

@@ -138,7 +138,7 @@ struct VoiceDisclosure {
     var recipient: String { name ?? "tu proveedor de IA" }
     var title: String { "¿Enviar esta grabación a \(recipient)?" }
     var details: String {
-        var message = "Se enviará la última grabación de «Grabar mi voz» a \(recipient). Las tomas de activación quedan en el Mac. La consulta puede consumir crédito de API."
+        var message = "Se enviará la última pregunta grabada a \(recipient). Las tomas de activación quedan en el Mac. La consulta puede consumir crédito de API."
         if personal != false {
             let when = personal == true ? "Si consultas el correo o la agenda" :
                 "Si el servidor tiene activado el modo personal y consultas el correo o la agenda"
@@ -699,7 +699,12 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var clip = Data()
     private var timer: Timer?
     private var waiting = false
-    private var request: URLSessionDataTask?
+    private var request: (() -> Void)?
+    private var voice: VoiceSession?
+    private var voiceStarting = false
+    private var hasVoice: Bool { voice != nil || !token.isEmpty }
+    private let voiceNotice = NSTextField(labelWithString:"")
+    private let disconnect = NSButton()
     private var began = Date()
     private lazy var gestureMenu: NSMenu = {
         let menu = NSMenu(title: "Gestos de Pelusa")
@@ -719,17 +724,17 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         addGroup("Bocas", options: mouthLabels.enumerated().map { "\($0.offset + 1) · \($0.element)" })
         return menu
     }()
-    private let disclosure = VoiceDisclosure(provider:ProcessInfo.processInfo.environment["CODOL_PROVIDER"],
+    private var disclosure = VoiceDisclosure(provider:ProcessInfo.processInfo.environment["CODOL_PROVIDER"],
                                              personal:ProcessInfo.processInfo.environment["CODOL_PERSONAL"])
     private let token = ProcessInfo.processInfo.environment["CODOL_TOKEN"] ?? ""
     private let port = Int(ProcessInfo.processInfo.environment["CODOL_PORT"] ?? "8787") ?? 0
-    private var idle: Bool { powered && pending == nil && webPanel == nil && motionPanel == nil && demoStart == nil && engine == nil && player == nil && !waiting && request == nil }
+    private var idle: Bool { powered && !voiceStarting && pending == nil && webPanel == nil && motionPanel == nil && demoStart == nil && engine == nil && player == nil && !waiting && request == nil }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 810, height: 694),
                           styleMask: [.titled,.closable,.miniaturizable,.fullSizeContentView],
                           backing: .buffered, defer: false)
-        window.title = "Còdol"
+        window.title = "Còdol 1.4.1"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
@@ -765,9 +770,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         control(replay,"Reproducir",232,115,198,#selector(repeatClip))
         control(tone,"Probar audio",30,61,126,#selector(testSound))
         control(erase,"Borrar",166,61,85,#selector(clear))
-        let sendTitle = token.isEmpty ? "Enviar a la IA…" : disclosure.name.map { "Enviar a \($0)…" } ?? "Enviar a la IA…"
-        control(send,sendTitle,261,61,169,#selector(ask))
-        send.toolTip = token.isEmpty ? "Abre Con_IA.command para elegir OpenAI o Gemini." : disclosure.details
+        control(send,"Conectar IA…",261,61,169,#selector(ask))
         // Dos listas planas para acceder a cada gesto y boca sin el menú contextual.
         for (box, x, name, options) in [
             (gesturePicker, 72, "Gestos", gestures.map { $0.name }),
@@ -846,9 +849,14 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         maintenance.toolTip = "Prueba el panel y las actualizaciones de la 1.75C en este Mac."
         movements.frame.size.height = 39
         movements.toolTip = "Inclina la 1.75C y prueba el modo batería sin usar el micrófono."
-        let notice = token.isEmpty ? "La activación se procesa en el Mac." : disclosure.badge
-        caption(notice + "\nSolo se envía la voz si lo confirmas.",y:33)
-        label(NSTextField(labelWithString:"BAUBER    /    SIMULADOR MAC  1.4.0"),NSRect(x:485,y:7,width:300,height:22),
+        label(voiceNotice, NSRect(x:485,y:33,width:300,height:42),13,.regular,0xb6cadd,.left)
+        disconnect.title = "Desconectar IA"
+        disconnect.frame = NSRect(x:662,y:3,width:130,height:29)
+        disconnect.bezelStyle = .rounded
+        disconnect.target = self
+        disconnect.action = #selector(endVoice)
+        page.addSubview(disconnect)
+        label(NSTextField(labelWithString:"CÒDOL    /    MAC  1.4.1"),NSRect(x:485,y:7,width:170,height:22),
               11,.semibold,0x92abc5,.left)
         buttons.perform = { [weak self] event in self?.physical(event) }
         buttons.rehearse = { [weak self] sample in self?.beginConfirmation(.rehearse(sample)) }
@@ -860,7 +868,12 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let timer { RunLoop.main.add(timer,forMode:.eventTracking) }
         let menu = NSMenu(), appItem = NSMenuItem(), submenu = NSMenu()
         submenu.addItem(withTitle: "Cerrar Còdol", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        appItem.submenu = submenu; menu.addItem(appItem); NSApp.mainMenu = menu
+        appItem.submenu = submenu; menu.addItem(appItem)
+        let edit = NSMenu(title:"Edición"), editItem = NSMenuItem()
+        edit.addItem(withTitle:"Pegar",action:#selector(NSText.paste(_:)),keyEquivalent:"v")
+        edit.addItem(withTitle:"Seleccionar todo",action:#selector(NSText.selectAll(_:)),keyEquivalent:"a")
+        editItem.submenu = edit; menu.addItem(editItem)
+        NSApp.mainMenu = menu
         if CommandLine.arguments.contains("--preview") {
             window.setFrameOrigin(NSPoint(x:-30000,y:-30000))
             window.orderBack(nil)
@@ -869,6 +882,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             page.cacheDisplay(in:page.bounds,to:shot)
             try! shot.representation(using:.png,properties:[:])!.write(to:Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("preview.png"))
             precondition(board && canTest && match.isEnabled && live.isEnabled && learn.isEnabled)
+            precondition(!hasVoice && send.isEnabled && send.title == "Conectar IA…" && disconnect.isHidden)
             precondition(!sensitivity.isEnabled && !correct.isEnabled && !reset.isEnabled && !canReview)
             phrasePicker.selectItem(at:0); changePhrase()
             for i in states.indices {
@@ -1092,6 +1106,47 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         window.center(); window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        if CommandLine.arguments.contains("--ia") && !hasVoice {
+            DispatchQueue.main.async { [weak self] in self?.connectVoice() }
+        }
+    }
+
+    private func connectVoice() {
+        guard idle, !hasVoice, !isPreview, window.attachedSheet == nil,
+              let (provider,key,personal) = VoiceSession.settings() else { return }
+        let disclosure = VoiceDisclosure(provider:provider,personal:personal.isEmpty ? "0" : "1")
+        let service = VoiceSession()
+        voiceStarting = true
+        update(3,"Preparando la voz","Iniciando el servicio en el Mac. El micrófono sigue apagado.")
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
+            let result = Result { try service.start(provider:provider,key:key,personal:personal) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.voiceStarting else { service.stop(); return }
+                self.voiceStarting = false
+                switch result {
+                case .success:
+                    self.voice = service
+                    self.disclosure = disclosure
+                    if self.manualMute { self.showPrivacy() }
+                    else {
+                        self.update(1,"Habla con Pelusa","Pulsa «Hablar con Pelusa» y haz una pregunta.\nLa clave se comprobará al confirmar el primer envío.")
+                    }
+                case .failure(let error):
+                    self.update(6,"No se pudo iniciar la voz",(error as? VoiceSession.Failure)?.message ?? "Vuelve a pulsar Conectar IA.")
+                }
+            }
+        }
+    }
+
+    private func dropVoice() {
+        voice?.stop()
+        voice = nil
+        disclosure = VoiceDisclosure(provider:nil,personal:nil)
+    }
+    @objc private func endVoice() {
+        guard idle, voice != nil else { return }
+        dropVoice()
+        update(1,"Sesión de IA cerrada","Pulsa «Conectar IA» para iniciar otra sesión.")
     }
 
     private func cancelInput() {
@@ -1111,7 +1166,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         powered = false
         cancelInput()
         demoStart = nil
-        request?.cancel()
+        request?()
         request = nil
         player?.stop()
         player = nil
@@ -1147,7 +1202,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func physical(_ event:button175_event) {
-        guard window.attachedSheet == nil else { return }
+        guard !voiceStarting, window.attachedSheet == nil else { return }
         if !powered {
             if event == BTN175_WAKE {
                 powered = true
@@ -1229,13 +1284,9 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowDidResignKey(_ notification: Notification) { buttons.reset() }
 
     private func summary() {
-        guard disclosure.personal == true, !token.isEmpty, !isPreview else {
-            update(1,"Resumen de ejemplo","Simulación · Cita a las 12 h y dos mensajes.\nPara usar tu cuenta, abre Con_IA.command con Empremta.")
+        guard disclosure.personal == true, hasVoice, !isPreview else {
+            update(1,"Resumen de ejemplo","Simulación · Cita a las 12 h y dos mensajes.\nPara usar tu cuenta, conecta la IA con Empremta.")
             face.sample = .gesture(PELUSA_CALENDARIO)
-            return
-        }
-        guard let req = makeRequest(Data(),token,port,summary:true) else {
-            update(6,"Resumen no disponible","Comprueba el puerto y el token del puente local.")
             return
         }
         let confirm = NSAlert()
@@ -1244,7 +1295,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         confirm.addButton(withTitle:"Cancelar")
         confirm.addButton(withTitle:"Escuchar resumen")
         guard confirm.runModal() == .alertSecondButtonReturn else { return }
-        sendToRelay(req,summary:true)
+        sendConfirmed(summary:true)
     }
 
     @objc private func openWebPanel() {
@@ -1298,15 +1349,23 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         privacy.textColor = color(engine != nil ? 0xff8292 : request != nil ? 0xc3a3ff : 0x68e4d3)
         if !powered { privacy.stringValue = "●  Apagado" }
         else if manualMute && request == nil { privacy.stringValue = "●  Micro silenciado" }
-        record.isEnabled = powered && pending == nil && !waiting && demoStart == nil &&
+        record.isEnabled = powered && pending == nil && !voiceStarting && !waiting && demoStart == nil &&
             (!manualMute || request != nil || player != nil)
         record.title = idle ? "Grabar mi voz" : waiting ? "Permiso…" : request != nil ? "Cancelar espera" : "Detener"
-        if !powered || pending != nil { record.title = "Grabar mi voz" }
+        if voiceStarting { record.title = "Preparando…" }
+        else if idle && voice != nil && !manualMute { record.title = "Hablar con Pelusa" }
+        else if !powered || pending != nil { record.title = "Grabar mi voz" }
         else if manualMute && idle { record.title = "Micro silenciado" }
         record.accent = !record.isEnabled ? nil : idle ? 0x60e5d6 : 0xff8696
         replay.isEnabled = idle && !clip.isEmpty
         tone.isEnabled = idle; erase.isEnabled = replay.isEnabled
-        send.isEnabled = replay.isEnabled
+        send.isEnabled = idle && (!hasVoice || !clip.isEmpty)
+        send.title = hasVoice ? (disclosure.name.map { "Enviar a \($0)…" } ?? "Enviar a la IA…") : "Conectar IA…"
+        send.accent = !hasVoice && idle ? 0x9fe0ff : nil
+        send.toolTip = hasVoice ? disclosure.details : "Elige OpenAI o Gemini y pega tu clave de API para esta sesión."
+        voiceNotice.stringValue = (hasVoice ? disclosure.badge : "Modo local · Pulsa Conectar IA para hablar.") + "\nSolo se envía la voz si lo confirmas."
+        disconnect.isHidden = voice == nil
+        disconnect.isEnabled = idle
         let n = Int(codol_kws_count())
         let pos = codol_kws_corrections(true), neg = codol_kws_corrections(false)
         takes.stringValue = String(repeating:"●  ",count:n) + String(repeating:"○  ",count:3-n) + "   " + String(n) + " de 3 tomas"
@@ -1727,12 +1786,12 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if window.isVisible && !window.isMiniaturized { face.needsDisplay = true }
     }
     @objc private func mic() {
-        if let task = request {
-            request = nil; task.cancel()
+        if let cancel = request {
+            request = nil; cancel()
             update(1,"Espera cancelada","La grabación ya pudo salir del Mac.")
         } else if player != nil { endPlayback() }
         else if engine != nil { finishRecording() }
-        else if idle { start(.echo) }
+        else if idle { start(.echo,direct:voice != nil) }
     }
     private func start(_ selected: Mode, direct: Bool = false) {
             guard idle, !manualMute, !isPreview else { return }
@@ -1830,7 +1889,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             clip = question.withUnsafeBytes { Data($0) }
         } else { clip = audio }
-        if fromButton && !token.isEmpty {
+        if fromButton && hasVoice {
             update(1,"Consulta grabada","La grabación está en el Mac. Confirma para enviarla.")
             ask()
             return
@@ -1865,18 +1924,59 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                clip.isEmpty ? "Puedes grabar o probar otra expresión." : "Reprodúcela, bórrala o elige si quieres enviarla a la IA.")
     }
     @objc private func ask() {
-        guard idle, !clip.isEmpty else { return }
-        guard let req = makeRequest(clip,token,port) else {
-            update(1,"Modo local","Abre Con_IA.command para elegir OpenAI o Gemini.\nTu grabación sigue en el Mac.")
-            return
-        }
+        guard idle else { return }
+        guard hasVoice else { connectVoice(); return }
+        guard !clip.isEmpty else { return }
         let confirm = NSAlert()
         confirm.messageText = disclosure.title
         confirm.informativeText = disclosure.details
         confirm.addButton(withTitle:"Cancelar")
         confirm.addButton(withTitle:"Enviar una vez")
-        guard confirm.runModal() == .alertSecondButtonReturn else { return }
-        sendToRelay(req,summary:false)
+        guard confirm.runModal() == .alertSecondButtonReturn else {
+            update(1,"Pregunta en el Mac","No se ha enviado. Puedes escucharla, borrarla o grabar otra.")
+            return
+        }
+        sendConfirmed(summary:false)
+    }
+    private func sendConfirmed(summary:Bool) {
+        let data = summary ? Data() : clip
+        guard let service = voice else {
+            guard let req = makeRequest(data,token,port,summary:summary) else {
+                update(6,"Configuración incompleta","Revisa el puerto y el token del servidor local.")
+                return
+            }
+            sendToRelay(req,summary:summary)
+            return
+        }
+        let id = UUID()
+        currentID = id
+        request = { [weak self] in self?.dropVoice() }
+        update(3,summary ? "Consultando Empremta" : "Consultando a \(disclosure.recipient)",
+               "Cancelar la espera cerrará esta sesión de voz.")
+        service.send(data,summary:summary) { [weak self] result in
+            guard let self, self.currentID == id, self.request != nil else { return }
+            self.request = nil
+            guard let reply = result else {
+                self.dropVoice()
+                self.update(6,"Sesión interrumpida","Pulsa «Conectar IA» para volver a iniciar la voz.")
+                return
+            }
+            guard reply.status == 200, let pcm = reply.audio, (2...640000).contains(pcm.count), pcm.count % 2 == 0 else {
+                let reason: String
+                switch reply.status {
+                case 400,413: reason = "Graba otra pregunta de entre uno y ocho segundos."
+                case 403: reason = "Conecta Empremta para consultar tu agenda y correo."
+                case 429,503: reason = "Espera un minuto y revisa el crédito de la API antes de repetir."
+                case 504: reason = "Se agotó el tiempo de respuesta. Comprueba tu conexión."
+                default: reason = "Comprueba Internet y la clave de \(self.disclosure.recipient). Usa «Desconectar IA» para cambiarla."
+                }
+                self.update(6,"Sin respuesta de IA",reason)
+                return
+            }
+            let message = summary ? summaryText175(reply.day) : nil
+            self.play(pcm,name:summary ? "Resumen de Empremta" : "Respuesta de \(self.disclosure.recipient)",
+                      line:message ?? "Voz generada por inteligencia artificial.")
+        }
     }
     private func sendToRelay(_ req:URLRequest,summary:Bool) {
         let config = URLSessionConfiguration.ephemeral
@@ -1903,14 +2003,15 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                           line:message ?? "Voz generada por inteligencia artificial.")
             }
         }
-        request = task
+        request = { task.cancel() }
         update(3,summary ? "Consultando Empremta" : "Consultando a \(disclosure.recipient)","La petición se ha enviado al servidor local.")
         task.resume(); session.finishTasksAndInvalidate()
     }
     private var currentID = UUID()
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ note: Notification) {
-        buttons.reset(); webPanel?.stop(); timer?.invalidate(); waiting = false; request?.cancel(); request = nil
+        voiceStarting = false; voice?.stop(); voice = nil
+        buttons.reset(); webPanel?.stop(); timer?.invalidate(); waiting = false; request?(); request = nil
         stopInput(); capture = nil; stream = nil; player?.stop(); playbackMouth = nil; clip = Data(); codol_kws_clear_all()
     }
 }
@@ -1959,6 +2060,8 @@ if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--icon" {
     try Maintenance175.verify()
     try LocalDetector.verify()
     try Detector175.verify()
+} else if CommandLine.arguments.contains("--test-ia") {
+    try VoiceSession.verify()
 } else if CommandLine.arguments.contains("--test-panel") {
     try Maintenance175.testLoopback()
 } else if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--verify-175" {

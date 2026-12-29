@@ -17,7 +17,7 @@ Prototipo de asistente de voz con ESP32-S3, pantalla circular táctil y un perfi
 | Probar en la BOX | [Waveshare 1.85C-BOX Rev 2.0](prototipo/README.md). Comprueba la versión y usa su firmware específico. [Compara la BOX, la AMOLED 1,75″ y la A2](prototipo/Comparar.html) en una copia local. |
 | Revisar la placa propia | [Arquitectura de la A2](A2/ARQUITECTURA.md) y [colocación para JLCPCB](A2/JLCPCB/Codol_A2_JLCPCB_Placement_Review.pdf). |
 
-El simulador comparte con el ESP32 el dibujo y la detección de actividad vocal. Se puede elegir el detector de la 1.75C, los perfiles personales o el modelo neuronal opcional del Mac. El audio se procesa en el Mac de forma predeterminada. El [servidor de IA](relay/README.md) es opcional. Para probar una conversación, [Con_IA.command](prototipo/mac/Con_IA.command) arranca la app y el servidor juntos y solicita la clave solo para la sesión. Para descargar el proyecto completo, usa el [ZIP de la rama principal](https://github.com/vicktor/Codol/archive/refs/heads/main.zip).
+El simulador comparte con el ESP32 el dibujo y la detección de actividad vocal. Se puede elegir el detector de la 1.75C, los perfiles personales o el modelo neuronal opcional del Mac. El audio se procesa en el Mac de forma predeterminada. El [servidor de IA](relay/README.md) es opcional. Para conversar, pulsa **Conectar IA** en la pantalla principal de la app. Introduce la clave solo para esa sesión y pulsa **Hablar con Pelusa**. Para descargar el proyecto completo, usa el [ZIP de la rama principal](https://github.com/vicktor/Codol/archive/refs/heads/main.zip).
 
 ### Preguntar a Pelusa por voz
 
@@ -33,7 +33,7 @@ Puedes ensayar el proceso desde [Panel web en el Mac](prototipo/mac/#panel-web-y
 
 ![Pelusa saluda, escucha, piensa y habla](firmware/graficos/expresiones.png)
 
-En el [simulador 1.4.0](prototipo/mac/) encontrarás **21 gestos** y **9 bocas** debajo de Pelusa. Elige cualquiera de los dos menús o recorre las 30 opciones con las flechas. Toca a Pelusa para volver al saludo. La [demo de 12 segundos](firmware/graficos/Pelusa.mp4) muestra el ciclo de una conversación.
+En el [simulador 1.4.1](prototipo/mac/) encontrarás **21 gestos** y **9 bocas** debajo de Pelusa. Elige cualquiera de los dos menús o recorre las 30 opciones con las flechas. Toca a Pelusa para volver al saludo. La [demo de 12 segundos](firmware/graficos/Pelusa.mp4) muestra el ciclo de una conversación.
 
 En la [prueba con sonido](firmware/graficos/Pelusa-voz.mp4), Pelusa mueve la boca al ritmo de una voz sintética local. El simulador y las placas estiman la forma de la boca a partir del audio que reproducen, incluida la respuesta de OpenAI o Gemini. El cálculo local es aproximado y no necesita otra petición al servidor.
 
