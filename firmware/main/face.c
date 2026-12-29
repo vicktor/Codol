@@ -135,39 +135,31 @@ static void pebble(enum codol_mood state,uint32_t ms,float t) {
     }
 }
 
+void face_draw_halo(uint16_t *pixels,enum codol_mood s,uint32_t ms,unsigned energy) {
+    if (!pixels || (unsigned)s>=MOODS) return;
+    bool voice=s==LISTENING || s==SPEAKING || s==LEARNING;
+    aurora_render(pixels,ms,voice?energy:0,s==SPEAKING || s==FAILURE);
+}
+
 void face_draw(uint16_t *pixels,enum codol_mood s,uint32_t ms,unsigned energy,int takes) {
     static const char *const labels[MOODS]={
-        "DESCANSO","LISTO","ESCUCHANDO","PENSANDO","HABLANDO","APRENDIENDO","REPITE"};
+        "DESCANSO","LISTO",NULL,"PENSANDO",NULL,"APRENDIENDO","REPITE"};
     static const uint32_t colors[MOODS]={0x93acf5,0xb3dfff,0x7ceeff,0xd3c2ff,0xffc7aa,0xbcb2ff,0xff96ae};
     if (!pixels || (unsigned)s>=MOODS) return;
+    memset(pixels,0,480*480*sizeof *pixels);
+    face_draw_halo(pixels,s,ms,energy);
+    if(s==LISTENING || s==SPEAKING) return;
     canvas=pixels;
     float t=(ms%60000)*.001f;
-    if(energy>100) energy=100;
-    bool voice=s==LISTENING || s==SPEAKING || s==LEARNING;
-    if(voice) {
-        aurora_render(pixels,ms,energy,s==SPEAKING);
-    } else {
-        memset(pixels,0,480*480*sizeof *pixels);
-        for(int y=15;y<466;++y) {
-            int dy=y-240, x=(int)sqrtf((float)(225*225-dy*dy));
-            span(240-x,y,2*x,mix(0x000008,0x0d0b22,(unsigned)(y/2)));
-        }
-        aurora_rim(pixels,(ms%120000)*(6.28318530718f/120000.f),s==REST?0.f:.58f,s==FAILURE);
-        pebble(s,ms,t);
-    }
+    if(s!=LEARNING) pebble(s,ms,t);
     if(s==THINKING) {
         for(int i=-1;i<=1;i++) dot(240+i*21,382-(int)(6*sinf(6*t-i*1.6f)),5,colors[s]);
     }
-    letters(pixels,labels[s],voice?78:60,3,20,rgb(colors[s]));
+    letters(pixels,labels[s],s==LEARNING?78:60,3,20,rgb(colors[s]));
     if(s==LEARNING) {
         for(int i=0;i<3;i++) {
             dot(210+30*i,376,8,colors[s]);
             if(i>=takes) dot(210+30*i,376,5,0x000000);
-        }
-    } else if(voice) {
-        for(int i=-3;i<=3;i++) {
-            int v=(int)((4-abs(i))*(1.1f+.8f*sinf(t*10+i*.91f))*(.4f+energy*.035f));
-            pill(240+i*10,375,5,6+v,colors[s],s==SPEAKING?0xfd7893:0x7b84ff);
         }
     }
 }

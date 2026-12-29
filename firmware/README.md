@@ -56,11 +56,21 @@ En banco, contrastar la animación con la señal I²S y el silencio entre frases
 
 ## Diseño y pruebas locales
 
-[face.c](main/face.c) dibuja directamente en RGB565 a 480 × 480. Los ojos, el parpadeo, la mirada, los puntos de espera, el nivel de escucha y los tres indicadores de aprendizaje se calculan a partir del estado y del tiempo. La onda de [aurora.h](main/aurora.h) usa el nivel de la entrada al escuchar y de la salida al hablar. Los siete PNG son capturas del mismo código. El panel circular recorta el área exterior. Las conexiones están en [GPIO.csv](../A2/KiCad/GPIO.csv).
+[face.c](main/face.c) dibuja directamente en RGB565 a 480 × 480. Los ojos, el parpadeo, la mirada, los puntos de espera, el nivel de escucha y los tres indicadores de aprendizaje se calculan a partir del estado y del tiempo. El halo de [aurora.h](main/aurora.h) responde a la entrada al escuchar y a la salida al hablar. El volumen modifica el brillo y la anchura del degradado. La escucha usa tonos fríos y la respuesta, tonos cálidos. Los siete PNG son capturas del mismo código. El panel circular recorta el área exterior. Las conexiones están en [GPIO.csv](../A2/KiCad/GPIO.csv).
 
 ```sh
 sh test.sh
 python3 -B host/render.py
 ```
 
-Estas pruebas usan un compilador C11 y Python 3. Comprueban la captura simulada, el reconocimiento sintético y la generación gráfica. Se deben validar por separado los relojes, el nivel del audio, el reconocimiento de personas reales, el panel, Wi-Fi, HTTPS y el consumo de la placa.
+Para añadir contenido durante la escucha o la respuesta, dibuja el fondo completo una vez con `face_draw`. Puedes mantener un círculo central de 344 píxeles de diámetro y refrescar solo los 68 píxeles exteriores con `face_draw_halo`. La prueba [test_halo.c](host/test_halo.c) comprueba que al volver al silencio se borra el resplandor anterior y se conservan los píxeles del centro. La BOX superpone su aviso de modo debajo del centro. Al actualizar el halo en la BOX, vuelve a dibujar el aviso antes de enviar el cuadro.
+
+La [demo del halo](graficos/halo.mp4) reproduce nueve segundos con niveles simulados, sin sonido. Para generarla de nuevo con FFmpeg en un equipo little-endian, desde la carpeta de firmware, ejecuta lo siguiente.
+
+```sh
+tmp=$(mktemp -d)
+cc -std=c11 -O2 -Imain host/halo_demo.c main/face.c -lm -o "$tmp/halo_demo"
+"$tmp/halo_demo" | ffmpeg -y -f rawvideo -pixel_format rgb565le -video_size 480x480 -framerate 30 -i - -an -c:v libx264 -preset slow -crf 16 -pix_fmt yuv420p -movflags +faststart graficos/halo.mp4
+```
+
+Las pruebas del firmware usan un compilador C11 y Python 3. Comprueban la captura simulada, el reconocimiento sintético y la generación gráfica. Se deben validar por separado los relojes, el nivel del audio, el reconocimiento de personas reales, el panel, Wi-Fi, HTTPS y el consumo de la placa.

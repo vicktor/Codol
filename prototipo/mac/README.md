@@ -10,11 +10,11 @@ Si recibiste **Codol.app**, ábrela con doble clic. Si tienes el código fuente,
 ./prototipo/mac/Abrir.command
 ```
 
-Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de comandos de Xcode con Swift. Si faltan, se instalan con `xcode-select --install`. El script compila para la arquitectura del Mac y deja una app con firma local en `prototipo/mac/build/1.2.2/Codol.app`. No requiere paquetes adicionales. Una copia compilada en Apple Silicon necesita un Mac compatible. La firma local carece de notarización de Apple.
+Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de comandos de Xcode con Swift. Si faltan, se instalan con `xcode-select --install`. El script compila para la arquitectura del Mac y deja una app con firma local en `prototipo/mac/build/1.2.3/Codol.app`. No requiere paquetes adicionales. Una copia compilada en Apple Silicon necesita un Mac compatible. La firma local carece de notarización de Apple.
 
-## Probar «Hola, Còdol» en la versión 1.2
+## Probar «Hola, Còdol» en la versión 1.2.3
 
-1. Comprueba que la esquina inferior indica **SIMULADOR MAC 1.2.2**. El perfil se conserva en memoria durante una sesión. El nuevo motor necesita tres tomas nuevas.
+1. Comprueba que la esquina inferior indica **SIMULADOR MAC 1.2.3**. El perfil se conserva en memoria durante una sesión. El nuevo motor necesita tres tomas nuevas.
 2. Pulsa **Grabar toma 1**, espera a que se indique que el micrófono está activo y di «Hola, Còdol» a tu ritmo habitual. Deja una pausa. Repite con las dos tomas restantes, variando un poco el ritmo de forma natural. Se admite una frase de 0,3 a 2 segundos y se espera hasta cinco segundos por toma.
 3. Pulsa **Probar frase** y repítela una vez. En cada intento verás la mejor similitud, la segunda y el umbral. Una coincidencia indica que las características acústicas se parecen a las de tus tomas. La puntuación carece de valor como probabilidad o identificación del hablante.
 4. Si el simulador rechaza una frase correcta, pulsa **Sí, era mi frase**. Para una activación equivocada, pulsa **Era otra frase**. Cada corrección utiliza el último intento válido una sola vez. No se repite la grabación. Si faltó voz, se recortó la señal o la duración quedó fuera de rango, vuelve a probar. El contador conserva las decisiones originales.
@@ -29,7 +29,7 @@ Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de c
 ![Saludo, escucha, espera y voz](../../firmware/graficos/expresiones.png)
 
 - **Ver demo sin micrófono** recorre la escucha, la espera y la respuesta con niveles simulados durante nueve segundos. No graba, reproduce sonido ni usa la red. Puedes salir en cualquier momento. Toca la cara para recorrer las siete expresiones. Los dos menús permiten elegir un estado o simular uno de los nueve errores.
-- **Probar audio** reproduce tres notas locales. La onda sigue el nivel de salida. Al grabar sigue el del micrófono.
+- **Probar audio** reproduce tres notas locales. El halo del borde se ensancha y brilla con el volumen. En escucha predomina el azul y, al reproducir, el rosa y el ámbar. El círculo central queda libre. [Ver el efecto con niveles simulados](../../firmware/graficos/halo.mp4).
 - **Grabar mi voz** permite grabar hasta ocho segundos, de forma independiente al perfil. Pulsa **Detener** para reproducir antes. **Reproducir** repite la última frase y el botón **Borrar** situado debajo de la cara la descarta. Solo esa grabación se puede enviar a la IA tras confirmarlo.
 - El indicador superior muestra el estado del micrófono. Si deniegas el permiso, puedes revisarlo en Ajustes del Sistema → Privacidad y seguridad → Micrófono.
 

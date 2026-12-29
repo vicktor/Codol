@@ -176,15 +176,13 @@ final class FaceView: NSView {
         let image = frameSource.draw(state, clock, UInt32(level))
         let circle = bounds.insetBy(dx: 25, dy: 25)
         let ctx = NSGraphicsContext.current!.cgContext
-        let accent = color(palette[state])
+        let voice = [LISTENING, SPEAKING, LEARNING].contains(states[state])
+        let strength = voice ? 0.09 + 0.14 * Double(level) / 100 : 0.10
         ctx.saveGState()
-        ctx.setShadow(offset: .zero, blur: 20, color: color(palette[state], 0.30).cgColor)
+        ctx.setShadow(offset: .zero, blur: 25, color: color(palette[state],strength).cgColor)
         ctx.setFillColor(color(0x040a14).cgColor)
-        ctx.fillEllipse(in: circle.insetBy(dx: -6, dy: -6))
+        ctx.fillEllipse(in: circle)
         ctx.restoreGState()
-        ctx.setStrokeColor(accent.withAlphaComponent(0.65).cgColor)
-        ctx.setLineWidth(1.25)
-        ctx.strokeEllipse(in: circle.insetBy(dx: -6, dy: -6))
         ctx.addEllipse(in: circle); ctx.clip()
         ctx.draw(image, in: circle)
     }
@@ -356,7 +354,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             box.controlSize = .large; page.addSubview(box)
         }
         caption("La activación se procesa en el Mac.\nSolo se envía la voz si lo confirmas.",y:53)
-        label(NSTextField(labelWithString:"BAUBER    /    SIMULADOR MAC  1.2.2"),NSRect(x:485,y:14,width:300,height:22),
+        label(NSTextField(labelWithString:"BAUBER    /    SIMULADOR MAC  1.2.3"),NSRect(x:485,y:14,width:300,height:22),
               11,.semibold,0x92abc5,.left)
         update(1,"Hola, soy Còdol","Prueba la demo o enséñame tu frase de activación.")
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in self?.tick() }
