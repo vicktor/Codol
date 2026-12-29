@@ -382,27 +382,36 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         struct Row {
             let text: String
             let id: Int?
+            let prediction: Int?
+            var truth: Int?
         }
         var sensitivity = 0, hits = 0, attempts = 0
         var recent: [Row] = []
         var lastFailure: String?
-        mutating func add(_ row: String, id: Int? = nil) {
+        mutating func add(_ row: String, id: Int? = nil, prediction: Int? = nil) {
             if recent.count == 12 { recent.removeFirst() }
-            recent.append(Row(text:row, id:id))
+            recent.append(Row(text:row, id:id, prediction:prediction))
             lastFailure = nil
         }
     }
-    private let phrases = ["Hola, Còdol","Còdol","Ambas","IA Mac"]
+    private let phrases = ["Hola, Còdol","Còdol","Ambas","IA Mac","AMOLED 1.75C"]
     private let neural = LocalDetector.load()
-    private let phrasePicker = NSSegmentedControl()
+    private let phrasePicker = NSPopUpButton()
     private let history = NSButton()
-    private var selected = 0
+    private var selected = 4
     private var phrase: String { phrases[selected] }
     private var paired: Bool { selected == 2 }
     private var usingAI: Bool { selected == 3 }
-    private var twoPhrases: Bool { paired || usingAI }
-    private var canTest: Bool { usingAI ? neural != nil : codol_kws_count() == 3 }
+    private var board: Bool { selected == 4 }
+    private var builtIn: Bool { board || usingAI }
+    private var twoPhrases: Bool { paired || builtIn }
+    private var captureLimit: Int { board ? Detector175.capacity : 128000 }
+    private var canTest: Bool { board || (usingAI ? neural != nil : codol_kws_count() == 3) }
     private var canReview: Bool {
+        if board {
+            let profile = profiles[selected]
+            return profile.lastFailure == nil && !profile.recent.isEmpty && profile.recent.last?.truth == nil
+        }
         guard usingAI else { return codol_kws_can_review() }
         guard let neural, neural.canReview, let id = profiles[selected].recent.last?.id else { return false }
         return neural.annotation(id:id) == nil
@@ -411,8 +420,9 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         codol_kws_discard_review()
         neural?.discardReview()
     }
-    private var profiles = [Profile](repeating:Profile(), count:4)
+    private var profiles = [Profile](repeating:Profile(), count:5)
     private var prompt: String { twoPhrases ? "Di «Hola, Còdol» o «Còdol»" : "Di «\(phrase)»" }
+    private let boardHint = "Pulsa «Probar frase» y di «Hola, Còdol» o «Còdol».\nEl detector de la placa funciona sin tomas previas."
     private let aiHint = "Pulsa «Probar frase» y di «Hola, Còdol» o «Còdol».\nNo hacen falta tomas previas."
     private var demoStart: TimeInterval?
     private var resumeAt: Date?
@@ -428,20 +438,24 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func showStats() {
         let fraction = "\(profiles[selected].hits)/\(profiles[selected].attempts)"
         let score = "Aciertos " + fraction
-        stats.stringValue = usingAI ? "Activaciones " + fraction : paired ? "Ambas  ·  " + score : codol_kws_count() < 3 ?
+        stats.stringValue = builtIn ? "Activaciones " + fraction : paired ? "Ambas  ·  " + score : codol_kws_count() < 3 ?
             "El perfil se borra al salir." : String(format:"Base %.3f  ·  ", codol_kws_threshold()) + score
         history.isEnabled = idle && canTest
     }
     @objc private func changePhrase() {
-        let next = phrasePicker.selectedSegment
+        let next = phrasePicker.indexOfSelectedItem
         guard idle, phrases.indices.contains(next), selected != next else { return }
-        let available = next == 3 ? neural != nil : next == 2 ? codol_kws_both_ready() :
+        let available = next == 4 ? true : next == 3 ? neural != nil : next == 2 ? codol_kws_both_ready() :
             codol_kws_select_profile(UInt32(next))
-        guard available else { phrasePicker.selectedSegment = selected; return }
+        guard available else { phrasePicker.selectItem(at:selected); return }
         discardReview()
         selected = next
         lastHit = false
-        sensitivity.selectItem(at:usingAI ? 4 : paired ? 3 : profiles[next].sensitivity)
+        sensitivity.selectItem(at:board ? 5 : usingAI ? 4 : paired ? 3 : profiles[next].sensitivity)
+        if board {
+            update(1,"AMOLED 1.75C",boardHint)
+            return
+        }
         if usingAI {
             update(1,"IA local en el Mac",aiHint)
             return
@@ -456,7 +470,16 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     private var aiLabels: [String] { [phrases[0], phrases[1], "Otra"] }
     private let aiColumns = " Nº  Seg.    Hola  Còdol   Otra   Sim.  Resultado"
+    private var boardSummary: String {
+        let marked = profiles[selected].recent.filter { $0.truth != nil }
+        guard !marked.isEmpty else { return "Dos frases  ·  Sin entrenamiento" }
+        let right = marked.filter { $0.truth == $0.prediction }.count
+        return "Aciertos en pruebas marcadas  \(right)/\(marked.count)"
+    }
     private func reportText() -> String {
+        if board {
+            return [boardSummary,profiles[selected].lastFailure ?? "Aún no has probado la frase."].joined(separator:"\n")
+        }
         let rows = profiles[selected].recent.map { row -> String in
             guard let id = row.id, let truth = neural?.annotation(id:id) else { return row.text }
             return row.text + "  → " + aiLabels[truth]
@@ -484,8 +507,8 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard idle && history.isEnabled else { return }
         let sheet = NSAlert()
         sheet.messageText = "Últimas pruebas · " + phrase
-        if usingAI && !profiles[selected].recent.isEmpty {
-            showAIHistory(sheet)
+        if builtIn && !profiles[selected].recent.isEmpty {
+            showDetectorHistory(sheet)
             return
         }
         sheet.informativeText = "Hasta 12 intentos de este perfil. Solo se muestran resultados locales."
@@ -500,13 +523,15 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     // Keep the original prediction and scores visible when revising a label.
     // The detector owns annotations, including those made via the last-try button.
-    private func showAIHistory(_ sheet: NSAlert) {
-        guard let neural else { return }
+    private func showDetectorHistory(_ sheet: NSAlert) {
         let profile = profiles[selected]
-        sheet.informativeText = """
+        sheet.informativeText = (board ? """
+        Marca lo que dijiste para medir los aciertos sin modificar el detector.
+        Umbral de la placa 0,95. El guion indica que no hubo una puntuación de activación.
+        """ : """
         Marca lo que dijiste en cada intento. «Hola» indica «Hola, Còdol».
         «Sim.» mide el parecido con tus ejemplos de 0 a 1. El asterisco indica un ajuste.
-        """ + (profile.lastFailure.map { "\n" + $0 } ?? "")
+        """) + (profile.lastFailure.map { "\n" + $0 } ?? "")
         let height = CGFloat(profile.recent.count) * 28
         let panel = NSView(frame:NSRect(x:0,y:0,width:564,height:height+26))
         func label(_ text:String, x:CGFloat, y:CGFloat, heading:Bool = false) {
@@ -517,7 +542,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             field.setFrameOrigin(NSPoint(x:x,y:y+6))
             panel.addSubview(field)
         }
-        label(aiColumns,x:0,y:height,heading:true)
+        label(board ? " Nº  Seg.   Puntuación   Resultado" : aiColumns,x:0,y:height,heading:true)
         label("Lo que dije",x:432,y:height,heading:true)
         var choices: [(id:Int, picker:NSPopUpButton)] = []
         for (index,row) in profile.recent.enumerated() {
@@ -528,9 +553,9 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let picker = NSPopUpButton(frame:NSRect(x:424,y:y,width:140,height:26),pullsDown:false)
             picker.autoenablesItems = false
             picker.addItems(withTitles:["Sin marcar"] + aiLabels)
-            if let truth = neural.annotation(id:id) {
+            if let truth = board ? row.truth : neural?.annotation(id:id) {
                 picker.selectItem(at:truth+1)
-                picker.item(at:0)?.isEnabled = false
+                picker.item(at:0)?.isEnabled = board
             }
             picker.setAccessibilityLabel("Lo que dije en el intento \(profile.attempts-profile.recent.count+index+1)")
             choices.append((id,picker))
@@ -545,7 +570,17 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     private func applyLabels(_ labels: [(id:Int, truth:Int)]) {
-        guard idle && usingAI, let neural else { return }
+        guard idle else { return }
+        if board {
+            for (id,truth) in labels where (-1...2).contains(truth) {
+                if let i = profiles[selected].recent.firstIndex(where:{ $0.id == id }) {
+                    profiles[selected].recent[i].truth = truth < 0 ? nil : truth
+                }
+            }
+            update(1,"Pruebas de la 1.75C",boardSummary + "\nLas etiquetas no cambian el detector de la placa.")
+            return
+        }
+        guard usingAI, let neural else { return }
         var applied = 0, failed = 0
         for (id,truth) in labels where (0...2).contains(truth) && neural.annotation(id:id) != truth {
             if neural.correct(id:id,truth:truth) { applied += 1 }
@@ -663,20 +698,15 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             label(NSTextField(labelWithString:text), NSRect(x:485,y:y,width:302,height:heading ? 28 : 42),
                   heading ? 18 : 13,heading ? .semibold : .regular,heading ? 0xf3f8ff : 0xb6cadd,.left)
         }
-        caption("Frase de activación",y:622,heading:true)
-        if neural != nil && !CommandLine.arguments.contains("--preview") { selected = 3 }
-        phrasePicker.segmentCount = phrases.count
-        phrasePicker.trackingMode = .selectOne
+        caption("Detector de activación",y:622,heading:true)
         phrasePicker.frame = NSRect(x:483,y:578,width:304,height:36)
-        phrasePicker.controlSize = .regular
-        for i in phrases.indices {
-            phrasePicker.setLabel(phrases[i],forSegment:i)
-            phrasePicker.setWidth([94,60,64,68][i],forSegment:i)
-        }
-        phrasePicker.selectedSegment = selected
-        phrasePicker.setAccessibilityLabel("Perfil de activación")
-        phrasePicker.toolTip = neural == nil ? "IA Mac no está disponible. Entrena cada frase para usar Ambas." :
-            "IA Mac reconoce las dos frases sin tomas. Para probar Ambas, entrena cada perfil por separado."
+        phrasePicker.controlSize = .large
+        phrasePicker.autoenablesItems = false
+        phrasePicker.addItems(withTitles:["Mis tomas · Hola, Còdol","Mis tomas · Còdol","Ambas · Mis tomas",
+                                          "IA Mac · Whisper","AMOLED 1.75C · ESP32-S3"])
+        phrasePicker.selectItem(at:selected)
+        phrasePicker.setAccessibilityLabel("Detector de activación")
+        phrasePicker.toolTip = "El detector de la 1.75C reconoce ambas frases sin tomas. Los perfiles personales se entrenan por separado."
         phrasePicker.target = self; phrasePicker.action = #selector(changePhrase)
         page.addSubview(phrasePicker)
         label(takes, NSRect(x:485,y:548,width:300,height:24),14,.semibold,0x68e4d3,.left)
@@ -688,9 +718,9 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         erase.toolTip = "Borra la última grabación de voz."
         sensitivity.frame = NSRect(x:483, y:398, width:304, height:34)
         sensitivity.addItems(withTitles:["Sensibilidad automática","Sensible · hasta 0,72","Estricta · 0,84",
-                                         "Sensibilidad de cada perfil","Detección local · IA Mac"])
-        for i in [3,4] { sensitivity.item(at:i)?.isHidden = true }
-        if usingAI { sensitivity.selectItem(at:4) }
+                                         "Sensibilidad de cada perfil","Detección local · IA Mac","Umbral fijo de la placa · 0,95"])
+        for i in [3,4,5] { sensitivity.item(at:i)?.isHidden = true }
+        sensitivity.selectItem(at:5)
         sensitivity.controlSize = .large
         sensitivity.target = self; sensitivity.action = #selector(changeSensitivity)
         page.addSubview(sensitivity)
@@ -714,9 +744,9 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             box.controlSize = .large; page.addSubview(box)
         }
         caption("La activación se procesa en el Mac.\nSolo se envía la voz si lo confirmas.",y:53)
-        label(NSTextField(labelWithString:"BAUBER    /    SIMULADOR MAC  1.3.0"),NSRect(x:485,y:14,width:300,height:22),
+        label(NSTextField(labelWithString:"BAUBER    /    SIMULADOR MAC  1.3.1"),NSRect(x:485,y:14,width:300,height:22),
               11,.semibold,0x92abc5,.left)
-        update(1,"Hola, soy Còdol",usingAI ? aiHint : "Graba tres tomas de cada frase para usar «Ambas».")
+        update(1,"Hola, soy Còdol",boardHint)
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in self?.tick() }
         let menu = NSMenu(), appItem = NSMenuItem(), submenu = NSMenu()
         submenu.addItem(withTitle: "Cerrar Còdol", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -728,6 +758,9 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let shot = page.bitmapImageRepForCachingDisplay(in:page.bounds)!
             page.cacheDisplay(in:page.bounds,to:shot)
             try! shot.representation(using:.png,properties:[:])!.write(to:Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("preview.png"))
+            precondition(board && canTest && match.isEnabled && live.isEnabled && learn.isEnabled)
+            precondition(!sensitivity.isEnabled && !correct.isEnabled && !reset.isEnabled && !canReview)
+            phrasePicker.selectItem(at:0); changePhrase()
             for i in states.indices {
                 mood.selectItem(at:i+1); pickMood(); precondition(face.state == i)
             }
@@ -753,24 +786,24 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             precondition(correct.isEnabled && !lastHit)
             feedback()
             precondition(reportText().contains("1 a favor") && !correct.isEnabled)
-            phrasePicker.selectedSegment = 1; changePhrase()
+            phrasePicker.selectItem(at:1); changePhrase()
             precondition(codol_kws_count()==0 && profiles[1].recent.isEmpty && !history.isEnabled)
             precondition(!correct.isEnabled && !match.isEnabled)
-            phrasePicker.selectedSegment = 0; changePhrase()
+            phrasePicker.selectItem(at:0); changePhrase()
             precondition(codol_kws_count()==3 && codol_kws_corrections(true)==1)
             evaluate(Array(trial.reversed()))
             precondition(lastHit && reportText().contains("Sí *"))
             forget()
             precondition(codol_kws_count()==0 && profiles[0].recent.isEmpty)
-            precondition(!phrasePicker.isEnabled(forSegment:2))
+            precondition(!phrasePicker.item(at:2)!.isEnabled)
             for i in [0,1] {
-                phrasePicker.selectedSegment = i; changePhrase()
+                phrasePicker.selectItem(at:i); changePhrase()
                 mode = .learn
                 let samples = i == 0 ? trial : Array(trial.reversed())
                 for _ in 0..<3 { evaluate(samples) }
             }
-            precondition(phrasePicker.isEnabled(forSegment:2))
-            phrasePicker.selectedSegment = 2; changePhrase()
+            precondition(phrasePicker.item(at:2)!.isEnabled)
+            phrasePicker.selectItem(at:2); changePhrase()
             mode = .match
             precondition(paired && !reset.isEnabled && !learn.isEnabled && !sensitivity.isEnabled)
             for _ in 0..<5 {
@@ -787,13 +820,13 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             evaluate(Array(trial.reversed()))
             precondition(lastHit && reportText().contains("+ Còdol"))
             for i in [1,0] {
-                phrasePicker.selectedSegment = i; changePhrase()
+                phrasePicker.selectItem(at:i); changePhrase()
                 precondition(!codol_kws_can_review())
                 forget()
             }
-            precondition(!codol_kws_both_ready() && !phrasePicker.isEnabled(forSegment:2))
+            precondition(!codol_kws_both_ready() && !phrasePicker.item(at:2)!.isEnabled)
             if neural != nil {
-                phrasePicker.selectedSegment = 3; changePhrase()
+                phrasePicker.selectItem(at:3); changePhrase()
                 precondition(usingAI && match.isEnabled && live.isEnabled && learn.isEnabled)
                 evaluate(trial)
                 precondition(canReview && correct.isEnabled)
@@ -811,8 +844,27 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 precondition(profiles[3].recent.count == 2 && reportText().contains("→ Otra"))
                 forget()
                 precondition(!canReview && profiles[3].recent.isEmpty)
-                phrasePicker.selectedSegment = 0; changePhrase()
+                phrasePicker.selectItem(at:0); changePhrase()
             }
+            phrasePicker.selectItem(at:4); changePhrase()
+            mode = .match
+            evaluate(trial)
+            let first = profiles[4].recent[0]
+            precondition(first.prediction == Detector175.predict(trial).label && canReview)
+            applyLabels([(first.id!,first.prediction!)])
+            precondition(boardSummary.contains("1/1") && !canReview)
+            evaluate(trial)
+            precondition(profiles[4].recent.last?.prediction == first.prediction)
+            applyLabels([(2, (first.prediction! + 1) % 3)])
+            precondition(boardSummary.contains("1/2"))
+            evaluate([])
+            precondition(!canReview && profiles[4].attempts == 2 && profiles[4].lastFailure != nil)
+            phrasePicker.selectItem(at:0); changePhrase()
+            precondition(profiles[0].recent.isEmpty && !canTest)
+            phrasePicker.selectItem(at:4); changePhrase()
+            precondition(board && boardSummary.contains("1/2"))
+            forget()
+            precondition(profiles[4].attempts == 0 && !reset.isEnabled && match.isEnabled)
             mode = .echo
             precondition(face.menu === gestureMenu)
             precondition(gesturePicker.numberOfItems == gestures.count + 1)
@@ -896,17 +948,19 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if pos + neg > 0 { takes.stringValue += "  ·  +\(pos)  −\(neg)" }
         takes.toolTip = "Ejemplos activos en memoria. + confirma la frase y − descarta otra."
         phrasePicker.isEnabled = idle
-        phrasePicker.setEnabled(codol_kws_both_ready(),forSegment:2)
-        phrasePicker.setEnabled(neural != nil,forSegment:3)
-        if usingAI {
-            let count = neural?.count ?? 0
-            takes.stringValue = "Dos frases  ·  \(count) " + (count == 1 ? "corrección" : "correcciones")
-            takes.toolTip = "Las correcciones son locales y se borran al cerrar Còdol."
+        phrasePicker.item(at:2)?.isEnabled = codol_kws_both_ready()
+        phrasePicker.item(at:3)?.isEnabled = neural != nil
+        if builtIn {
+            let count = board ? 0 : (neural?.count ?? 0)
+            takes.stringValue = board ? boardSummary : "Dos frases  ·  \(count) " + (count == 1 ? "corrección" : "correcciones")
+            takes.toolTip = board ? "Aciertos entre las últimas 12 pruebas que has marcado. El modelo no cambia." :
+                "Las correcciones son locales y se borran al cerrar Còdol."
             learn.isEnabled = idle
             learn.title = "Probar nota de voz…"
             learn.toolTip = "Analiza hasta doce frases de un archivo de audio local. No se envía al servidor."
             reset.isEnabled = idle && (count > 0 || !profiles[selected].recent.isEmpty || profiles[selected].lastFailure != nil)
-            reset.toolTip = "Borra las correcciones y el historial de IA Mac. Los otros perfiles se conservan."
+            reset.toolTip = board ? "Borra solo el historial y los contadores de la 1.75C." :
+                "Borra las correcciones y el historial de IA Mac. Los otros perfiles se conservan."
         } else if paired {
             takes.stringValue = "●  ●  ●     Dos perfiles completos"
             takes.toolTip = "Cada frase conserva sus propias tomas y correcciones."
@@ -921,6 +975,12 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         correct.isEnabled = idle && canReview
         correct.title = correct.isEnabled ? (twoPhrases ? "Indicar qué dije…" :
             (lastHit ? "Era otra frase" : "Sí, dije «\(phrase)»")) : "Corregir último intento"
+        if board {
+            correct.title = "Indicar qué dije…"
+            correct.toolTip = "Permite medir aciertos sin cambiar el detector que lleva la 1.75C."
+        } else {
+            correct.toolTip = "Usa el último intento como ejemplo o contraejemplo en este Mac."
+        }
         correct.accent = correct.isEnabled && !lastHit ? 0x60e5d6 : nil
         sensitivity.isEnabled = idle && !twoPhrases && n == 3
         showStats()
@@ -990,15 +1050,16 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         picker.canChooseDirectories = false
         picker.allowsMultipleSelection = false
         picker.prompt = "Analizar en el Mac"
-        picker.message = "Hasta 12 frases con pausas de un segundo. Se añaden al historial. Solo se aprende lo que marques."
+        picker.message = board ? "Hasta 12 frases con pausas de un segundo. Usa el detector de la placa sin entrenarlo." :
+            "Hasta 12 frases con pausas de un segundo. Se añaden al historial. Solo se aprende lo que marques."
         picker.beginSheetModal(for:window) { [weak self] answer in
-            guard let self, answer == .OK, let url = picker.url, self.idle, self.usingAI else { return }
+            guard let self, answer == .OK, let url = picker.url, self.idle, self.builtIn else { return }
             self.discardReview()
             do {
-                let rows = try VoiceNote.segments(url)
-                let before = self.profiles[3].attempts
+                let rows = try VoiceNote.segments(url,capacity:self.captureLimit)
+                let before = self.profiles[self.selected].attempts
                 for pcm in rows { self.evaluate(pcm) }
-                let scored = self.profiles[3].attempts-before
+                let scored = self.profiles[self.selected].attempts-before
                 if scored > 0 {
                     self.update(1,"Nota analizada en el Mac",
                                 "Frases evaluadas · \(scored) de \(rows.count). Revisa las etiquetas en «Historial».")
@@ -1016,7 +1077,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     @objc private func trainMode() {
-        if idle && usingAI { testNote(); return }
+        if idle && builtIn { testNote(); return }
         guard idle && !twoPhrases && codol_kws_count() < 3 else { return }
         start(.learn)
     }
@@ -1033,7 +1094,8 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if twoPhrases {
             let choice = NSAlert()
             choice.messageText = "¿Qué dijiste en el último intento?"
-            choice.informativeText = usingAI ?
+            choice.informativeText = board ?
+                "La etiqueta sirve para medir aciertos. El detector de la 1.75C no cambia." : usingAI ?
                 "Tu corrección solo se usa en este Mac hasta que cierres Còdol. Si dijiste otra cosa, elige Ninguna." :
                 "Elige la frase que pronunciaste para corregir su perfil. Si era otra cosa, elige Ninguna."
             for name in [phrases[0],phrases[1],"Ninguna","Cancelar"] { choice.addButton(withTitle:name) }
@@ -1041,7 +1103,8 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             choice.beginSheetModal(for: window) { [weak self] result in
                 let index = result.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
                 guard let self, (0...2).contains(index) else { return }
-                if self.usingAI { self.correctAI(index) }
+                if self.board, let id = self.profiles[self.selected].recent.last?.id { self.applyLabels([(id,index)]) }
+                else if self.usingAI { self.correctAI(index) }
                 else { self.correctPair(index == 2 ? -1 : index) }
             }
             return
@@ -1093,6 +1156,12 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @objc private func forget() {
         guard idle && !paired else { return }
+        if board {
+            profiles[selected] = Profile()
+            lastHit = false
+            update(1,"Historial borrado",boardHint)
+            return
+        }
         if usingAI {
             neural?.reset()
             profiles[selected] = Profile()
@@ -1123,11 +1192,26 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     private func failedAttempt(_ title:String, _ hint:String) {
-        if usingAI {
-            neural?.discardReview()
+        if builtIn {
+            if usingAI { neural?.discardReview() }
             profiles[selected].lastFailure = "Última prueba sin resultado · " + title
         }
         update(6,title,hint)
+    }
+    private func evaluateBoard(_ spoken: [Int16]) {
+        let result = Detector175.predict(spoken)
+        lastHit = result.hit
+        profiles[selected].attempts += 1
+        if lastHit { profiles[selected].hits += 1 }
+        let id = profiles[selected].attempts
+        let seconds = Double(spoken.count)/16000
+        let row = String(format:"%3d  %.2f   ",id,seconds) + result.scoreText + "       " + result.name
+        profiles[selected].add(row,id:id,prediction:result.label)
+        let title = lastHit ? "He oído «\(result.name)»" : (result.score == nil ? "Sin coincidencia" : "Por debajo del umbral")
+        let detail = result.score == nil ? "No se identificó ninguna de las dos frases." :
+            "Puntuación \(result.scoreText)  ·  Umbral 0,95"
+        let action = listening ? "Sigo escuchando." : "Puedes indicar qué dijiste."
+        update(lastHit ? 1 : 6,title,detail + "\n" + String(format:"%.2f s  ·  ",seconds) + action)
     }
     private func evaluateAI(_ spoken: [Int16]) {
         guard let result = neural?.predict(spoken), (0...2).contains(result.label),
@@ -1161,7 +1245,9 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             failedAttempt("Duración fuera de rango","Di la frase en un tiempo de 0,3 a 2 segundos.")
             return
         }
-        if usingAI {
+        if board {
+            evaluateBoard(spoken)
+        } else if usingAI {
             evaluateAI(spoken)
         } else if mode == .learn {
             guard codol_kws_train(spoken,spoken.count) else {
@@ -1238,7 +1324,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 face.needsDisplay = true
                 return
             }
-            if mode != .echo && (!segment(data,flush:false).isEmpty || Date().timeIntervalSince(began) > 5.0) {
+            if mode != .echo && (!segment(data,flush:false,capacity:captureLimit).isEmpty || Date().timeIntervalSince(began) > 5.0) {
                 finishRecording(); return
             }
             if failed || data.count >= 256000 || Date().timeIntervalSince(began) > 8.0 { finishRecording(); return }
@@ -1303,7 +1389,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if mode == .echo { clip = Data() }
             engine = e; capture = c; began = Date()
             if mode == .live {
-                stream = ActivationStream()
+                stream = ActivationStream(capacity:captureLimit)
                 resumeAt = nil
                 liveSawPhrase = false
                 update(2,"Escucha continua","Pruebas locales durante un minuto.")
@@ -1322,8 +1408,11 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func finishRecording() {
         stopInput()
         if mode == .live {
+            if board, let (remaining,_,failed) = capture?.snapshot(drain:true), !failed {
+                stream?.feed(remaining + Data(count:32000)) { self.evaluate($0) }
+            }
             stream = nil; capture = nil; resumeAt = nil
-            if usingAI {
+            if builtIn {
                 if !liveSawPhrase {
                     failedAttempt("Sin voz detectable","No se detectó una frase completa. Haz una pausa al terminar.")
                 } else {
@@ -1344,7 +1433,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             else { failedAttempt("Sin audio suficiente","Comprueba el micrófono y repite la frase.") }
             return
         }
-        if mode != .echo { evaluate(segment(audio,flush:true)); return }
+        if mode != .echo { evaluate(segment(audio,flush:true,capacity:captureLimit)); return }
         clip = audio
         play(clip, name:"Tu voz", line:"Reproducción local · El micrófono está apagado.")
     }
@@ -1459,6 +1548,9 @@ if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--icon" {
 } else if CommandLine.arguments.contains("--test") {
     try verify()
     try LocalDetector.verify()
+    try Detector175.verify()
+} else if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--verify-175" {
+    try Detector175.verify(URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
 } else if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--verify-note" {
     do {
         guard let model = LocalDetector.load() else { throw Problem.input }

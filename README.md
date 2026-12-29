@@ -15,13 +15,13 @@ Prototipo de asistente de voz con ESP32-S3, pantalla circular táctil y un perfi
 | Probar en la BOX | [Waveshare 1.85C-BOX Rev 2.0](prototipo/README.md). Comprueba la versión y usa su firmware específico. [Compara la BOX, la AMOLED 1,75″ y la A2](prototipo/Comparar.html) en una copia local. |
 | Revisar la placa propia | [Arquitectura de la A2](A2/ARQUITECTURA.md) y [colocación para JLCPCB](A2/JLCPCB/Codol_A2_JLCPCB_Placement_Review.pdf). |
 
-El simulador comparte con el ESP32 el dibujo y la detección de actividad vocal. Para reconocer la frase permite utilizar el comparador de la placa o un modelo neuronal exclusivo del Mac. El audio se procesa en el Mac de forma predeterminada. El [servidor de IA](relay/README.md) es opcional. Para probar una conversación, [Con_IA.command](prototipo/mac/Con_IA.command) arranca la app y el servidor juntos y solicita la clave solo para la sesión. Para descargar el proyecto completo, usa el [ZIP de la rama principal](https://github.com/vicktor/Codol/archive/refs/heads/main.zip).
+El simulador comparte con el ESP32 el dibujo y la detección de actividad vocal. Se puede elegir el detector de la 1.75C, los perfiles personales o el modelo neuronal opcional del Mac. El audio se procesa en el Mac de forma predeterminada. El [servidor de IA](relay/README.md) es opcional. Para probar una conversación, [Con_IA.command](prototipo/mac/Con_IA.command) arranca la app y el servidor juntos y solicita la clave solo para la sesión. Para descargar el proyecto completo, usa el [ZIP de la rama principal](https://github.com/vicktor/Codol/archive/refs/heads/main.zip).
 
 ### Pelusa v2
 
 ![Pelusa saluda, escucha, piensa y habla](firmware/graficos/expresiones.png)
 
-En el [simulador 1.3.0](prototipo/mac/) encontrarás **21 gestos** y **9 bocas** debajo de Pelusa. Elige cualquiera de los dos menús o recorre las 30 opciones con las flechas. Toca a Pelusa para volver al saludo. La [demo de 12 segundos](firmware/graficos/Pelusa.mp4) muestra el ciclo de una conversación.
+En el [simulador 1.3.1](prototipo/mac/) encontrarás **21 gestos** y **9 bocas** debajo de Pelusa. Elige cualquiera de los dos menús o recorre las 30 opciones con las flechas. Toca a Pelusa para volver al saludo. La [demo de 12 segundos](firmware/graficos/Pelusa.mp4) muestra el ciclo de una conversación.
 
 En la [prueba con sonido](firmware/graficos/Pelusa-voz.mp4), Pelusa mueve la boca al ritmo de una voz sintética local. El simulador y las placas estiman la forma de la boca a partir del audio que reproducen, incluida la respuesta de OpenAI. El cálculo local es aproximado y no necesita otra petición al servidor.
 
@@ -31,9 +31,11 @@ El firmware de la 1.75C, la A2 y la BOX busca **30 fps con voz y 10 fps en las p
 
 ### Prueba de activación en el Mac
 
+El simulador arranca en **AMOLED 1.75C · ESP32-S3** con el [detector de la placa](amoled175/main/wake175.c). Pulsa **Escucha continua**, alterna «Hola, Còdol», «Còdol» y otras palabras con un segundo de pausa. En **Historial** puedes indicar qué dijiste para medir los aciertos sin modificar el detector. El micrófono solo se activa cuando empiezas la prueba.
+
 Con **IA Mac** seleccionado, pulsa **Probar frase** y di «Hola, Còdol» o «Còdol». Puedes probar las dos sin tomas de aprendizaje. Para analizar un WAV o M4A, pulsa **Probar nota de voz…**. En **Historial** puedes indicar qué dijiste en cada uno de los doce últimos intentos. El [modelo local opcional](prototipo/mac/#ia-mac) utiliza el codificador de Whisper tiny y un clasificador entrenado con voces sintéticas. La prueba de activación no envía audio.
 
-Para ensayar el comparador de la placa, elige **Hola, Còdol** y graba tres veces la frase completa. Si también quieres activar con **Còdol**, selecciónalo y graba solo esa palabra tres veces. Entonces podrás elegir **Ambas** y alternar las dos formas sin cambiar de perfil. Cada perfil conserva sus propias tomas y hasta 16 confirmaciones y 16 descartes.
+Para ensayar el comparador de plantillas, elige **Mis tomas · Hola, Còdol** y graba tres veces la frase completa. Si también quieres activar con **Còdol**, selecciónalo y graba solo esa palabra tres veces. Entonces podrás elegir **Ambas** y alternar las dos formas sin cambiar de perfil. Cada perfil conserva sus propias tomas y hasta 16 confirmaciones y 16 descartes.
 
 Pulsa **Probar frase** para hacer un intento o **Escucha continua** para probar durante un minuto. En **Ambas**, pulsa **Indicar qué dije…** tras el intento para confirmar la frase pronunciada o descartar las dos. En escucha continua detén la prueba antes de corregir. **Historial** muestra los últimos 12 resultados y marca con un asterisco los que cambiaron gracias al aprendizaje. Al cerrar la app se vacían ambos perfiles. Consulta [cómo se comprobaron las repeticiones](pruebas/README.md).
 

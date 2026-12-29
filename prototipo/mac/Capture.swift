@@ -93,10 +93,10 @@ final class Capture {
     }
 }
 
-func segment(_ data: Data, flush: Bool) -> [Int16] {
-    var output = [Int16](repeating: 0, count: 128000)
+func segment(_ data: Data, flush: Bool, capacity: Int = 128000) -> [Int16] {
+    var output = [Int16](repeating: 0, count: capacity)
     let n = data.withUnsafeBytes { src in
-        codol_segment(src.baseAddress, src.count, &output, 128000, flush)
+        codol_segment(src.baseAddress, src.count, &output, capacity, flush)
     }
     return Array(output.prefix(n))
 }
@@ -105,8 +105,11 @@ func segment(_ data: Data, flush: Bool) -> [Int16] {
 // 20 ms frame and the current utterance, irrespective of the session length.
 final class ActivationStream {
     private var tail = Data()
-    private var samples = [Int16](repeating: 0, count: 128000)
-    init() { codol_stream_reset() }
+    private var samples: [Int16]
+    init(capacity: Int = 128000) {
+        samples = [Int16](repeating: 0, count: capacity)
+        codol_stream_reset()
+    }
     deinit { codol_stream_reset() }
     func feed(_ chunk: Data, accept: ([Int16]) -> Void) {
         tail.append(chunk)
@@ -131,9 +134,9 @@ final class ActivationStream {
 // converter and VAD. Call only while idle. The C stream state is shared.
 enum VoiceNote {
     enum Failure: Error { case format, tooLong, empty, tooMany }
-    static func segments(_ url: URL) throws -> [[Int16]] {
+    static func segments(_ url: URL, capacity: Int = 128000) throws -> [[Int16]] {
         guard url.isFileURL else { throw Failure.format }
-        let stream = ActivationStream()
+        let stream = ActivationStream(capacity:capacity)
         var rows = [[Int16]]()
         func consume(_ data: Data) throws {
             stream.feed(data) { rows.append($0) }
