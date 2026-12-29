@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include "face.h"
 
-enum boot175 { PROBE_SLEEP, COLD_SLEEP, DESK, ASK_NOW };
+enum boot175 { PROBE_SLEEP, COLD_SLEEP, DESK, ASK_NOW, PREVIEW };
 static inline enum boot175 boot175_mode(bool usb,bool timer,bool touch) {
     if(touch) return ASK_NOW;
     if(usb) return DESK;

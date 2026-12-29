@@ -10,8 +10,8 @@ Prototipo de asistente de voz con ESP32-S3, pantalla circular táctil y un perfi
 
 | Para qué | Primer paso |
 |---|---|
-| Probar en Mac, sin placa | [Simulador de macOS](prototipo/mac/). Desde la raíz, ejecuta `./prototipo/mac/Abrir.command`. Haz clic en la cara, prueba tu voz o ensaya «Hola, Còdol». |
-| Probar en la **AMOLED 1.75C** | [Instalador para Mac y guía de la 1.75C](amoled175/). Con batería, toca para hablar. Por USB, Pelusa permanece visible y escucha «Hola Còdol» o «Còdol». Pendiente de validación física. |
+| Probar en Mac, sin placa | [Simulador de macOS](prototipo/mac/). Desde la raíz, ejecuta `./prototipo/mac/Abrir.command`. Abre **Simular movimientos** para probar los ocho gestos sin usar el micrófono. También puedes probar tu voz. |
+| Probar en la **AMOLED 1.75C** | [Instalador para Mac y guía de la 1.75C](amoled175/). Con batería, levántala e inclínala para ver a Pelusa o toca para hablar. Por USB, Pelusa permanece visible y escucha «Hola Còdol» o «Còdol». Pendiente de validación física. |
 | Probar en la BOX | [Waveshare 1.85C-BOX Rev 2.0](prototipo/README.md). Comprueba la versión y usa su firmware específico. [Compara la BOX, la AMOLED 1,75″ y la A2](prototipo/Comparar.html) en una copia local. |
 | Revisar la placa propia | [Arquitectura de la A2](A2/ARQUITECTURA.md) y [colocación para JLCPCB](A2/JLCPCB/Codol_A2_JLCPCB_Placement_Review.pdf). |
 
@@ -21,7 +21,7 @@ El simulador comparte con el ESP32 el dibujo y la detección de actividad vocal.
 
 ![Pelusa saluda, escucha, piensa y habla](firmware/graficos/expresiones.png)
 
-En el [simulador 1.3.1](prototipo/mac/) encontrarás **21 gestos** y **9 bocas** debajo de Pelusa. Elige cualquiera de los dos menús o recorre las 30 opciones con las flechas. Toca a Pelusa para volver al saludo. La [demo de 12 segundos](firmware/graficos/Pelusa.mp4) muestra el ciclo de una conversación.
+En el [simulador 1.3.2](prototipo/mac/) encontrarás **21 gestos** y **9 bocas** debajo de Pelusa. Elige cualquiera de los dos menús o recorre las 30 opciones con las flechas. Toca a Pelusa para volver al saludo. La [demo de 12 segundos](firmware/graficos/Pelusa.mp4) muestra el ciclo de una conversación.
 
 En la [prueba con sonido](firmware/graficos/Pelusa-voz.mp4), Pelusa mueve la boca al ritmo de una voz sintética local. El simulador y las placas estiman la forma de la boca a partir del audio que reproducen, incluida la respuesta de OpenAI. El cálculo local es aproximado y no necesita otra petición al servidor.
 

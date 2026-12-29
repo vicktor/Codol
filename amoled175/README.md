@@ -12,6 +12,39 @@ Firmware de prototipo para la **1.75C de 32 MB de flash y 8 MB de PSRAM**. Las r
 | Respuesta | Anima el halo y estima las nueve formas de la boca a partir del audio que llega al altavoz. No acepta interrupciones por voz durante el envío y la reproducción. Al terminar vuelve a escuchar en USB o se duerme en batería. |
 | Cambio de alimentación | Al quitar el cable deja la escucha de fondo y permite terminar una consulta ya iniciada. En reposo comprueba la alimentación cada 4 s. Al conectar el cable puede tardar ese intervalo más el arranque en aparecer. |
 
+## Levantar Còdol y los gestos de Pelusa
+
+En batería, deja primero Còdol horizontal en una mesa con la pantalla hacia arriba. Levántalo e inclínalo hacia ti. El movimiento despierta al procesador y se comprueba la postura antes de encender el panel. El acelerómetro mide aceleración y orientación. Al subirlo completamente horizontal no puede distinguir de forma fiable la altura.
+
+| Gesto | Resultado |
+|---|---|
+| Levantar e inclinar | Tras unos 320 ms en una inclinación estable de aproximadamente 32–80°, muestra a Pelusa y «TOCA PARA HABLAR» hasta 8 s. La vista previa mantiene apagados el audio y el Wi-Fi. |
+| Tocar la pantalla | Desde reposo o con Pelusa visible, pide una consulta. Espera al tono. |
+| Dos golpes cortos en la carcasa | Con Pelusa visible en espera, empieza una consulta. Da los golpes perpendiculares a la pantalla, separados entre 115 y 420 ms. No sirven para despertar desde reposo profundo. |
+| Inclinar | En espera, Pelusa se inclina y se desplaza levemente. El halo y las letras se quedan en su sitio. |
+| Agitar | Pelusa se enfada durante 2 s si está en espera. |
+| Boca abajo | Interrumpe la captura. Tras 180 ms de postura mantenida se cierra el audio. En USB se ve a Pelusa dormida, en batería se apaga el panel. |
+| Boca arriba | Una postura estable durante 320 ms permite volver a escuchar en USB. En batería vuelve al reposo. |
+| Dejar en la mesa | En batería, al pasar de inclinada a horizontal durante unos 480 ms, se cierra la vista o se cancela la captura. En USB se conserva la escucha. |
+
+El reconocimiento de gestos se ejecuta en espera y durante la captura. Una vez enviada una consulta, girar la placa no anula el envío ni interrumpe la reproducción en curso. El modo semidúplex descarta ese audio de entrada. Si falla el sensor, el toque y el USB siguen disponibles salvo que hubiera un silencio de privacidad pendiente de confirmar.
+
+Puedes probarlo ahora en el [simulador de Mac](../prototipo/mac/) con **Simular movimientos**. Usa el mismo clasificador y las mismas transformaciones de Pelusa, con aceleraciones sintéticas. En esa pantalla el Mac no abre el micrófono.
+
+### Consumo y validación del despertar
+
+El [esquema de la 1.75C](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.75C/blob/82f19733b9480e1c5f4fd843e996497605f286be/hardware/schematic/ESP32-S3-Touch-AMOLED-1.75C-schematic.pdf) enlaza QMI_INT1 con GPIO21. El táctil sigue en GPIO11. Los dos están configurados como entradas de despertar EXT1 por nivel bajo. Se mantiene la comprobación de USB cada 4 s. Aprovecha ese arranque para comprobar también el indicador de movimiento retenido. Si INT1 queda bajo se omite esa entrada para evitar un bucle de reinicios. No se toca GPIO38, usado por la pantalla.
+
+El [QMI8658C](https://files.waveshare.com/wiki/common/QMI8658C.pdf) se configura sin giroscopio. En reposo usa detección de movimiento a 11 Hz, umbral inicial de 150 mg y tres muestras de inhibición. En uso el acelerómetro funciona a 128 Hz. Tras varios movimientos descartados seguidos se suspende temporalmente el despertar por movimiento hasta 15 intervalos del temporizador, unos 60 s. Durante esa pausa se conserva el toque. El gasto típico de referencia del sensor a 11 Hz es 35 µA a 1,8 V y 25 °C según la tabla 14. La placa alimenta el sensor a 3,3 V. Hay que medir la placa completa, los arranques y el tiempo encendido.
+
+Para poder comparar, cada compilación produce dos paquetes con el mismo instalador. **Codol-AMOLED-1.75C** incluye el despertar al levantar. **Codol-AMOLED-1.75C-solo-toque** mantiene los gestos en activo pero apaga la detección de movimiento en reposo. El archivo `perfil.txt` identifica cada paquete. Para compilar la segunda variante usa `idf.py -DCODOL_LIFT=OFF build`. Vuelve a activar la primera con `idf.py -DCODOL_LIFT=ON build`.
+
+1. Mide los dos perfiles en la misma placa, a batería y en modo eco. Repite con la misma carga y temperatura, primero una hora en la mesa sin tocar y luego una hora con el mismo número de consultas y desplazamientos. Registra los mAh de cada periodo. Conserva la primera copia de fábrica al cambiar de paquete.
+2. Prueba 20 levantamientos con inclinación, 20 desplazamientos horizontales, 20 toques desde reposo, un trayecto en el bolsillo y un minuto de vibraciones. Registra falsos encendidos, aciertos y tiempo hasta ver a Pelusa. Si el encendido tarda sistemáticamente unos 4 s, revisa INT1 y el cableado de tu revisión.
+3. Para 72 h con 400 mAh utilizables, la suma del consumo de reposo y las interacciones debe quedar por debajo de 133,3 mAh diarios. Verifica el resultado con una descarga de uso real. No hay autonomía medida todavía.
+
+La implementación de los gestos es propia. [bog.cool](https://github.com/mitcr006/bog.cool) usa la misma placa y ha servido para contrastar la orientación del sensor y las sacudidas.
+
 ## Primera instalación desde el Mac
 
 1. Inicia sesión en GitHub. Abre la última [compilación correcta de la 1.75C](https://github.com/vicktor/Codol/actions/workflows/amoled175.yml). En **Artifacts** descarga **Codol-AMOLED-1.75C**. Descomprime el ZIP en una carpeta local y conserva juntos los tres binarios, los dos scripts y SHA256.txt.

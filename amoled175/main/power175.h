@@ -14,6 +14,9 @@ esp_err_t power175_usb(bool *connected);
 
 /* True for the GPIO11 wake pulse, including an aborted sleep transition. */
 bool power175_woke_touch(void);
+bool power175_woke_motion(void);
+/* Call only after programming the QMI8658. Does not affect touch/USB. */
+void power175_arm_motion(bool enabled);
 
 /* Stop workers and sleep the display and codecs first. Keep CST9217 running.
  * Deep sleep restarts the CPU. ESP_OK here means a last-second touch or USB

@@ -17,6 +17,14 @@ jobs:
           persist-credentials: false
       - run: sh amoled175/test.sh
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lift: 'ON'
+            artifact: Codol-AMOLED-1.75C
+          - lift: 'OFF'
+            artifact: Codol-AMOLED-1.75C-solo-toque
     runs-on: ubuntu-latest
     container: espressif/idf:v5.4.2
     steps:
@@ -29,17 +37,18 @@ jobs:
           . /opt/esp/idf/export.sh
           cd amoled175
           idf.py set-target esp32s3
-          idf.py build
+          idf.py -DCODOL_LIFT=${{ matrix.lift }} build
           grep -Fx CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y sdkconfig
           grep -Fx CONFIG_SPIRAM_MODE_OCT=y sdkconfig
           mkdir kit
           cp build/bootloader/bootloader.bin build/partition_table/partition-table.bin build/codol_175.bin instalar.py Instalar.command kit
           if [[ -f README.md ]]; then cp README.md kit; fi
+          echo "CODOL_LIFT=${{ matrix.lift }}" > kit/perfil.txt
           cd kit
           sha256sum bootloader.bin partition-table.bin codol_175.bin > SHA256.txt
           python3 -B -c 'import instalar; instalar.check_images()'
       - uses: actions/upload-artifact@v4
         with:
-          name: Codol-AMOLED-1.75C
+          name: ${{ matrix.artifact }}
           if-no-files-found: error
           path: amoled175/kit/

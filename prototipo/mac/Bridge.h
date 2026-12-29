@@ -1,8 +1,11 @@
 #pragma once
 #include "../../firmware/main/face.h"
+#include "../../firmware/main/letters.h"
 #include "../../firmware/main/viseme.h"
 #include "../../firmware/main/kws.h"
 #include "../../amoled175/main/wake175.h"
+#include "../../amoled175/main/motion175.h"
+#include "../../amoled175/main/gravity175.h"
 
 /* Process the first utterance exactly as the board, keeping Swift away from the
    2D C buffer in vad_t. The caller owns PCM and decides when to stop. */

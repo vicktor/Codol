@@ -15,7 +15,7 @@
 #endif
 
 enum {
-    LCD_RST=1, TP_RST=2, TP_IRQ=11, I2C_SCL=14, I2C_SDA=15, PA_ENABLE=46,
+    LCD_RST=1, TP_RST=2, TP_IRQ=11, IMU_IRQ=21, I2C_SCL=14, I2C_SDA=15, PA_ENABLE=46,
     PMIC=0x34, STATUS1=0x00, STATUS2=0x01, IC_TYPE=0x03, AXP2101_ID=0x4a,
     LDO_ENABLE=0x90, ALDO1_VOL=0x92, ALDO1_3300MV=(3300-500)/100,
     TIMEOUT_MS=60, USB_PROBE_US=4000000
@@ -25,13 +25,16 @@ enum {
 
 static i2c_master_bus_handle_t bus;
 static i2c_master_dev_handle_t axp;
-static bool touch_wake;
+static bool touch_wake, motion_wake, arm_motion;
 /* Only consumed after an explicit software restart, never on power-on. */
 static RTC_NOINIT_ATTR volatile uint32_t pending;
 #define PENDING_TOUCH UINT32_C(0x43544f55)
 
 i2c_master_bus_handle_t power175_bus(void) { return bus; }
 bool power175_woke_touch(void) { return touch_wake; }
+
+bool power175_woke_motion(void) { return motion_wake; }
+void power175_arm_motion(bool enabled) { arm_motion=enabled; }
 
 static esp_err_t read_byte(uint8_t reg,uint8_t *value) {
     return i2c_master_transmit_receive(axp,&reg,1,value,1,TIMEOUT_MS);
@@ -85,11 +88,14 @@ esp_err_t power175_init(void) {
     touch_wake=(wake==ESP_SLEEP_WAKEUP_EXT1 &&
                (esp_sleep_get_ext1_wakeup_status() & PIN(TP_IRQ))!=0) ||
                (esp_reset_reason()==ESP_RST_SW && pending==PENDING_TOUCH);
+    motion_wake=wake==ESP_SLEEP_WAKEUP_EXT1 &&
+                (esp_sleep_get_ext1_wakeup_status() & PIN(IMU_IRQ))!=0;
+    arm_motion=false;
     pending=0;
     CHECK(set_safe_outputs());
     CHECK(release_outputs());
     const gpio_config_t irq={
-        .pin_bit_mask=PIN(TP_IRQ),.mode=GPIO_MODE_INPUT,.pull_up_en=GPIO_PULLUP_ENABLE
+        .pin_bit_mask=PIN(TP_IRQ)|PIN(IMU_IRQ),.mode=GPIO_MODE_INPUT,.pull_up_en=GPIO_PULLUP_ENABLE
     };
     CHECK(gpio_config(&irq));
     if(wake==ESP_SLEEP_WAKEUP_TIMER && !gpio_get_level(TP_IRQ)) touch_wake=true;
@@ -120,7 +126,15 @@ esp_err_t power175_sleep(void) {
      * wake key. No AXP IRQ is routed to an ESP GPIO on this board. */
     CHECK(rtc_gpio_pulldown_dis(TP_IRQ));
     CHECK(rtc_gpio_pullup_en(TP_IRQ));
-    CHECK(esp_sleep_enable_ext1_wakeup_io(PIN(TP_IRQ),ESP_EXT1_WAKEUP_ANY_LOW));
+    uint64_t mask=PIN(TP_IRQ);
+    /* QMI_INT1 is GPIO21 on the 1.75C schematic. Never arm an already
+     * asserted interrupt. The USB timer also checks latched motion. */
+    if(arm_motion && gpio_get_level(IMU_IRQ)) {
+        CHECK(rtc_gpio_pulldown_dis(IMU_IRQ));
+        CHECK(rtc_gpio_pullup_en(IMU_IRQ));
+        mask|=PIN(IMU_IRQ);
+    }
+    CHECK(esp_sleep_enable_ext1_wakeup_io(mask,ESP_EXT1_WAKEUP_ANY_LOW));
     CHECK(esp_sleep_enable_timer_wakeup(USB_PROBE_US));
     CHECK(set_safe_outputs());
     bool touch=!gpio_get_level(TP_IRQ);

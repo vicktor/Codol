@@ -15,6 +15,8 @@
 #include "controls175.h"
 #include "frame_stats.h"
 #include "gallery175.h"
+#include "gravity175.h"
+#include "lift175.h"
 #include "kws.h"
 #include "letters.h"
 #include "modes175.h"
@@ -31,9 +33,21 @@ static nvs_handle_t nv;
 static vad_t vad;
 static uint8_t blob[CODOL_KWS_MAX_BLOB];
 static int16_t block[FRAME], *utterance, *answer;
-static bool online,training;
+static bool online,training,audio_on,preview,angry;
+static motion175_t motion;
+static uint32_t angry_since,preview_since;
 static uint32_t now(void) { return (uint32_t)(esp_timer_get_time()/1000); }
-typedef struct { enum codol_mood mood; int takes; unsigned energy; bool active; unsigned pose; uint32_t pose_since; } view_t;
+typedef struct {
+    enum codol_mood mood;
+    int takes;
+    unsigned energy;
+    bool active;
+    unsigned pose;
+    uint32_t pose_since;
+    bool muted,preview,angry;
+    uint32_t angry_since;
+    int tx,ty;
+} view_t;
 static QueueHandle_t views;
 static TaskHandle_t owner;
 static enum codol_mood mood;
@@ -41,7 +55,8 @@ static uint32_t since,pose_since;
 static unsigned pose;
 
 static void publish(void) {
-    view_t v={mood,codol_kws_count(),vad.energy,vad.active && !vad.quiet,pose,pose_since};
+    view_t v={mood,codol_kws_count(),vad.energy,vad.active && !vad.quiet,pose,pose_since,
+              motion.muted,preview,angry,angry_since,motion.tilt_x,motion.tilt_y};
     xQueueOverwrite(views,&v);
 }
 
@@ -49,6 +64,7 @@ static void animate(void *unused) {
     (void)unused;
     uint16_t *pixels=heap_caps_malloc(480*480*2,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     ESP_ERROR_CHECK(pixels?ESP_OK:ESP_ERR_NO_MEM);
+    uint16_t *crop=heap_caps_malloc(240*240*2,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     frame_stats_t stats={0};
     view_t v;
     for(;;) {
@@ -58,7 +74,13 @@ static void animate(void *unused) {
         int64_t begin=esp_timer_get_time();
         unsigned mouth=v.mood==SPEAKING?codol_audio_mouth():0;
         enum face_damage damage=FACE_FULL;
-        if(v.mood==READY && v.pose) {
+        if(v.mood==READY && (v.muted || v.angry || v.preview)) {
+            enum pelusa_gesture gesture=v.muted?PELUSA_DORMIR:v.angry?PELUSA_ENFADARSE:PELUSA_RESPIRAR;
+            face_draw_gesture(pixels,gesture,v.angry?now()-v.angry_since:now());
+            if(v.muted || (v.preview && !v.angry))
+                letters(pixels,v.muted?"MICRO APAGADO":"TOCA PARA HABLAR",386,3,18,0xcefc);
+            stats=(frame_stats_t){.mood=READY,.started=begin,.origin=begin};
+        } else if(v.mood==READY && v.pose) {
             gallery175_draw(pixels,v.pose,now()-v.pose_since);
             stats=(frame_stats_t){.mood=READY,.started=begin,.origin=begin};
         } else if(v.mood==READY && frame_continues(&stats,READY,begin) &&
@@ -72,6 +94,9 @@ static void animate(void *unused) {
                 online?"ESCUCHO  IA":"ESCUCHO  ECO","CONSULTA IA",online?"VOZ IA":"ECO LOCAL","TU FRASE","OTRA VEZ"};
             letters(pixels,labels[v.mood],407,3,18,0xcefc);
         }
+        /* Only steady-state full redraws move the sprite. Keep incremental
+         * voice frames, captions, outer halo and the gallery undisturbed. */
+        if(v.mood==READY && !v.pose && !v.muted) gravity175_draw(pixels,crop,v.tx,v.ty);
         int64_t drawn=esp_timer_get_time();
         ESP_ERROR_CHECK(panel175_draw(pixels,damage));
         frame_sample(&stats,begin,drawn,esp_timer_get_time());
@@ -79,6 +104,7 @@ static void animate(void *unused) {
         TickType_t ticks=pdMS_TO_TICKS(frame_wait_ms(&stats,esp_timer_get_time()));
         vTaskDelay(ticks?ticks:1);
     }
+    heap_caps_free(crop);
     heap_caps_free(pixels);
     xTaskNotifyGive(owner);
     vTaskDelete(NULL);
@@ -94,6 +120,7 @@ static bool usb_present(void) {
     return false;
 }
 static void sleep_or_restart(void) {
+    lift175_sleep(&motion);
     esp_err_t err=power175_sleep();
     /* A tap or USB plug-in may race the final transition. */
     if(err!=ESP_OK) {
@@ -102,12 +129,18 @@ static void sleep_or_restart(void) {
     }
     esp_restart();
 }
+static void close_audio(void) {
+    if(audio_on) ESP_ERROR_CHECK(audio175_sleep());
+    audio_on=false;
+    memset(block,0,sizeof block);
+    vad_reset(&vad);
+}
 static void standby(void) {
     if(views) {
         view_t stop={.mood=REST};
         xQueueOverwrite(views,&stop);
         ESP_ERROR_CHECK(ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(1500))?ESP_OK:ESP_ERR_TIMEOUT);
-        ESP_ERROR_CHECK_WITHOUT_ABORT(audio175_sleep());
+        close_audio();
     }
     ESP_ERROR_CHECK(panel175_sleep());
     /* Never wake a second time on the same finger. */
@@ -126,12 +159,28 @@ static void standby(void) {
 static void change(enum codol_mood next) {
     vad_reset(&vad);
     pose=0;
+    angry=false;
+    preview=false;
     mood=next;
     since=now();
     publish();
     ESP_LOGI(TAG,"estado=%d ejemplos=%d",(int)next,codol_kws_count());
 }
+static void open_audio(void) {
+    if(audio_on) return;
+    esp_err_t err=codol_audio_init();
+    if(err!=ESP_OK) {
+        ESP_LOGE(TAG,"Audio %s",esp_err_to_name(err));
+        change(FAILURE);
+        vTaskDelay(pdMS_TO_TICKS(4000));
+        if(!usb_present()) standby();
+        esp_restart();
+    }
+    audio_on=true;
+}
 static void prompt(enum codol_mood next) {
+    if(motion.muted || motion.down) return;
+    open_audio();
     change(next);
     if(codol_audio_beep()!=ESP_OK) change(FAILURE);
     since=now();
@@ -219,43 +268,113 @@ static void control(enum key175 key) {
     else prompt(LISTENING);
 }
 
-static void run(bool usb,bool woke) {
+static void run(bool usb,enum boot175 mode) {
     uint32_t checked=now();
-    if(woke) prompt(LISTENING);
-    else change(READY);
-    controls175_t controls={.ignore=woke,.last_active=now()};
+    /* Panel setup can outlast the first sample. Verify orientation again
+     * before the first beep, including a remembered face-down latch. */
+    lift175_sample(&motion);
+    if(motion.down) motion.muted=true;
+    if(mode==ASK_NOW && motion.muted && !motion.down) {
+        while(motion.muted && !motion.down && now()-checked<380) {
+            vTaskDelay(pdMS_TO_TICKS(8));
+            lift175_sample(&motion);
+        }
+    }
+    if(mode==ASK_NOW && !motion.muted) prompt(LISTENING);
+    else {
+        change(READY);
+        preview=mode==PREVIEW && !usb && !motion.muted;
+        preview_since=now();
+        publish();
+    }
+    controls175_t controls={.ignore=mode==ASK_NOW,.last_active=now()};
+    size_t filled=0;
     for(;;) {
+        uint32_t events=lift175_sample(&motion);
         uint32_t t=now();
         if(t-checked>=180) {
             usb=usb_present();
             checked=t;
+            if(usb) preview=false;
         }
-        enum action175 act=mode175_tick(mood,usb,vad.active,training,t-since);
+        if(angry && t-angry_since>=2000) angry=false;
+        if(pose && t-pose_since>=6000) pose=0;
+        if(events&MOTION_MUTE) {
+            close_audio();
+            finish();
+        }
+        if(motion.muted || motion.down || (events&MOTION_UNMUTE)) {
+            /* Stop feeding VAD from the very first down sample. A brief
+             * inversion must never submit a partially captured utterance. */
+            filled=0;
+            if(mood!=READY || vad.active) finish();
+            if(motion.muted && !usb) standby();
+            controls=(controls175_t){.ignore=true,.last_active=t};
+            publish();
+            vTaskDelay(pdMS_TO_TICKS(8));
+            continue;
+        }
+        if(!usb && (events&MOTION_TABLE)) standby();
+        if(preview && t-preview_since>=8000) preview=false;
+        enum action175 act=preview?KEEP:mode175_tick(mood,usb,vad.active,training,t-since);
         if(act==STANDBY) standby();
-        if(act==END_TURN) { finish(); continue; }
-        if(act==RETRY_TAKE) { prompt(LEARNING); continue; }
-        esp_err_t err=codol_audio_read(block,FRAME);
+        if(act==END_TURN) { filled=0; finish(); continue; }
+        if(act==RETRY_TAKE) { filled=0; prompt(LEARNING); continue; }
+        bool touch=false;
+        if(panel175_touch(&touch)!=ESP_OK) touch=false;
+        bool boot=!gpio_get_level(KEY);
+        if(controls.held && !touch && !boot) usb=usb_present();
+        enum key175 key=controls175_feed(&controls,now(),touch,boot,usb,mood==READY);
+        if(key==HOLDING) { filled=0; vad_reset(&vad); vTaskDelay(pdMS_TO_TICKS(8)); continue; }
+        if(key!=NO_KEY) { filled=0; control(key); continue; }
+        if(mood==READY && !controls.ignore) {
+            if(events&MOTION_DOUBLE) {
+                filled=0;
+                prompt(LISTENING);
+                controls=(controls175_t){.ignore=true,.last_active=now()};
+                continue;
+            }
+            if(events&MOTION_SHAKE) {
+                pose=0;
+                angry=true;
+                angry_since=t;
+                filled=0;
+                vad_reset(&vad);
+            }
+        }
+        publish();
+        if(preview) {
+            /* No I2S, network, or keyword detection for a glance. */
+            vTaskDelay(pdMS_TO_TICKS(8));
+            continue;
+        }
+        open_audio();
+        /* One 10 ms DMA block per IMU sample, two per 20 ms VAD frame. */
+        esp_err_t err=codol_audio_read(block+filled,FRAME/2);
         if(err==ESP_ERR_INVALID_RESPONSE) {
+            filled=0;
             vad_reset(&vad);
             if(mood==LISTENING||mood==LEARNING) change(FAILURE);
             memset(utterance,0,ASK*sizeof *utterance);
             continue;
         }
         ESP_ERROR_CHECK(err);
-        bool touch=false;
-        if(panel175_touch(&touch)!=ESP_OK) touch=false;
-        if(pose && now()-pose_since>=6000) pose=0;
-        bool boot=!gpio_get_level(KEY);
-        if(controls.held && !touch && !boot) usb=usb_present();
-        enum key175 key=controls175_feed(&controls,now(),touch,boot,usb,mood==READY);
-        if(key==HOLDING) { vad_reset(&vad); continue; }
-        if(key!=NO_KEY) { control(key); continue; }
+        filled+=FRAME/2;
+        if(filled<FRAME) continue;
+        filled=0;
         if(mood==FAILURE) continue;
         bool question=mood==LISTENING;
         if(!question && mood!=LEARNING && !mode175_wake_mic(mood,usb)) continue;
         size_t cap=question?ASK:CODOL_KWS_MAX_SAMPLES;
         size_t n=(question?vad_feed:vad_feed_wake)(&vad,block,utterance,cap);
         if(n) {
+            /* Check the latest orientation before sending audio. */
+            lift175_sample(&motion);
+            if(motion.muted || motion.down) {
+                if(motion.muted) close_audio();
+                finish();
+                continue;
+            }
             if(mood==LEARNING) learn(n);
             else if(question) respond(n);
             else wake_word(n);
@@ -263,15 +382,14 @@ static void run(bool usb,bool woke) {
             usb=usb_present();
             checked=now();
         }
-        publish();
     }
 }
 
 void app_main(void) {
     ESP_ERROR_CHECK(power175_init());
     bool usb=usb_present();
-    enum boot175 mode=boot175_mode(usb,esp_sleep_get_wakeup_cause()==ESP_SLEEP_WAKEUP_TIMER,
-                                   power175_woke_touch());
+    enum boot175 mode=lift175_boot(&motion,usb,esp_sleep_get_wakeup_cause()==ESP_SLEEP_WAKEUP_TIMER,
+                                  power175_woke_touch(),power175_woke_motion());
     if(mode==PROBE_SLEEP) sleep_or_restart();
     ESP_ERROR_CHECK(panel175_touch_init(power175_bus()));
     ESP_ERROR_CHECK(panel175_init(power175_bus()));
@@ -296,13 +414,5 @@ void app_main(void) {
     views=xQueueCreate(1,sizeof(view_t));
     ESP_ERROR_CHECK(views?ESP_OK:ESP_ERR_NO_MEM);
     ESP_ERROR_CHECK(xTaskCreatePinnedToCore(animate,"pelusa",6144,NULL,3,NULL,1)==pdPASS?ESP_OK:ESP_ERR_NO_MEM);
-    esp_err_t audio=codol_audio_init();
-    if(audio!=ESP_OK) {
-        ESP_LOGE(TAG,"Audio %s",esp_err_to_name(audio));
-        change(FAILURE);
-        vTaskDelay(pdMS_TO_TICKS(4000));
-        if(!usb_present()) standby();
-        esp_restart();
-    }
-    run(usb_present(),mode==ASK_NOW);
+    run(usb_present(),mode);
 }

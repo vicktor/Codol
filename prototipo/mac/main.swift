@@ -44,8 +44,10 @@ enum PelusaSample {
 
 final class Frame {
     private var pixels = [UInt16](repeating: 0, count: 480*480)
+    private lazy var gravityScratch = [UInt16](repeating:0,count:240*240)
     private var rgba = [UInt32](repeating: 0, count: 480*480)
-    func draw(_ state: Int, _ ms: UInt32, _ energy: UInt32, sample: PelusaSample? = nil, viseme: UInt32? = nil) -> CGImage {
+    func draw(_ state: Int, _ ms: UInt32, _ energy: UInt32, sample: PelusaSample? = nil, viseme: UInt32? = nil,
+              tilt: (Int32,Int32)? = nil, motionCaption: Motion175.Caption? = nil) -> CGImage {
         switch sample {
         case .gesture(let id):
             face_draw_gesture(&pixels, id, ms)
@@ -55,6 +57,12 @@ final class Frame {
         case nil:
             face_draw(&pixels, states[state], ms, energy, codol_kws_count())
             if states[state] == SPEAKING, let viseme { face_draw_mouth(&pixels, viseme) }
+        }
+        if let tilt {
+            gravity175_draw(&pixels, &gravityScratch, tilt.0, tilt.1)
+        }
+        if let motionCaption {
+            letters(&pixels, motionCaption.rawValue, 386, 3, 18, 0xcefc)
         }
         for i in pixels.indices {
             let p = UInt32(pixels[i])
@@ -268,6 +276,10 @@ func verify() throws {
         let first = pixels(0)
         precondition([130, 300, 800].contains { pixels($0) != first }, gesture.name)
     }
+    let centered = region(frame.draw(1,0,0,sample:.gesture(PELUSA_RESPIRAR)),x:120,y:120,width:240,height:240)
+    let tilted = region(frame.draw(1,0,0,sample:.gesture(PELUSA_RESPIRAR),tilt:(760,0)),x:120,y:120,width:240,height:240)
+    precondition(centered != tilted)
+    Motion175.verify()
     let volumes = stride(from: UInt32(0), to: 1500, by: 33).map(PelusaDemo.volume)
     precondition(volumes.min() == 0 && volumes.max()! > 80 && volumes.max()! <= 100)
     precondition(PelusaDemo.stages.map { states[$0.state] } == [READY, LISTENING, THINKING, SPEAKING, REST])
@@ -279,6 +291,9 @@ final class FaceView: NSView {
     private(set) var state = 1
     private var started = ProcessInfo.processInfo.systemUptime
     var energy: UInt32 = 0
+    var tilt: (Int32,Int32)?
+    var motionCaption: Motion175.Caption?
+    var screenOff = false
     var simulate = false
     var sample: PelusaSample?
     var viseme: UInt32?
@@ -301,12 +316,21 @@ final class FaceView: NSView {
         } else { onClick?() }
     }
     override func draw(_ dirtyRect: NSRect) {
+        if screenOff {
+            let circle = NSBezierPath(ovalIn:bounds.insetBy(dx:25,dy:25))
+            NSColor.black.setFill()
+            circle.fill()
+            color(0x26374d).setStroke()
+            circle.lineWidth = 2
+            circle.stroke()
+            return
+        }
         let elapsed = ProcessInfo.processInfo.systemUptime - started
         let ms = UInt32(truncatingIfNeeded: UInt64(elapsed * 1000))
         let voice = [LISTENING, SPEAKING, LEARNING].contains(states[state])
         let target = voice ? (simulate ? PelusaDemo.volume(ms) : Float(energy)) : 0
         level += (target - level) * (target > level ? 0.65 : 0.25)
-        let image = frameSource.draw(state, ms, UInt32(level), sample: sample, viseme: viseme)
+        let image = frameSource.draw(state, ms, UInt32(level), sample: sample, viseme: viseme, tilt: tilt, motionCaption: motionCaption)
         let circle = bounds.insetBy(dx: 25, dy: 25)
         let ctx = NSGraphicsContext.current!.cgContext
         let strength = voice ? 0.09 + 0.14 * Double(level) / 100 : 0.10
@@ -372,7 +396,9 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let privacy = NSTextField(labelWithString: "")
     private let record = Pill(), replay = Pill(), erase = Pill(), send = Pill(), tone = Pill()
     private let learn = Pill(), match = Pill(), reset = Pill()
-    private let live = Pill(), correct = Pill(), demo = Pill()
+    private let live = Pill(), correct = Pill(), demo = Pill(), movements = Pill()
+    private var motionPanel: MotionPanel175?
+    private var previousPage: NSView?
     private var stream: ActivationStream?
     private var lastHit = false
     private var liveSawPhrase = false
@@ -631,7 +657,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }()
     private let token = ProcessInfo.processInfo.environment["CODOL_TOKEN"] ?? ""
     private let port = Int(ProcessInfo.processInfo.environment["CODOL_PORT"] ?? "8787") ?? 0
-    private var idle: Bool { demoStart == nil && engine == nil && player == nil && !waiting && request == nil }
+    private var idle: Bool { motionPanel == nil && demoStart == nil && engine == nil && player == nil && !waiting && request == nil }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 810, height: 694),
@@ -734,20 +760,24 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         correct.toolTip = "Usa el último intento como ejemplo o contraejemplo en este Mac."
         let separator = NSBox(frame:NSRect(x:485,y:296,width:300,height:1))
         separator.boxType = .separator; page.addSubview(separator)
-        caption("Simulaciones",y:250,heading:true)
-        control(demo,"Ver demo sin micrófono",485,194,300,#selector(showDemo))
+        caption("Simulaciones",y:258,heading:true)
+        control(demo,"Ver demo sin micrófono",485,209,300,#selector(showDemo))
         for (box, y, options, action) in [
-            (mood, 149, ["Elegir expresión"] + titles, #selector(pickMood)),
-            (fault, 107, ["Simular error"] + failures.map { $0.0 }, #selector(pickFault))] {
+            (mood, 168, ["Elegir expresión"] + titles, #selector(pickMood)),
+            (fault, 131, ["Simular error"] + failures.map { $0.0 }, #selector(pickFault))] {
             box.frame = NSRect(x:483, y:y, width:304, height:34)
             box.addItems(withTitles:options); box.target = self; box.action = action
             box.controlSize = .large; page.addSubview(box)
         }
-        caption("La activación se procesa en el Mac.\nSolo se envía la voz si lo confirmas.",y:53)
-        label(NSTextField(labelWithString:"BAUBER    /    SIMULADOR MAC  1.3.1"),NSRect(x:485,y:14,width:300,height:22),
+        control(movements,"Simular movimientos",485,82,300,#selector(openMotionPanel))
+        movements.frame.size.height = 39
+        movements.toolTip = "Inclina la 1.75C y prueba el modo batería sin usar el micrófono."
+        caption("La activación se procesa en el Mac.\nSolo se envía la voz si lo confirmas.",y:33)
+        label(NSTextField(labelWithString:"BAUBER    /    SIMULADOR MAC  1.3.2"),NSRect(x:485,y:7,width:300,height:22),
               11,.semibold,0x92abc5,.left)
         update(1,"Hola, soy Còdol",boardHint)
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in self?.tick() }
+        if let timer { RunLoop.main.add(timer,forMode:.eventTracking) }
         let menu = NSMenu(), appItem = NSMenuItem(), submenu = NSMenu()
         submenu.addItem(withTitle: "Cerrar Còdol", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = submenu; menu.addItem(appItem); NSApp.mainMenu = menu
@@ -915,12 +945,45 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             precondition(idle && !face.simulate && face.state == 1)
             precondition(gesturePicker.isEnabled && mouthPicker.isEnabled && nextSample.isEnabled && previousSample.isEnabled)
             precondition(engine == nil && player == nil && request == nil && !waiting && clip.isEmpty)
-            print("Interfaz comprobada · 2 perfiles, historial, correcciones, 7 expresiones, 21 gestos, 9 bocas, demo y 9 errores.")
+            precondition(movements.isEnabled)
+            openMotionPanel()
+            precondition(!idle && motionPanel != nil && previousPage === page && window.contentView === motionPanel)
+            if let panel = motionPanel {
+                panel.layoutSubtreeIfNeeded(); panel.display()
+                let motionShot = panel.bitmapImageRepForCachingDisplay(in:panel.bounds)!
+                panel.cacheDisplay(in:panel.bounds,to:motionShot)
+                try! motionShot.representation(using:.png,properties:[:])!.write(to:Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("preview-motion.png"))
+            }
+            mic()
+            liveMode()
+            matchMode()
+            ask()
+            precondition(engine == nil && !waiting && request == nil && player == nil)
+            closeMotionPanel()
+            precondition(idle && motionPanel == nil && window.contentView === page && board)
+            print("Interfaz comprobada · simulación de movimientos, 2 perfiles, historial, correcciones, 7 expresiones, 21 gestos, 9 bocas, demo y 9 errores.")
             NSApp.terminate(nil)
             return
         }
         window.center(); window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc private func openMotionPanel() {
+        guard idle, window.attachedSheet == nil, let page = window.contentView else { return }
+        let panel = MotionPanel175(frame:page.frame)
+        panel.onClose = { [weak self] in self?.closeMotionPanel() }
+        previousPage = page
+        motionPanel = panel
+        window.contentView = panel
+        window.makeFirstResponder(panel)
+    }
+    private func closeMotionPanel() {
+        guard let page = previousPage else { return }
+        window.contentView = page
+        previousPage = nil
+        motionPanel = nil
+        face.needsDisplay = true
     }
 
     private func update(_ state: Int, _ title: String, _ line: String) {
@@ -970,6 +1033,8 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         live.isEnabled = listening || (idle && canTest)
         live.title = listening ? "Parar escucha" : "Escucha continua"
         live.accent = listening ? 0xff8696 : nil
+        movements.isEnabled = idle
+        movements.accent = idle ? 0x9fe0ff : nil
         demo.isEnabled = idle || demoStart != nil
         demo.title = demoStart != nil ? "Salir de la demo" : "Ver demo sin micrófono"
         correct.isEnabled = idle && canReview
@@ -1301,6 +1366,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     private func tick() {
+        if let motionPanel { motionPanel.tick(); return }
         if let began = demoStart {
             stepDemo(ProcessInfo.processInfo.systemUptime - began)
         } else if let source = capture {

@@ -27,13 +27,13 @@ static int level[49]={[11]=1};
 static uint64_t wake_mask, armed, timer;
 static jmp_buf sleep_point;
 
-static int rtc_gpio_pulldown_dis(int n) { assert(n==11); return ESP_OK; }
-static int rtc_gpio_pullup_en(int n) { assert(n==11); return ESP_OK; }
+static int rtc_gpio_pulldown_dis(int n) { assert(n==11 || n==21); return ESP_OK; }
+static int rtc_gpio_pullup_en(int n) { assert(n==11 || n==21); return ESP_OK; }
 static int gpio_set_level(int n,int v) { level[n]=v; return ESP_OK; }
-static int gpio_get_level(int n) { assert(n==11); return level[n]; }
+static int gpio_get_level(int n) { assert(n==11 || n==21); return level[n]; }
 static int gpio_config(const gpio_config_t *c) {
     if(c->mode==GPIO_MODE_INPUT) {
-        assert(c->pin_bit_mask==(1u<<11) && c->pull_up_en==GPIO_PULLUP_ENABLE);
+        assert(c->pin_bit_mask==((1u<<11)|(1u<<21)) && c->pull_up_en==GPIO_PULLUP_ENABLE);
     } else {
         assert(c->pin_bit_mask==((UINT64_C(1)<<46)|6));
     }
@@ -148,6 +148,19 @@ int main(void) {
     level[11]=1;
     wake_mask=1u<<11;
     assert(boot(0,ESP_SLEEP_WAKEUP_EXT1)==ESP_OK && power175_woke_touch());
+    assert(!power175_woke_motion());
+    power175_arm_motion(true);
+    level[21]=1;
+    if(!setjmp(sleep_point)) { (void)power175_sleep(); assert(0); }
+    assert(armed==((1u<<11)|(1u<<21)) && timer==4000000);
+    wake_mask=1u<<21;
+    assert(boot(0,ESP_SLEEP_WAKEUP_EXT1)==ESP_OK && power175_woke_motion() && !power175_woke_touch());
+    power175_arm_motion(true);
+    level[21]=0;
+    if(!setjmp(sleep_point)) { (void)power175_sleep(); assert(0); }
+    assert(armed==(1u<<11) && timer==4000000);
+    wake_mask|=1u<<11;
+    assert(boot(0,ESP_SLEEP_WAKEUP_EXT1)==ESP_OK && power175_woke_motion() && power175_woke_touch());
     assert(writes==3);
     puts("power175 OK");
 }
