@@ -18,3 +18,6 @@ for test in vad kws face halo pelusa viseme output_meter; do
     "$tmp/$test"
   fi
 done
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -pedantic -Imain \
+  -DCODOL_KWS_INTERACTIVE host/test_review.c main/kws.c -lm -o "$tmp/review"
+"$tmp/review"

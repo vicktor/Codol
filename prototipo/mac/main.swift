@@ -374,7 +374,22 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let live = Pill(), correct = Pill(), demo = Pill()
     private var stream: ActivationStream?
     private var lastHit = false
-    private var corrections = 0
+    // Keep counters and diagnostics independent as the user changes phrase.
+    // Only numeric results and the decision live in this list, never audio.
+    private struct Profile {
+        var sensitivity = 0, hits = 0, attempts = 0
+        var recent: [String] = []
+        mutating func add(_ row: String) {
+            if recent.count == 12 { recent.removeFirst() }
+            recent.append(row)
+        }
+    }
+    private let phrases = ["Hola, Còdol","Còdol"]
+    private let phrasePicker = NSSegmentedControl()
+    private let history = NSButton()
+    private var selected = 0
+    private var phrase: String { phrases[selected] }
+    private var profiles = [Profile(),Profile()]
     private var demoStart: TimeInterval?
     private var resumeAt: Date?
     private var listening: Bool { mode == .live && engine != nil }
@@ -386,16 +401,53 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let takes = NSTextField(labelWithString: "")
     private let sensitivity = NSPopUpButton()
     private let stats = NSTextField(labelWithString:"")
-    private var attempts = 0, hits = 0
     private func showStats() {
         stats.stringValue = codol_kws_count() < 3 ? "El perfil se borra al salir." :
-            String(format:"Base %.3f   ·   Coincidencias %d de %d", codol_kws_threshold(),hits,attempts)
+            String(format:"Base %.3f  ·  Aciertos %d/%d", codol_kws_threshold(),profiles[selected].hits,profiles[selected].attempts)
+        history.isEnabled = idle && codol_kws_count() == 3
+    }
+    @objc private func changePhrase() {
+        let next = phrasePicker.selectedSegment
+        guard idle, phrases.indices.contains(next), selected != next,
+              codol_kws_select_profile(UInt32(next)) else { return }
+        selected = next
+        lastHit = false
+        sensitivity.selectItem(at:profiles[next].sensitivity)
+        let line = codol_kws_count() == 3 ? "Perfil listo. Prueba la frase o activa la escucha continua." :
+            "Graba las tomas de este perfil. El otro se conserva."
+        update(1,phrase,line)
+    }
+    private func reportText() -> String {
+        let heading = String(format:"Parecido entre tomas %.3f    ·    Umbral base %.3f",
+                             codol_kws_consistency(),codol_kws_threshold())
+        let counts = String(format:"Ejemplos guardados   %d a favor   ·   %d en contra",
+                            codol_kws_corrections(true),codol_kws_corrections(false))
+        let body = profiles[selected].recent.isEmpty ? "Aún no has probado la frase." :
+            profiles[selected].recent.joined(separator:"\n")
+        return [heading,counts,"","Duración  Mejor  Segunda  Umbral  Resultado", body,
+                "","* El aprendizaje cambió la decisión.",
+                "+ Frase confirmada    − Otra frase"].joined(separator:"\n")
+    }
+    @objc private func showHistory() {
+        guard idle && history.isEnabled else { return }
+        let sheet = NSAlert()
+        sheet.messageText = "Últimas pruebas · " + phrase
+        sheet.informativeText = "Hasta 12 intentos de este perfil. Solo se muestran resultados locales."
+        let field = NSTextField(labelWithString:reportText())
+        field.font = NSFont.monospacedSystemFont(ofSize:12, weight:.regular)
+        field.isSelectable = true
+        field.maximumNumberOfLines = 0
+        field.sizeToFit()
+        sheet.accessoryView = field
+        sheet.addButton(withTitle:"Cerrar")
+        sheet.beginSheetModal(for: window, completionHandler:nil)
     }
     @objc private func changeSensitivity() {
         guard idle else { return }
         let choice = sensitivity.indexOfSelectedItem
         codol_kws_sensitivity(choice == 1 ? CODOL_SENSITIVE : choice == 2 ? CODOL_STRICT : CODOL_AUTO)
-        hits = 0; attempts = 0
+        profiles[selected].sensitivity = choice
+        profiles[selected].hits = 0; profiles[selected].attempts = 0
         update(1,"Sensibilidad actualizada","Prueba la misma frase y después otra distinta.")
     }
     private var mode = Mode.echo
@@ -496,21 +548,38 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                   heading ? 18 : 13,heading ? .semibold : .regular,heading ? 0xf3f8ff : 0xb6cadd,.left)
         }
         caption("Frase de activación",y:622,heading:true)
-        caption("Di «Hola, Còdol» a tu ritmo habitual.\nGraba una toma con cada clic.",y:575)
+        phrasePicker.segmentCount = phrases.count
+        phrasePicker.trackingMode = .selectOne
+        phrasePicker.frame = NSRect(x:483,y:578,width:304,height:36)
+        phrasePicker.controlSize = .large
+        for i in phrases.indices {
+            phrasePicker.setLabel(phrases[i],forSegment:i)
+            phrasePicker.setWidth(146,forSegment:i)
+        }
+        phrasePicker.selectedSegment = selected
+        phrasePicker.setAccessibilityLabel("Perfil de activación")
+        phrasePicker.toolTip = "Cada frase conserva sus propias tomas y correcciones durante esta sesión."
+        phrasePicker.target = self; phrasePicker.action = #selector(changePhrase)
+        page.addSubview(phrasePicker)
         label(takes, NSRect(x:485,y:548,width:300,height:24),14,.semibold,0x68e4d3,.left)
         control(learn,"Grabar toma 1",485,497,194,#selector(trainMode))
         control(reset,"Borrar",687,497,98,#selector(forget))
         control(match,"Probar frase",485,445,129,#selector(matchMode))
         control(live,"Escucha continua",622,445,163,#selector(liveMode))
         live.toolTip = "Un minuto de pruebas seguidas en este Mac. Pulsa de nuevo para parar."
-        reset.toolTip = "Borra el perfil de activación y las correcciones."
+        reset.toolTip = "Borra las tomas, las correcciones y el historial de la frase seleccionada."
         erase.toolTip = "Borra la última grabación de voz."
         sensitivity.frame = NSRect(x:483, y:398, width:304, height:34)
-        sensitivity.addItems(withTitles:["Sensibilidad automática","Sensible · 0,72","Estricta · 0,84"])
+        sensitivity.addItems(withTitles:["Sensibilidad automática","Sensible · hasta 0,72","Estricta · 0,84"])
         sensitivity.controlSize = .large
         sensitivity.target = self; sensitivity.action = #selector(changeSensitivity)
         page.addSubview(sensitivity)
-        label(stats,NSRect(x:485,y:367,width:303,height:23),13,.medium,0x9fe0ff,.left)
+        label(stats,NSRect(x:485,y:367,width:207,height:23),13,.medium,0x9fe0ff,.left)
+        history.title = "Historial"
+        history.frame = NSRect(x:693,y:363,width:94,height:30)
+        history.bezelStyle = .rounded
+        history.target = self; history.action = #selector(showHistory)
+        page.addSubview(history)
         control(correct,"Corregir último intento",485,314,300,#selector(feedback))
         correct.toolTip = "Usa el último intento como ejemplo o contraejemplo en este Mac."
         let separator = NSBox(frame:NSRect(x:485,y:296,width:300,height:1))
@@ -525,7 +594,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             box.controlSize = .large; page.addSubview(box)
         }
         caption("La activación se procesa en el Mac.\nSolo se envía la voz si lo confirmas.",y:53)
-        label(NSTextField(labelWithString:"BAUBER    /    SIMULADOR MAC  1.2.6"),NSRect(x:485,y:14,width:300,height:22),
+        label(NSTextField(labelWithString:"BAUBER    /    SIMULADOR MAC  1.2.7"),NSRect(x:485,y:14,width:300,height:22),
               11,.semibold,0x92abc5,.left)
         update(1,"Hola, soy Còdol","Prueba la demo o enséñame tu frase de activación.")
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in self?.tick() }
@@ -548,6 +617,32 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             for i in [2,1,0] {
                 sensitivity.selectItem(at:i); changeSensitivity()
             }
+            // Exercise the same handlers as a real profile switch without
+            // activating the microphone or calling a network service.
+            let trial = (0..<16000).map { i -> Int16 in
+                let t = Double(i)/16000
+                return Int16(7000*sin(6.2831853*(150*t+1150*t*t)))
+            }
+            mode = .learn
+            for _ in 0..<3 { evaluate(trial) }
+            precondition(codol_kws_count()==3 && history.isEnabled)
+            mode = .match
+            for _ in 0..<13 { evaluate(trial) }
+            precondition(profiles[0].recent.count == 12 && profiles[0].hits == 13)
+            evaluate(Array(trial.reversed()))
+            precondition(correct.isEnabled && !lastHit)
+            feedback()
+            precondition(reportText().contains("1 a favor") && !correct.isEnabled)
+            phrasePicker.selectedSegment = 1; changePhrase()
+            precondition(codol_kws_count()==0 && profiles[1].recent.isEmpty && !history.isEnabled)
+            precondition(!correct.isEnabled && !match.isEnabled)
+            phrasePicker.selectedSegment = 0; changePhrase()
+            precondition(codol_kws_count()==3 && codol_kws_corrections(true)==1)
+            evaluate(Array(trial.reversed()))
+            precondition(lastHit && reportText().contains("Sí *"))
+            forget()
+            precondition(codol_kws_count()==0 && profiles[0].recent.isEmpty)
+            mode = .echo
             precondition(face.menu === gestureMenu)
             precondition(gesturePicker.numberOfItems == gestures.count + 1)
             precondition(mouthPicker.numberOfItems == mouthLabels.count + 1)
@@ -597,7 +692,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             precondition(idle && !face.simulate && face.state == 1)
             precondition(gesturePicker.isEnabled && mouthPicker.isEnabled && nextSample.isEnabled && previousSample.isEnabled)
             precondition(engine == nil && player == nil && request == nil && !waiting && clip.isEmpty)
-            print("Interfaz comprobada · 7 expresiones, 21 gestos, 9 bocas, demo y 9 errores.")
+            print("Interfaz comprobada · 2 perfiles, historial, correcciones, 7 expresiones, 21 gestos, 9 bocas, demo y 9 errores.")
             NSApp.terminate(nil)
             return
         }
@@ -618,13 +713,16 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         tone.isEnabled = idle; erase.isEnabled = replay.isEnabled
         send.isEnabled = replay.isEnabled
         let n = Int(codol_kws_count())
+        let pos = codol_kws_corrections(true), neg = codol_kws_corrections(false)
         takes.stringValue = String(repeating:"●  ",count:n) + String(repeating:"○  ",count:3-n) + "   " + String(n) + " de 3 tomas"
         learn.title = n == 3 ? "Perfil listo" : "Grabar toma " + String(n + 1)
         learn.accent = n == 3 ? nil : 0x9fe0ff
         learn.isEnabled = idle && n < 3
         match.isEnabled = idle && n == 3
         reset.isEnabled = idle && n > 0
-        if corrections > 0 { takes.stringValue += "  ·  Ajustes " + String(corrections) }
+        if pos + neg > 0 { takes.stringValue += "  ·  +\(pos)  −\(neg)" }
+        takes.toolTip = "Ejemplos activos en memoria. + confirma la frase y − descarta otra."
+        phrasePicker.isEnabled = idle
         match.accent = match.isEnabled ? 0x9fe0ff : nil
         live.isEnabled = listening || (idle && n == 3)
         live.title = listening ? "Parar escucha" : "Escucha continua"
@@ -710,9 +808,14 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @objc private func feedback() {
         guard idle && codol_kws_correct(!lastHit) else { return }
-        corrections += 1
-        update(1, lastHit ? "Otra frase anotada" : "Ejemplo añadido",
-               "Prueba otra vez. El ajuste dura hasta borrar el perfil o salir.")
+        if var row = profiles[selected].recent.popLast() {
+            row += lastHit ? "  −" : "  +"
+            profiles[selected].add(row)
+        }
+        let count = codol_kws_corrections(!lastHit)
+        let label = count == 1 ? "ejemplo" : "ejemplos"
+        update(1, lastHit ? "Otra frase anotada" : "Frase confirmada",
+               "«\(phrase)» · \(count) \(label) \(lastHit ? "en contra" : "a favor"). Prueba otra vez.")
     }
     @objc private func showDemo() {
         if demoStart != nil {
@@ -733,18 +836,17 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func forget() {
         guard idle else { return }
         codol_kws_clear()
-        corrections = 0
+        profiles[selected] = Profile()
         sensitivity.selectItem(at:0)
         codol_kws_sensitivity(CODOL_AUTO)
-        hits = 0; attempts = 0
-        update(1,"Perfil borrado","Puedes aprender otra frase de activación.")
+        update(1,"Perfil borrado","Puedes volver a entrenar «\(phrase)».")
     }
     private func describeTake(_ count: Int) -> (String,String) {
         let duration = String(format:"%.2f s",Double(count)/16000)
         switch codol_kws_last_reason() {
         case CODOL_KWS_QUIET: return ("Voz muy baja", "Acércate un poco al micrófono. Se captaron " + duration + ".")
         case CODOL_KWS_CLIPPED: return ("Audio saturado", "Aléjate del micrófono o baja el nivel de entrada.")
-        case CODOL_KWS_SHORT_VOICE: return ("Frase incompleta", "Solo se oyó una parte. Di «Hola, Còdol» de una vez.")
+        case CODOL_KWS_SHORT_VOICE: return ("Frase incompleta", "Solo se oyó una parte. Di «\(phrase)» de una vez.")
         case CODOL_KWS_NO_SPEECH: return ("Voz poco clara", "Evita el ruido de fondo y deja una pausa al final.")
         case CODOL_KWS_MISMATCH:
             let info = String(format:"Parecido %.3f  ·  Mínimo %.3f  ·  ",codol_kws_last_score(),codol_kws_last_cutoff()) + duration
@@ -769,7 +871,11 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 return
             }
             let n = Int(codol_kws_count())
-            if n == 3 { update(1,"Perfil listo","Pulsa Probar frase o activa un minuto de escucha continua.") }
+            if n == 3 {
+                let info = String(format:"Parecido entre tomas %.3f  ·  Umbral %.3f",
+                                  codol_kws_consistency(),codol_kws_threshold())
+                update(1,"Perfil listo",info + "\nPulsa Probar frase o activa la escucha continua.")
+            }
             else if codol_kws_recovered() {
                 update(5,"Dos tomas coinciden","He sustituido la primera. Solo falta la tercera toma.")
             } else {
@@ -781,8 +887,8 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let hit = codol_kws_match(spoken,spoken.count,&score)
             let limit = codol_kws_comparison_threshold()
             let other = codol_kws_runner_up()
-            attempts += 1
-            if hit { hits += 1 }
+            profiles[selected].attempts += 1
+            if hit { profiles[selected].hits += 1 }
             lastHit = hit
             let reason = describeTake(spoken.count)
             let title = hit ? "¡Te he oído!" : !codol_kws_can_review() ? reason.0 :
@@ -790,8 +896,14 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 codol_kws_last_reason() == CODOL_KWS_WEAK_SUPPORT ? "Solo coincide una toma" : "Sin coincidencia"
             let detail = !codol_kws_can_review() ? reason.1 :
                 String(format:"Mejor %.3f   ·   Segunda %.3f   ·   Umbral %.3f",score,other,limit)
+            let summary = hit ? "Sí" : codol_kws_excluded() ? "Descartada" :
+                codol_kws_last_reason() == CODOL_KWS_WEAK_SUPPORT ? "Falta apoyo" :
+                codol_kws_can_review() ? "No" : reason.0
+            let row = String(format:"  %.2f s  %.3f    %.3f   %.3f  ",Double(spoken.count)/16000,score,other,limit)
+            profiles[selected].add(row + summary + (codol_kws_review_used() ? " *" : ""))
             let help = listening ? "Sigo escuchando. Para la escucha si quieres corregirme." :
-                !hit && codol_kws_can_review() ? "Si dijiste «Hola, Còdol», pulsa «Sí, era mi frase»." :
+                !hit && codol_kws_can_review() ? "Si dijiste «\(phrase)», pulsa «Sí, era mi frase»." :
+                hit && codol_kws_review_used() ? "Las correcciones han ayudado a reconocer la frase." :
                 String(format:"Frase de %.2f s",Double(spoken.count)/16000)
             update(hit ? 1 : 6,title,detail + "\n" + help)
         }
@@ -814,7 +926,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     update(2,"Escucha continua","")
                 }
                 if resumeAt == nil {
-                    detail.stringValue = String(format:"Di «Hola, Còdol» y haz una pausa. Quedan %.0f s.",ceil(left))
+                    detail.stringValue = String(format:"Di «\(phrase)» y haz una pausa. Quedan %.0f s.",ceil(left))
                 }
                 face.energy = level
                 face.needsDisplay = true
@@ -889,7 +1001,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 resumeAt = nil
                 update(2,"Escucha continua","Pruebas locales durante un minuto.")
             } else if mode == .echo { update(2,"Grabando en este Mac","Máximo ocho segundos.") }
-            else { update(mode == .learn ? 5 : 2,"Di «Hola, Còdol»","La toma termina al detectar una pausa o a los cinco segundos.") }
+            else { update(mode == .learn ? 5 : 2,"Di «\(phrase)»","La toma termina al detectar una pausa o a los cinco segundos.") }
         } catch {
             if tapped { input.removeTap(onBus:0) }
             e.stop()
@@ -985,7 +1097,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ note: Notification) {
         timer?.invalidate(); waiting = false; request?.cancel(); request = nil
-        stopInput(); capture = nil; stream = nil; player?.stop(); playbackMouth = nil; clip = Data(); codol_kws_clear()
+        stopInput(); capture = nil; stream = nil; player?.stop(); playbackMouth = nil; clip = Data(); codol_kws_clear_all()
     }
 }
 

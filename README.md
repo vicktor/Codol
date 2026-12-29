@@ -16,7 +16,7 @@ El simulador usa las mismas rutinas de dibujo, detección de voz y comparación 
 
 ![Pelusa saluda, escucha, piensa y habla](firmware/graficos/expresiones.png)
 
-En el [simulador 1.2.6](prototipo/mac/) encontrarás **21 gestos** y **9 bocas** debajo de Pelusa. Elige cualquiera de los dos menús o recorre las 30 opciones con las flechas. Toca a Pelusa para volver al saludo. La [demo de 12 segundos](firmware/graficos/Pelusa.mp4) muestra el ciclo de una conversación.
+En el [simulador 1.2.7](prototipo/mac/) encontrarás **21 gestos** y **9 bocas** debajo de Pelusa. Elige cualquiera de los dos menús o recorre las 30 opciones con las flechas. Toca a Pelusa para volver al saludo. La [demo de 12 segundos](firmware/graficos/Pelusa.mp4) muestra el ciclo de una conversación.
 
 En la [prueba con sonido](firmware/graficos/Pelusa-voz.mp4), Pelusa mueve la boca al ritmo de una voz sintética local. El simulador y las placas estiman la forma de la boca a partir del audio que reproducen, incluida la respuesta de OpenAI. El cálculo local es aproximado y no necesita otra petición al servidor.
 
@@ -24,7 +24,11 @@ Para ensayar mensajes con cada gesto, abre [Pelusa-visor.html](firmware/graficos
 
 El firmware de la A2 y la BOX ahora busca **30 fps con voz y 10 fps en las pausas**. El objetivo está pendiente de [medición en placa](firmware/README.md#medir-la-fluidez-en-el-esp32-s3). La [comparación de consumo de la A2](A2/autonomia/HALO.md) evalúa por separado la diferencia respecto a la versión anterior y el objetivo de 72 horas.
 
-Para probar varias veces «Hola, Còdol», graba tres tomas y pulsa **Escucha continua**. Si aparece **Tomas diferentes** con una variante guardada, repite la frase sin borrar el perfil. Dos tomas que coincidan entre sí pueden sustituir una primera toma atípica. Tienes un minuto de prueba local. Si un intento falla, para la escucha y pulsa **Sí, era mi frase**. Si reconoce otra frase por error, pulsa **Era otra frase**. Las correcciones se conservan solo durante esa sesión. Consulta los [resultados y las pruebas reproducibles de activación](pruebas/README.md).
+### Prueba de activación en el Mac
+
+Elige **Hola, Còdol** o **Còdol** antes de grabar. Cada perfil mantiene tres tomas iniciales y hasta 16 confirmaciones y 16 descartes. Puedes alternar entre las dos frases durante la sesión. Si aparece **Tomas diferentes** con una variante guardada, repite la frase sin borrar el perfil.
+
+Pulsa **Probar frase** para hacer un intento o **Escucha continua** para probar durante un minuto. Para corregir un fallo, detén la escucha y pulsa **Sí, era mi frase**. Para descartar una activación equivocada pulsa **Era otra frase**. **Historial** muestra los últimos 12 resultados y marca con un asterisco los que cambiaron gracias al aprendizaje. Al cerrar la app se vacían ambos perfiles. Consulta [cómo se comprobaron las repeticiones](pruebas/README.md).
 
 ## Placa A2
 

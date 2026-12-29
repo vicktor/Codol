@@ -1,4 +1,36 @@
-# Pruebas de voz y animación de Còdol 1.2.6
+# Reconocimiento de Còdol 1.2.7
+
+## Qué ocurre después de diez intentos
+
+[repeticiones.py](repeticiones.py) compara el motor de la [1.2.6](https://github.com/vicktor/Codol/tree/df062813a26927b25cc38a363bfe86c4c52e409b) y el actual. Entrena cada frase con tres tomas. En una serie de diez intentos confirma cada rechazo revisable. Luego evalúa diez locuciones nuevas sin ninguna corrección más. Repite el ensayo con las mismas entradas y sin corregir. Por último vuelve a pasar exactamente las señales confirmadas para comprobar si se olvidaron. Este último control se cuenta aparte.
+
+Se usaron ocho voces sintéticas de desarrollo y ocho de reserva con eSpeak NG. Las perturbaciones incluyen cambios de ritmo, pausa, acento, micrófono y distancia simulada. Cada versión procesa el mismo audio con su propio detector de voz y puente de captura.
+
+| Resultado después de las correcciones | 1.2.6 | 1.2.7 |
+|---|---:|---:|
+| Aciertos nuevos con «Hola, Còdol» | 112/160 | 123/160 |
+| Aciertos nuevos con «Còdol» | 77/160 | 107/160 |
+| Falsas con frases parecidas a «Hola, Còdol» | 10/288 | 11/288 |
+| Falsas con palabras parecidas a «Còdol» | 2/288 | 5/288 |
+| Falsas con frases distintas | 0/512 | 0/512 |
+| Confirmaciones que volvieron a fallar al repetir el mismo audio | 31/159 | 0/154 |
+
+Cada versión necesitó corregir un número diferente de rechazos. La última fila mide retención. Para predecir el siguiente intento interesa la primera o la segunda fila. Sin corregir, la 1.2.7 obtuvo 90/160 y 54/160 en este ensayo. Con correcciones, solo en las ocho voces de reserva se obtuvieron 64/80 y 53/80. Siguen fallando sobre todo los cambios fuertes de velocidad y distancia. Los falsos positivos con palabras similares aumentaron. Estos resultados no predicen la tasa de aciertos de una persona concreta.
+
+### Repetir la comparación
+
+Con las dependencias de [las pruebas en macOS](#repetir-las-pruebas-en-macos), ejecuta desde la raíz de un clon con historial completo los comandos siguientes. Para probar únicamente la versión actual omite la extracción de Git y los dos argumentos `--base` con sus rutas.
+
+```sh
+ref=$(mktemp -d)
+git archive df062813a26927b25cc38a363bfe86c4c52e409b firmware/main prototipo/mac | tar -xf - -C "$ref"
+python3 -B pruebas/repeticiones.py --base "$ref" --detalle
+python3 -B pruebas/repeticiones.py --base "$ref" --reserva --seed 80671 --detalle
+```
+
+[FlujoMac.swift](FlujoMac.swift) verifica además 24 entradas estéreo en ocho voces. Cubre voz solo en el canal derecho, canales en oposición de fase y ruido fuerte en el segundo canal. En [test_review.c](../firmware/host/test_review.c) se prueba la retención de 16 positivos y 16 negativos, el apoyo entre dos correcciones, la separación de perfiles, la adaptación del umbral y el borrado. Se ejecuta con `sh firmware/test.sh`.
+
+## Pruebas de voz y animación de Còdol 1.2.6
 
 Los tres ensayos usan voz sintética local, sensibilidad automática y tres tomas por voz. Los aciertos se cuentan antes de aplicar correcciones. Cada fila corresponde a una prueba distinta. Los resultados no estiman el rendimiento de una persona concreta ni las falsas activaciones por hora.
 
@@ -97,7 +129,7 @@ Corregir un rechazo puede aumentar las falsas activaciones. La versión 1.2.2 li
 
 ## Repetir las pruebas en macOS
 
-Ejecuta estos comandos desde la raíz de un clon Git de Còdol con la versión 1.2.6 y el historial de la 1.2.5. Necesitas Python 3 y las herramientas de compilación de Apple. El primer comando solo requiere un compilador C11. Los ensayos de voz usan un entorno de Python temporal con NumPy y eSpeak NG 1.52.0. El de escucha continua también usa Swift y AVFoundation.
+Ejecuta estos comandos desde la raíz de un clon Git de Còdol con el historial de la 1.2.5. Necesitas Python 3 y las herramientas de compilación de Apple. El primer comando solo requiere un compilador C11. Los ensayos de voz usan un entorno de Python temporal con NumPy y eSpeak NG 1.52.0. El de escucha continua también usa Swift y AVFoundation.
 
 ```sh
 sh firmware/test.sh

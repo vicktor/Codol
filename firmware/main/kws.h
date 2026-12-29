@@ -46,6 +46,8 @@ bool codol_kws_match(const int16_t *pcm, size_t n, float *score);
 enum codol_sensitivity { CODOL_AUTO, CODOL_STRICT, CODOL_SENSITIVE };
 void codol_kws_sensitivity(enum codol_sensitivity mode);
 float codol_kws_threshold(void);
+/* Median pairwise agreement of the completed profile, -1 if incomplete. */
+float codol_kws_consistency(void);
 float codol_kws_runner_up(void);
 #ifdef CODOL_KWS_INTERACTIVE
 /* In-memory corrections for a supervised session. Never serialized. */
@@ -53,6 +55,10 @@ bool codol_kws_can_review(void);
 bool codol_kws_correct(bool intended);
 void codol_kws_discard_review(void);
 bool codol_kws_excluded(void);
+/* Distinct retained confirmations (true) or exclusions (false), per profile. */
+int codol_kws_corrections(bool intended);
+/* True when supervision changed the decision on the current reviewable take. */
+bool codol_kws_review_used(void);
 float codol_kws_comparison_threshold(void);
 #endif
 int codol_kws_count(void);
@@ -61,6 +67,12 @@ void codol_kws_clear(void);
 size_t codol_kws_export(void *dst, size_t cap);
 /* Accepts only a complete, valid blob. Failure keeps previous examples. */
 bool codol_kws_import(const void *src, size_t len);
+#ifdef CODOL_KWS_INTERACTIVE
+/* Two independent simulator sessions. Erasing a profile only affects the
+ * selected slot. Switching back restores its training and corrections. */
+bool codol_kws_select_profile(unsigned index);
+void codol_kws_clear_all(void);
+#endif
 
 #ifdef __cplusplus
 }

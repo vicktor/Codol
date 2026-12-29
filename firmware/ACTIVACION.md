@@ -1,4 +1,4 @@
-# Activación local por frase aprendida · 1.2.6
+# Activación local por frase aprendida · 1.2.7
 
 Còdol compara una frase breve con tres ejemplos de la misma voz. La activación funciona sin Internet. El ESP32 y el simulador usan el mismo motor en C. El Mac permite además corregir el último intento durante la sesión.
 
@@ -29,7 +29,9 @@ Còdol compara una frase breve con tres ejemplos de la misma voz. La activación
 
 Con tres tomas y un intento válido, pulsa **«Sí, era mi frase»** si Còdol la rechazó por error o **«Era otra frase»** si se activó por equivocación. En «Escucha continua», pulsa «Parar escucha» antes de corregir. La escucha dura hasta un minuto. Solo puede corregirse el último intento disponible, una vez. Cambiar de sensibilidad descarta la revisión pendiente.
 
-El simulador guarda en RAM hasta cuatro ejemplos positivos y cuatro negativos adicionales. Cuando se llena un grupo sustituye el más antiguo de ese grupo y conserva las tres tomas iniciales. Los ejemplos positivos participan en la puntuación y los negativos pueden vetar una coincidencia. El ajuste dura hasta borrar el perfil o cerrar la app. Las correcciones quedan fuera del bloque CKWS y del firmware de las placas.
+El simulador mantiene dos perfiles en RAM, «Hola, Còdol» y «Còdol». Cada uno conserva las tres tomas iniciales y hasta 16 ejemplos positivos y 16 negativos. Al llenar un grupo se sustituye su ejemplo más antiguo. Una corrección con una similitud de al menos 0,995 frente a una previa de la misma clase refresca su posición y evita duplicar votos. Si la clase es opuesta, retira el ejemplo contradictorio. Las correcciones se excluyen del bloque CKWS y del firmware de las placas.
+
+El selector cambia de perfil sin mezclar ejemplos. Cambiar de perfil o de sensibilidad descarta la posibilidad de corregir el último intento pendiente. **Borrar** vacía el perfil seleccionado y cerrar la app vacía los dos. **Historial** muestra hasta 12 decisiones por perfil y señala cuándo la decisión fue distinta de la que habría dado el perfil inicial.
 
 ## Cómo se toma la decisión
 
@@ -41,17 +43,21 @@ Se rechazan fragmentos con más del 1 % de muestras prácticamente saturadas, po
 
 ### Umbrales de la versión 1.2
 
-En automático, el motor obtiene la mediana de las tres similitudes por parejas, resta 0,075 y limita el resultado al intervalo **0,740–0,785**. Si faltan tomas o la mediana es inferior a 0,60, mantiene el umbral estricto de 0,84. El ESP32 utiliza el modo automático. En el Mac también se puede elegir «Sensible» o «Estricta».
+El ESP32 y el simulador calculan la mediana de las tres similitudes por parejas. Con menos de tres tomas o una mediana inferior a 0,60 conservan el umbral automático de 0,84. Para las demás, calculan el umbral habitual con la mediana menos 0,075, limitada al intervalo 0,740–0,785. Si las propias tomas se parecen poco, el umbral baja hasta la mediana menos 0,035, con suelo de 0,640. Así una mediana de 0,705 produce un umbral base de 0,670. El Mac permite además cambiar el modo.
 
 | Modo con tres tomas | Mejor similitud requerida | Segunda similitud si la mejor es menor de 0,84 |
 |---|---:|---:|
 | Automático sin correcciones | Umbral calculado | Umbral menos 0,04 |
-| Sensible | 0,72 | 0,64 |
+| Sensible | Menor de 0,72 y el umbral base | Umbral menos 0,08 |
 | Estricta | 0,84 | No se requiere |
 
 Con un umbral de 0,785, una mejor puntuación de 0,788 y una segunda de 0,730 producen un rechazo. La segunda debe alcanzar 0,745. Una mejor puntuación de al menos 0,84 basta en cualquiera de los tres modos, salvo que actúe un contraejemplo del Mac.
 
-En la 1.2.2 del Mac, al confirmar un rechazo como positivo se calcula un umbral propio para esa variante con la mejor similitud del intento menos 0,035 y un mínimo de 0,74. En automático, solo se aplica ese ajuste si el nuevo intento alcanza dicho umbral al compararlo con la variante concreta y si el límite queda por debajo del umbral base. Las demás frases conservan el umbral original. Se mantiene la comprobación de la segunda toma. Un ejemplo negativo veta el intento si alcanza al menos 0,68 y queda como máximo 0,015 por debajo del mejor positivo, o lo supera. Los contraejemplos actúan también en los otros modos.
+En el Mac, los positivos se comparan como ejemplos adicionales. En automático, un positivo puede ajustar el umbral solo para una variante parecida. Su límite es su mejor similitud con las tomas originales menos 0,035, con suelo de 0,740. El umbral aplicado nunca sube como consecuencia de una confirmación.
+
+Dos positivos distintos que no superaban 0,740 frente al perfil inicial pueden respaldar una nueva toma si su parecido mutuo alcanza 0,60. El límite local es ese parecido menos 0,03, con suelo de 0,62. La consulta tiene que alcanzar ese límite con uno y quedarse a 0,04 o menos con el otro. Su mejor similitud con el perfil original debe alcanzar la del más débil de los dos, con un margen de 0,05. Se conserva la comprobación de la segunda coincidencia.
+
+En los tres modos un ejemplo negativo puede vetar la decisión si llega al menor valor entre 0,68 y el umbral aplicado menos 0,04, y queda como máximo 0,015 por debajo del mejor positivo o lo supera. Cuando el mejor positivo alcanza 0,995 se exige al negativo al menos la misma puntuación.
 
 ## Integración y almacenamiento
 
@@ -64,6 +70,9 @@ La interfaz se declara en [kws.h](main/kws.h). Usa una única tarea o serializa 
 | `codol_kws_runner_up()` y `codol_kws_threshold()` | Consultan la segunda puntuación del último intento y el umbral base. |
 | `codol_kws_sensitivity(modo)` | Selecciona `CODOL_AUTO`, `CODOL_SENSITIVE` o `CODOL_STRICT`. |
 | `codol_kws_count()` | Cuenta las tomas de alta almacenadas en RAM. |
+| `codol_kws_consistency()` | Mediana de las tres similitudes entre tomas, o −1 con el perfil incompleto. |
+| `codol_kws_select_profile(0 o 1)` y `codol_kws_clear_all()` | En el Mac, seleccionar un perfil o vaciar los dos. |
+| `codol_kws_corrections(bool)` y `codol_kws_review_used()` | En el Mac, consultar cuántas correcciones siguen activas por clase y si cambiaron la decisión. |
 | `codol_kws_clear()` | Vacía plantillas, correcciones y espacio de trabajo en RAM. El llamante gestiona el borrado en NVS. |
 | `codol_kws_export(NULL, 0)` | Devuelve el tamaño exacto del perfil, entre 12 y 4767 bytes. |
 | `codol_kws_export(dst, cap)` | Devuelve los bytes escritos. Si falta espacio devuelve cero y deja intacto el destino. |

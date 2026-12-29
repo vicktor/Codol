@@ -9,6 +9,55 @@ final class Capture {
     private var invalid = false
     private let converter: AVAudioConverter
     private let target: AVAudioFormat
+    private var stereoChosen = false
+    private var left = ChannelWindow(), right = ChannelWindow()
+    private var windowSamples = 0
+
+    // AVAudioConverter uses channel zero by default. Some USB interfaces
+    // expose a silent left channel and the microphone on the right. Inspect
+    // 20 ms at a time until one channel is clearly usable, then keep it
+    // for the capture. Never mix the channels (they may be in antiphase).
+    private struct ChannelWindow {
+        var power: Float = 0
+        var previous: Float = 0
+        var crossings = 0
+        var loud = 0
+        mutating func add(_ sample: Float) {
+            power += sample * sample
+            if (sample < 0) != (previous < 0) { crossings += 1 }
+            if abs(sample) > 0.003 { loud += 1 }
+            previous = sample
+        }
+        func usable(_ count: Int) -> Bool {
+            // Reject isolated clicks, low hum and broadband hiss.
+            loud * 8 >= count && (4...90).contains(crossings)
+        }
+    }
+
+    private func selectStereoInput(_ buffer: AVAudioPCMBuffer) {
+        guard !stereoChosen, buffer.format.channelCount == 2,
+              let data = buffer.floatChannelData else { return }
+        let window = max(1, Int(buffer.format.sampleRate / 50))
+        let step = buffer.stride
+        for i in 0..<Int(buffer.frameLength) {
+            left.add(data[0][i * step])
+            right.add(data[1][i * step])
+            windowSamples += 1
+            if windowSamples < window { continue }
+            if left.usable(window) {
+                stereoChosen = true
+                return
+            }
+            if left.power < Float(window)*0.0015*0.0015 && right.power > 64*left.power && right.usable(window) {
+                converter.channelMap = [1]
+                stereoChosen = true
+                return
+            }
+            windowSamples = 0
+            left = ChannelWindow()
+            right = ChannelWindow()
+        }
+    }
     init(_ input: AVAudioFormat) throws {
         guard input.sampleRate > 0, input.channelCount > 0,
               let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: false),
@@ -17,6 +66,7 @@ final class Capture {
         converter = conv
     }
     func accept(_ buffer: AVAudioPCMBuffer) {
+        selectStereoInput(buffer)
         let n = ceil(Double(buffer.frameLength) * 16000 / buffer.format.sampleRate) + 32
         guard let converted = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: AVAudioFrameCount(n)) else { return }
         var sent = false

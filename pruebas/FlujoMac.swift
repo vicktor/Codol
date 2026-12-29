@@ -1,12 +1,14 @@
 import AVFoundation
 import Foundation
 
+enum StereoInput { case duplicate, rightOnly, antiphase, noisyRight }
+
 func pipelineTest(_ prefix:String) throws {
     // Continuous stream as delivered by a stereo 48 kHz audio input.
     let format = AVAudioFormat(standardFormatWithSampleRate:48000,channels:2)!
     var rows = [[Int]](repeating:[0,0,0,0,0,0],count:8)
     for voice in 0..<8 {
-        func convert(_ filename:String, receive: (Data) -> Void) throws {
+        func convert(_ filename:String, _ input: StereoInput = .duplicate, receive: (Data) -> Void) throws {
             let wave = try Data(contentsOf:URL(fileURLWithPath: prefix + "/" + String(voice) + "-" + filename + ".s16"))
             let capture = try Capture(format)
             let pcm = wave.withUnsafeBytes { Array($0.bindMemory(to:Int16.self)) }
@@ -19,8 +21,12 @@ func pipelineTest(_ prefix:String) throws {
                     let k=(p+j)/3
                     let a=Float((p+j)%3)/3
                     let value=(Float(pcm[k])*(1-a)+Float(pcm[min(k+1,pcm.count-1)])*a)/32768
-                    buf.floatChannelData![0][j]=value
-                    buf.floatChannelData![1][j]=value
+                    buf.floatChannelData![0][j] = input == .rightOnly ? 0 : value
+                    switch input {
+                    case .antiphase: buf.floatChannelData![1][j] = -value
+                    case .noisyRight: buf.floatChannelData![1][j] = j % 2 == 0 ? 0.2 : -0.2
+                    default: buf.floatChannelData![1][j] = value
+                    }
                 }
                 capture.accept(buf)
                 let (data,_,failed)=capture.snapshot(drain:true)
@@ -35,6 +41,21 @@ func pipelineTest(_ prefix:String) throws {
             try convert(String(i)){ data.append($0) }
             let take=segment(data,flush:true)
             precondition(codol_kws_train(take,take.count))
+            if i == 0 {
+                for input in [StereoInput.rightOnly, .antiphase, .noisyRight] {
+                    var converted = Data()
+                    try convert("0", input) { converted.append($0) }
+                    let alternative = segment(converted, flush:true)
+                    // The onset of the right channel can include extra quiet
+                    // frames. Check lost speech separately from extra pre-roll.
+                    precondition(converted.count == data.count && alternative.count + 640 >= take.count,
+                                 "Recorte en \(input), voz \(voice)")
+                    if input != .rightOnly { precondition(data == converted, "Cambió el canal útil en \(input)") }
+                    var score: Float = 0
+                    precondition(codol_kws_match(alternative, alternative.count, &score),
+                                 "Falló la voz \(voice) en \(input), similitud \(score)")
+                }
+            }
         }
         let stream=ActivationStream()
         var events = [[Int16]]()
@@ -61,6 +82,7 @@ func pipelineTest(_ prefix:String) throws {
             }
         }
     }
+    print("Estéreo correcto en ocho voces. Canal derecho solo, antifase y ruido en el canal secundario.")
     print("Frases, aciertos, falsas distintas, falsas similares, correcciones + y - al repetir")
     for r in rows { print(r) }
     print("Total",rows.reduce([0,0,0,0,0,0]){zip($0,$1).map(+)})

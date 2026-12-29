@@ -23,6 +23,8 @@ typedef struct {
 static phrase_t bank[CODOL_KWS_MAX_TAKES];
 static unsigned used;
 static float calibrated = CODOL_KWS_THRESHOLD, second;
+static float consistency = -1.f;
+float codol_kws_consistency(void) { return consistency; }
 static enum codol_sensitivity sensitivity;
 static enum codol_kws_reason reason;
 static bool recovered;
@@ -45,14 +47,22 @@ static void reset_result(void)
 #ifdef CODOL_KWS_INTERACTIVE
 /* Only the Mac allocates these. Use separate FIFO queues so that correcting
  * a false activation never displaces a positive example or a training take. */
-enum { KEEP = 4 };
-static struct {
+enum { KEEP = 16 };
+static struct review_state {
     phrase_t last, extra[2][KEEP];
-    unsigned cursor[2];
-    bool excluded;
-    float minimum[KEEP], last_cutoff, last_best;
+    uint64_t serial, stamp[2][KEEP];
+    bool excluded, applied;
+    float anchor[KEEP], pair[KEEP][KEEP], last_cutoff, last_base;
 } review;
 
+int codol_kws_corrections(bool intended)
+{
+    int count = 0;
+    for (int i = 0; i < KEEP; ++i)
+        if (review.extra[intended][i].frames) ++count;
+    return count;
+}
+bool codol_kws_review_used(void) { return review.applied; }
 bool codol_kws_can_review(void) { return review.last.frames != 0; }
 bool codol_kws_excluded(void) { return review.excluded; }
 float codol_kws_comparison_threshold(void)
@@ -63,7 +73,8 @@ void codol_kws_discard_review(void)
 {
     memset(&review.last, 0, sizeof review.last);
     review.excluded = false;
-    review.last_best = 0;
+    review.applied = false;
+    review.last_base = 0;
 }
 #endif
 
@@ -434,16 +445,23 @@ static float similarity(const phrase_t *left, const phrase_t *right)
 static void calibrate(void)
 {
     calibrated = CODOL_KWS_THRESHOLD;
+    consistency = -1.f;
     if (used != CODOL_KWS_MAX_TAKES) return;
     const float a = similarity(bank, bank+1);
     const float b = similarity(bank, bank+2);
     const float c = similarity(bank+1, bank+2);
     float median = a + b + c - fminf(a, fminf(b,c)) - fmaxf(a, fmaxf(b,c));
+    consistency = median;
     /* Never learn an arbitrarily permissive cutoff from mismatched examples. */
     if (median < 0.60f) return;
     /* A consistent training session can still precede a change of room. */
     const float upper = fminf(CODOL_KWS_THRESHOLD, 0.785f);
-    calibrated = fminf(upper, fmaxf(0.74f, median - 0.075f));
+    /* With three examples the median is the lowest best match obtained
+     * when each training take is tested against its two peers. A fixed
+     * floor of .74 was stricter than the user's own training evidence.
+     * Limit the allowance for variable profiles; never go below .64. */
+    const float usual = fmaxf(0.74f, median - 0.075f);
+    calibrated = fminf(upper,fmaxf(0.64f, fminf(usual,median-0.035f)));
 }
 
 void codol_kws_sensitivity(enum codol_sensitivity mode)
@@ -457,7 +475,7 @@ float codol_kws_runner_up(void) { return second; }
 float codol_kws_threshold(void)
 {
     if (sensitivity == CODOL_STRICT || used < CODOL_KWS_MAX_TAKES) return CODOL_KWS_THRESHOLD;
-    if (sensitivity == CODOL_SENSITIVE) return 0.72f;
+    if (sensitivity == CODOL_SENSITIVE) return fminf(0.72f, calibrated);
     return calibrated;
 }
 
@@ -502,21 +520,65 @@ bool codol_kws_correct(bool intended)
 {
     if (!codol_kws_can_review()) return false;
     int group = intended ? 1 : 0;
+    int slot = 0, duplicate = -1;
     for (int i = 0; i < KEEP; ++i) {
         phrase_t *prev = &review.extra[1-group][i];
-        if (prev->frames && similarity(&review.last,prev) >= 0.995f)
+        if (prev->frames && similarity(&review.last,prev) >= 0.995f) {
             memset(prev,0,sizeof *prev);
+            review.stamp[1-group][i] = 0;
+        }
+        const phrase_t *same = &review.extra[group][i];
+        if (same->frames && similarity(&review.last,same) >= 0.995f)
+            duplicate = i;
+        if (review.stamp[group][i] < review.stamp[group][slot]) slot = i;
     }
-    unsigned slot = review.cursor[group]++ % KEEP;
+    /* Replaying a recording refreshes it, but never gives it two votes. */
+    if (duplicate >= 0) slot = duplicate;
+    review.stamp[group][slot] = ++review.serial;
     review.extra[group][slot] = review.last;
     if (intended) {
-        /* Only the confirmed variant can use this tolerance. Old training
-         * examples keep their original decision boundary. */
-        review.minimum[slot] = fmaxf(0.74f, review.last_best - 0.035f);
+        /* Measure against the original bank, never a previous correction.
+         * Compute pair agreement once, outside the recognition path. */
+        review.anchor[slot] = review.last_base;
+        for (int i = 0; i < KEEP; ++i) {
+            if (i == slot || !review.extra[1][i].frames) continue;
+            float agreement = similarity(&review.last, &review.extra[1][i]);
+            review.pair[i][slot] = review.pair[slot][i] = agreement;
+        }
     }
     codol_kws_discard_review();
     memset(&work, 0, sizeof work);
     return true;
+}
+
+static bool review_hit(float score, float cutoff)
+{
+    float slack = sensitivity == CODOL_AUTO ? 0.04f : 0.08f;
+    return score >= cutoff && (score >= CODOL_KWS_THRESHOLD || second >= cutoff - slack);
+}
+
+/* Two individually confirmed variants can corroborate an unfamiliar cadence.
+ * The query must match both at roughly their mutual similarity and still
+ * resemble the original training at least as well as the weaker variant,
+ * allowing some variation. Unrelated confirmations cannot raise the cutoff. */
+static float local_threshold(float cutoff, const float scores[KEEP], float base)
+{
+    for (int i = 0; i < KEEP; ++i) {
+        if (scores[i] < 0.58f) continue;
+        float single = fmaxf(0.74f, review.anchor[i] - 0.035f);
+        if (scores[i] >= single) cutoff = fminf(cutoff, single);
+        if (review.anchor[i] > 0.74f) continue;
+        for (int j = 0; j < i; ++j) {
+            if (scores[j] < 0.58f || review.anchor[j] > 0.74f ||
+                review.pair[i][j] < 0.60f) continue;
+            if (base < fminf(review.anchor[i],review.anchor[j]) - 0.05f) continue;
+            float limit = fmaxf(0.62f, review.pair[i][j] - 0.03f);
+            if (fmaxf(scores[i],scores[j]) >= limit &&
+                fminf(scores[i],scores[j]) >= limit - 0.04f)
+                cutoff = fminf(cutoff, limit);
+        }
+    }
+    return cutoff;
 }
 #endif
 
@@ -540,21 +602,24 @@ bool codol_kws_match(const int16_t *pcm, size_t n, float *score)
             consider(similarity(&work.query, &bank[i]), &best);
 #ifdef CODOL_KWS_INTERACTIVE
         if (used == CODOL_KWS_MAX_TAKES) {
-            float other = 0;
+            bool original_hit = review_hit(best, cutoff);
+            review.last_base = best;
+            float scores[KEEP] = {0}, other = 0;
             for (int i = 0; i < KEEP; ++i) {
                 if (review.extra[1][i].frames) {
-                    float value = similarity(&work.query,&review.extra[1][i]);
-                    consider(value, &best);
-                    if (sensitivity == CODOL_AUTO && value >= review.minimum[i])
-                        cutoff = fminf(cutoff, review.minimum[i]);
+                    scores[i] = similarity(&work.query,&review.extra[1][i]);
+                    consider(scores[i], &best);
                 }
                 if (review.extra[0][i].frames)
                     other = fmaxf(other,similarity(&work.query,&review.extra[0][i]));
             }
+            if (sensitivity == CODOL_AUTO)
+                cutoff = local_threshold(cutoff, scores, review.last_base);
             review.last = work.query;
-            review.last_best = best;
             review.last_cutoff = cutoff;
-            review.excluded = other >= 0.68f && other >= best - 0.015f;
+            review.excluded = other >= fminf(0.68f,cutoff - 0.04f) &&
+                              other >= best - (best >= 0.995f ? 0.0f : 0.015f);
+            review.applied = original_hit != (!review.excluded && review_hit(best, cutoff));
             if (review.excluded) reason = CODOL_KWS_EXCLUDED;
         }
 #endif
@@ -583,6 +648,7 @@ void codol_kws_clear(void)
     memset(&review, 0, sizeof review);
 #endif
     used = 0;
+    consistency = -1.f;
     calibrated = CODOL_KWS_THRESHOLD;
     reset_result();
     memset(bank, 0, sizeof bank);
@@ -666,3 +732,50 @@ bool codol_kws_import(const void *src, size_t len)
     memset(&work, 0, sizeof work);
     return ok;
 }
+
+#ifdef CODOL_KWS_INTERACTIVE
+/* Only the simulator compares two wake phrases side by side. The inactive
+ * profile is in RAM, including its provisional second template. No raw PCM
+ * or file export is needed for a switch. */
+static struct {
+    phrase_t bank[CODOL_KWS_MAX_TAKES];
+    unsigned used;
+    enum codol_sensitivity mode;
+    struct review_state review;
+} inactive;
+static unsigned selected;
+
+static void swap_bytes(void *a, void *b, size_t count)
+{
+    unsigned char *x = a, *y = b;
+    for (size_t i = 0; i < count; ++i) {
+        unsigned char old = x[i];
+        x[i] = y[i];
+        y[i] = old;
+    }
+}
+
+bool codol_kws_select_profile(unsigned index)
+{
+    if (index > 1) return false;
+    if (selected == index) return true;
+    codol_kws_discard_review();
+    swap_bytes(bank, inactive.bank, sizeof bank);
+    swap_bytes(&used, &inactive.used, sizeof used);
+    swap_bytes(&sensitivity, &inactive.mode, sizeof sensitivity);
+    swap_bytes(&review, &inactive.review, sizeof review);
+    selected = index;
+    reset_result();
+    calibrate();
+    memset(&work, 0, sizeof work);
+    return true;
+}
+
+void codol_kws_clear_all(void)
+{
+    memset(&inactive, 0, sizeof inactive);
+    codol_kws_clear();
+    sensitivity = CODOL_AUTO;
+    selected = 0;
+}
+#endif
