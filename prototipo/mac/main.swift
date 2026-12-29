@@ -131,6 +131,7 @@ struct VoiceDisclosure {
         switch provider?.lowercased() {
         case "openai": name = "OpenAI"
         case "gemini": name = "Gemini"
+        case "local": name = "En este Mac"
         default: name = nil
         }
         self.personal = personal == "1" ? true : personal == "0" ? false : nil
@@ -431,7 +432,7 @@ func chime() -> Data {
     return pcm
 }
 
-enum Mode { case echo, learn, match, live }
+enum Mode { case recording, learn, match, live, conversation }
 let failures = [
     ("Micrófono bloqueado", "Concede acceso en Privacidad y seguridad."),
     ("Silencio", "Sin actividad de voz durante la captura."),
@@ -691,7 +692,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         profiles[selected].hits = 0; profiles[selected].attempts = 0
         update(1,"Sensibilidad actualizada","Prueba la misma frase y después otra distinta.")
     }
-    private var mode = Mode.echo
+    private var mode = Mode.recording
     private var engine: AVAudioEngine?
     private var capture: Capture?
     private var player: AVAudioPlayer?
@@ -728,13 +729,13 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                              personal:ProcessInfo.processInfo.environment["CODOL_PERSONAL"])
     private let token = ProcessInfo.processInfo.environment["CODOL_TOKEN"] ?? ""
     private let port = Int(ProcessInfo.processInfo.environment["CODOL_PORT"] ?? "8787") ?? 0
-    private var idle: Bool { powered && !voiceStarting && pending == nil && webPanel == nil && motionPanel == nil && demoStart == nil && engine == nil && player == nil && !waiting && request == nil }
+    private var idle: Bool { powered && !handsFree && !voiceStarting && pending == nil && webPanel == nil && motionPanel == nil && demoStart == nil && engine == nil && player == nil && !waiting && request == nil }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 810, height: 694),
                           styleMask: [.titled,.closable,.miniaturizable,.fullSizeContentView],
                           backing: .buffered, defer: false)
-        window.title = "Còdol 1.4.1"
+        window.title = "Còdol 1.5.0"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
@@ -766,8 +767,8 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             button.title = title; button.target = self; button.action = action
             page.addSubview(button)
         }
-        control(record,"Grabar mi voz",30,115,192,#selector(mic))
-        control(replay,"Reproducir",232,115,198,#selector(repeatClip))
+        control(record,"Manos libres…",30,115,192,#selector(mic))
+        control(replay,"Grabar prueba",232,115,198,#selector(repeatClip))
         control(tone,"Probar audio",30,61,126,#selector(testSound))
         control(erase,"Borrar",166,61,85,#selector(clear))
         control(send,"Conectar IA…",261,61,169,#selector(ask))
@@ -798,7 +799,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             label(NSTextField(labelWithString:text), NSRect(x:485,y:y,width:302,height:heading ? 28 : 42),
                   heading ? 18 : 13,heading ? .semibold : .regular,heading ? 0xf3f8ff : 0xb6cadd,.left)
         }
-        caption("Detector de activación",y:622,heading:true)
+        caption("Pruebas del detector",y:622,heading:true)
         phrasePicker.frame = NSRect(x:483,y:578,width:304,height:36)
         phrasePicker.controlSize = .large
         phrasePicker.autoenablesItems = false
@@ -813,7 +814,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         control(learn,"Grabar toma 1",485,497,194,#selector(trainMode))
         control(reset,"Borrar",687,497,98,#selector(requestForget))
         control(match,"Probar frase",485,445,129,#selector(matchMode))
-        control(live,"Escucha continua",622,445,163,#selector(liveMode))
+        control(live,"Probar un minuto",622,445,163,#selector(liveMode))
         live.toolTip = "Un minuto de pruebas seguidas en este Mac. Pulsa de nuevo para parar."
         erase.toolTip = "Borra la última grabación de voz."
         sensitivity.frame = NSRect(x:483, y:398, width:304, height:34)
@@ -856,14 +857,20 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         disconnect.target = self
         disconnect.action = #selector(endVoice)
         page.addSubview(disconnect)
-        label(NSTextField(labelWithString:"CÒDOL    /    MAC  1.4.1"),NSRect(x:485,y:7,width:170,height:22),
+        label(NSTextField(labelWithString:"CÒDOL    /    MAC  1.5.0"),NSRect(x:485,y:7,width:170,height:22),
               11,.semibold,0x92abc5,.left)
         buttons.perform = { [weak self] event in self?.physical(event) }
         buttons.rehearse = { [weak self] sample in self?.beginConfirmation(.rehearse(sample)) }
         buttons.attach(to:page,page:.home)
         manualMute = !isPreview && UserDefaults.standard.bool(forKey:"manualMute175")
         if manualMute { showPrivacy() }
-        else { update(1,"Hola, soy Còdol",boardHint) }
+        else { update(1,"Hola, soy Pelusa",hasVoice ? "Pulsa BOOT para hacer una pregunta." : "Pulsa «Manos libres» para hablar conmigo.\nLas pruebas del detector son independientes.") }
+        if !isPreview {
+            for event in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+                          NSWorkspace.sessionDidResignActiveNotification] {
+                NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(sleepOrLock(_:)),name:event,object:nil)
+            }
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in self?.tick() }
         if let timer { RunLoop.main.add(timer,forMode:.eventTracking) }
         let menu = NSMenu(), appItem = NSMenuItem(), submenu = NSMenu()
@@ -989,7 +996,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             precondition(board && boardSummary.contains("1/2"))
             forget()
             precondition(profiles[4].attempts == 0 && !reset.isEnabled && match.isEnabled)
-            mode = .echo
+            mode = .recording
             precondition(face.menu === gestureMenu)
             precondition(gesturePicker.numberOfItems == gestures.count + 1)
             precondition(mouthPicker.numberOfItems == mouthLabels.count + 1)
@@ -1113,8 +1120,12 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func connectVoice() {
         guard idle, !hasVoice, !isPreview, window.attachedSheet == nil,
-              let (provider,key,personal) = VoiceSession.settings() else { return }
-        let disclosure = VoiceDisclosure(provider:provider,personal:personal.isEmpty ? "0" : "1")
+              let (provider,key,personal,automatic) = VoiceSession.settings() else { return }
+        let info = VoiceDisclosure(provider:provider,personal:personal.isEmpty ? "0" : "1")
+        if provider == "local" {
+            connected(VoiceSession.onThisMac(),info,automatic)
+            return
+        }
         let service = VoiceSession()
         voiceStarting = true
         update(3,"Preparando la voz","Iniciando el servicio en el Mac. El micrófono sigue apagado.")
@@ -1124,16 +1135,129 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard let self, self.voiceStarting else { service.stop(); return }
                 self.voiceStarting = false
                 switch result {
-                case .success:
-                    self.voice = service
-                    self.disclosure = disclosure
-                    if self.manualMute { self.showPrivacy() }
-                    else {
-                        self.update(1,"Habla con Pelusa","Pulsa «Hablar con Pelusa» y haz una pregunta.\nLa clave se comprobará al confirmar el primer envío.")
-                    }
+                case .success: self.connected(service,info,automatic)
                 case .failure(let error):
                     self.update(6,"No se pudo iniciar la voz",(error as? VoiceSession.Failure)?.message ?? "Vuelve a pulsar Conectar IA.")
                 }
+            }
+        }
+    }
+
+    private func connected(_ service:VoiceSession,_ info:VoiceDisclosure,_ automatic:Bool) {
+        voice = service
+        disclosure = info
+        clip = Data()
+        if manualMute { showPrivacy(); return }
+        if automatic { beginConversation() }
+        else {
+            let hint = automaticAvailable ? "También puedes activar el modo manos libres." : "Cada envío requiere confirmación."
+            update(1,"Modo manual","Pulsa «Una pregunta» o BOOT para hablar.\n" + hint)
+        }
+    }
+
+    private var conversation = Conversation()
+    private var gate: HandsFreeAudio?
+    private var handsFree: Bool { conversation.active }
+    private var automaticAvailable: Bool { voice != nil && disclosure.personal == false }
+    private var uptime:TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    private func beginConversation() {
+        guard idle, automaticAvailable, !manualMute, !isPreview else { return }
+        clip = Data()
+        discardReview()
+        conversation.begin()
+        // The greeting uses fixed text and exercises real speech output before
+        // asking for microphone permission. A failure never starts capture.
+        sendConfirmed(summary:false,greeting:true)
+    }
+
+    @objc private func toggleConversation() {
+        if handsFree {
+            stopConversation()
+            update(1,"Manos libres desactivado","El micrófono está apagado. Se ha borrado el contexto del diálogo.")
+            return
+        }
+        guard idle, !isPreview, !manualMute else { return }
+        guard hasVoice else { connectVoice(); return }
+        guard automaticAvailable else {
+            update(1,"Sesión manual","Abre Conectar IA sin Empremta para usar manos libres.")
+            return
+        }
+        let notice = NSAlert()
+        notice.messageText = "¿Iniciar manos libres?"
+        let service = voice?.onDevice == true ? "Tu voz se procesa en este Mac." :
+            "El saludo y las preguntas pueden consumir crédito. Las preguntas y hasta tres turnos anteriores se enviarán automáticamente a \(disclosure.recipient)."
+        notice.informativeText = "Di «Hola Còdol» y haz una pausa. Después puedes seguir preguntando sin tocar nada. \(service) Tras 15 s de silencio, Còdol borra el contexto y vuelve a esperar la frase en el Mac. Pulsa Parar para salir."
+        notice.addButton(withTitle:"Iniciar manos libres")
+        notice.addButton(withTitle:"Cancelar").keyEquivalent = "\u{1b}"
+        if notice.runModal() == .alertFirstButtonReturn { beginConversation() }
+    }
+
+    private func stopConversation() {
+        guard handsFree else { return }
+        conversation.stop()
+        gate = nil
+        cancelInput()
+        currentID = UUID()
+        let cancel = request
+        request = nil
+        cancel?()
+        player?.stop()
+        player = nil
+        playbackMouth = nil
+        clip = Data()
+        voice?.resetDialogue()
+    }
+
+    @objc private func sleepOrLock(_ note:Notification) {
+        guard handsFree else { return }
+        stopConversation()
+        update(1,"Escucha detenida","Se ha cerrado la conversación al suspender la sesión del Mac.")
+    }
+
+    private func awaitQuestion() {
+        update(2,"Te escucho","Haz tu pregunta y deja una pausa al terminar.\nNo hace falta repetir «Hola Còdol».")
+    }
+    private func awaitWake() {
+        update(1,"Di «Hola Còdol»","Espera a ver «Te escucho» y haz tu pregunta.\nActivación local · \(neural == nil ? "Detector 1.75C" : "IA del Mac")")
+    }
+
+    private func advanceConversation() {
+        let now = uptime
+        if conversation.resume(at:now) {
+            start(.conversation)
+            return
+        }
+        guard conversation.capturing, let capture, let gate else { return }
+        let (bytes,level,failed) = capture.snapshot(drain:true)
+        if failed || engine?.isRunning != true || bytes.count >= 256000 {
+            stopConversation()
+            update(6,"Micrófono interrumpido","Comprueba el dispositivo de entrada y vuelve a iniciar manos libres.")
+            return
+        }
+        // Expire before feeding any just-arrived speech. After the deadline
+        // even a buffered chunk needs a fresh wake word, never an old UUID.
+        if conversation.expire(at:now,speaking:gate.isSpeaking) {
+            voice?.resetDialogue()
+            self.gate = HandsFreeAudio(listeningForWake:true,neural:neural)
+            awaitWake()
+            return
+        }
+        face.energy = level
+        for event in gate.feed(bytes) {
+            switch event {
+            case .woke:
+                conversation.wake(at:now)
+                awaitQuestion()
+            case .question(let pcm):
+                guard let id = conversation.submit() else { return }
+                // Stop the audio engine *before* starting the network/voice
+                // request. Speaker output is never a new user turn.
+                stopInput()
+                self.capture = nil
+                self.gate = nil
+                sendConfirmed(summary:false,dialogue:id,question:pcm)
+                return
             }
         }
     }
@@ -1160,6 +1284,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func switchOff() {
+        stopConversation()
         if webPanel != nil { closeWebPanel() }
         if motionPanel != nil { closeMotionPanel() }
         pending = nil
@@ -1185,6 +1310,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func changeMute() {
+        stopConversation()
         manualMute.toggle()
         if !isPreview { UserDefaults.standard.set(manualMute,forKey:"manualMute175") }
         cancelInput()
@@ -1223,6 +1349,10 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         if event == BTN175_MUTE { changeMute(); return }
+        if handsFree {
+            if event == BTN175_TALK || event == BTN175_WAKE { toggleConversation() }
+            return
+        }
         if let motionPanel {
             if event == BTN175_PANEL && motionPanel.connectedUSB {
                 closeMotionPanel()
@@ -1238,7 +1368,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard idle else { return }
             if manualMute { showPrivacy(); return }
             guard !isPreview else { return }
-            start(.echo, direct:true)
+            if hasVoice { start(.recording, direct:true) } else { connectVoice() }
         case BTN175_SUMMARY:
             if idle { summary() }
         case BTN175_GALLERY:
@@ -1345,25 +1475,39 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         face.begin(state, simulated: demoStart != nil)
         face.menu = idle ? gestureMenu : nil
         status.stringValue = title; detail.stringValue = line
-        privacy.stringValue = engine != nil ? "●  Micrófono activo" : (request != nil ? "●  Consulta en red" : "●  Micrófono apagado")
+        let thinking = voice?.onDevice == true ? "●  IA en el Mac" : "●  Consulta en red"
+        privacy.stringValue = engine != nil ? (conversation.phase == .wake ? "●  Activación local" : "●  Micrófono activo") : (request != nil ? thinking : "●  Micrófono apagado")
         privacy.textColor = color(engine != nil ? 0xff8292 : request != nil ? 0xc3a3ff : 0x68e4d3)
         if !powered { privacy.stringValue = "●  Apagado" }
         else if manualMute && request == nil { privacy.stringValue = "●  Micro silenciado" }
         record.isEnabled = powered && pending == nil && !voiceStarting && !waiting && demoStart == nil &&
             (!manualMute || request != nil || player != nil)
-        record.title = idle ? "Grabar mi voz" : waiting ? "Permiso…" : request != nil ? "Cancelar espera" : "Detener"
-        if voiceStarting { record.title = "Preparando…" }
-        else if idle && voice != nil && !manualMute { record.title = "Hablar con Pelusa" }
-        else if !powered || pending != nil { record.title = "Grabar mi voz" }
+        record.title = idle ? (hasVoice && !automaticAvailable ? "Una pregunta" : "Manos libres…") :
+            waiting ? "Permiso…" : request != nil ? "Cancelar espera" : "Detener"
+        if handsFree { record.title = "Parar"; record.isEnabled = true }
+        else if voiceStarting { record.title = "Preparando…" }
+        else if !powered || pending != nil { record.title = "Manos libres…" }
         else if manualMute && idle { record.title = "Micro silenciado" }
         record.accent = !record.isEnabled ? nil : idle ? 0x60e5d6 : 0xff8696
-        replay.isEnabled = idle && !clip.isEmpty
-        tone.isEnabled = idle; erase.isEnabled = replay.isEnabled
+        let single = automaticAvailable
+        replay.title = single ? "Una pregunta" : !clip.isEmpty ? "Oír mi grabación" : "Grabar prueba"
+        replay.isEnabled = idle && (single ? !manualMute : !clip.isEmpty || (!hasVoice && !manualMute))
+        if hasVoice && !single && clip.isEmpty { replay.title = "Oír mi grabación" }
+        replay.toolTip = single ? "Haz una pregunta sin la frase de activación." : "Prueba de micrófono local. La reproducción solo se inicia al pedirla."
+        tone.isEnabled = idle; erase.isEnabled = idle && !clip.isEmpty
         send.isEnabled = idle && (!hasVoice || !clip.isEmpty)
-        send.title = hasVoice ? (disclosure.name.map { "Enviar a \($0)…" } ?? "Enviar a la IA…") : "Conectar IA…"
+        send.title = hasVoice ? (voice?.onDevice == true ? "Preguntar al Mac" : disclosure.name.map { "Enviar a \($0)…" } ?? "Enviar a la IA…") : "Conectar IA…"
         send.accent = !hasVoice && idle ? 0x9fe0ff : nil
-        send.toolTip = hasVoice ? disclosure.details : "Elige OpenAI o Gemini y pega tu clave de API para esta sesión."
-        voiceNotice.stringValue = (hasVoice ? disclosure.badge : "Modo local · Pulsa Conectar IA para hablar.") + "\nSolo se envía la voz si lo confirmas."
+        send.toolTip = !hasVoice ? "Elige OpenAI, Gemini o la IA del Mac." : voice?.onDevice == true ? "Consulta en este Mac." : disclosure.details
+        if handsFree {
+            voiceNotice.stringValue = "Manos libres · \(disclosure.recipient)\n" +
+                (voice?.onDevice == true ? "La voz se procesa en este Mac." :
+                    conversation.phase == .wake ? "En espera · Detección local" : "Envío automático tras la activación")
+        } else {
+            voiceNotice.stringValue = !hasVoice ? "Sin IA · Las pruebas son locales.\nElige Manos libres para empezar." :
+                voice?.onDevice == true ? "En este Mac · Sin conexión a la nube" :
+                disclosure.badge + "\nModo manual · Confirma cada envío."
+        }
         disconnect.isHidden = voice == nil
         disconnect.isEnabled = idle
         let n = Int(codol_kws_count())
@@ -1399,7 +1543,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         match.accent = match.isEnabled ? 0x9fe0ff : nil
         live.isEnabled = listening || (idle && !manualMute && canTest)
-        live.title = listening ? "Parar escucha" : "Escucha continua"
+        live.title = listening ? "Parar escucha" : "Probar un minuto"
         live.accent = listening ? 0xff8696 : nil
         maintenance.isEnabled = idle
         maintenance.accent = idle ? 0x68e4d3 : nil
@@ -1427,7 +1571,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         previousSample.isEnabled = idle
         nextSample.isEnabled = idle
         if engine != nil && (mode == .learn || mode == .match) { record.title = "Terminar toma" }
-        if demoStart != nil { record.title = "Grabar mi voz" }
+        if demoStart != nil { record.title = "Manos libres…" }
     }
     @objc private func pickSample(_ item: NSMenuItem) {
         showSample(item.tag)
@@ -1740,6 +1884,11 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if !powered { return }
         if let webPanel { webPanel.tick(); return }
         if let motionPanel { motionPanel.tick(); return }
+        if handsFree && conversation.phase != .playing {
+            advanceConversation()
+            if window.isVisible && !window.isMiniaturized { face.needsDisplay = true }
+            return
+        }
         if let began = demoStart {
             stepDemo(ProcessInfo.processInfo.systemUptime - began)
         } else if let source = capture {
@@ -1764,18 +1913,18 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 return
             }
             if direct && !segment(data,flush:false,question:true).isEmpty { finishRecording(); return }
-            if mode != .echo && (!segment(data,flush:false,capacity:captureLimit).isEmpty || Date().timeIntervalSince(began) > 5.0) {
+            if mode != .recording && (!segment(data,flush:false,capacity:captureLimit).isEmpty || Date().timeIntervalSince(began) > 5.0) {
                 finishRecording(); return
             }
             if failed || data.count >= 256000 || Date().timeIntervalSince(began) > 8.0 { finishRecording(); return }
             face.energy = level
-            if mode != .echo {
+            if mode != .recording {
                 face.needsDisplay = true
                 detail.stringValue = String(format: "Escuchando  %.1f s   ·   Haz una pausa al terminar.", Double(data.count)/32000)
                 return
             }
             detail.stringValue = String(format: direct ? "%.1f / 8 s  ·  Haz una pausa o pulsa BOOT para terminar." :
-                                           "%.1f / 8 s  ·  Pulsa Detener para escuchar tu frase.",Double(data.count)/32000)
+                                           "%.1f / 8 s  ·  Pulsa Detener para guardar la prueba.",Double(data.count)/32000)
         } else if let p = player {
             if !p.isPlaying { endPlayback(); return }
             face.viseme = playbackMouth?.at(p.currentTime)
@@ -1786,28 +1935,38 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if window.isVisible && !window.isMiniaturized { face.needsDisplay = true }
     }
     @objc private func mic() {
+        if handsFree { toggleConversation(); return }
         if let cancel = request {
             request = nil; cancel()
             update(1,"Espera cancelada","La grabación ya pudo salir del Mac.")
         } else if player != nil { endPlayback() }
         else if engine != nil { finishRecording() }
-        else if idle { start(.echo,direct:voice != nil) }
+        else if idle {
+            if hasVoice && !automaticAvailable { start(.recording,direct:true) }
+            else { toggleConversation() }
+        }
     }
     private func start(_ selected: Mode, direct: Bool = false) {
-            guard idle, !manualMute, !isPreview else { return }
+            guard !manualMute, !isPreview, powered, !waiting, engine == nil, player == nil, request == nil,
+                  selected == .conversation ? (conversation.capturing && automaticAvailable) : idle else { return }
             let ticket = UUID()
             permissionTicket = ticket
             self.direct = direct
             mode = selected
             discardReview()
             waiting = true
-            update(1,"Permiso de micrófono",selected == .live ? "Pruebas locales durante un minuto." : "La grabación dura como máximo ocho segundos.")
+            if selected == .conversation && AVCaptureDevice.authorizationStatus(for:.audio) == .authorized {
+                waiting = false
+                beginRecording()
+                return
+            }
+            update(1,"Permiso de micrófono",selected == .conversation ? "Permite usar el micro para iniciar la escucha." : selected == .live ? "Pruebas locales durante un minuto." : "La grabación dura como máximo ocho segundos.")
             AVCaptureDevice.requestAccess(for: .audio) { [weak self] ok in
                 DispatchQueue.main.async {
                     guard let self, self.waiting, self.permissionTicket == ticket, !self.manualMute, self.powered else { return }
                     self.waiting = false
                     if ok { self.beginRecording() }
-                    else { self.update(6,"Micrófono bloqueado","Revisa Ajustes del Sistema → Privacidad y seguridad → Micrófono.") }
+                    else { self.stopConversation(); self.update(6,"Micrófono bloqueado","Revisa Ajustes del Sistema → Privacidad y seguridad → Micrófono.") }
                 }
             }
     }
@@ -1831,18 +1990,23 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             #endif
             tapped = true
             e.prepare(); try e.start()
-            if mode == .echo { clip = Data() }
+            if mode == .recording { clip = Data() }
             engine = e; capture = c; began = Date()
-            if mode == .live {
+            if mode == .conversation {
+                let wake = conversation.phase == .wake
+                gate = HandsFreeAudio(listeningForWake:wake,neural:neural)
+                if wake { awaitWake() } else { awaitQuestion() }
+            } else if mode == .live {
                 stream = ActivationStream(capacity:captureLimit)
                 resumeAt = nil
                 liveSawPhrase = false
                 update(2,"Escucha continua","Pruebas locales durante un minuto.")
-            } else if mode == .echo { update(2,"Grabando en este Mac","Máximo ocho segundos.") }
+            } else if mode == .recording { update(2,"Grabando en este Mac","Máximo ocho segundos.") }
             else { update(mode == .learn ? 5 : 2,prompt,"La toma termina al detectar una pausa o a los cinco segundos.") }
         } catch {
             if tapped { input.removeTap(onBus:0) }
             e.stop()
+            stopConversation()
             update(6,"No puedo grabar","Comprueba el dispositivo de entrada de sonido.")
         }
     }
@@ -1876,11 +2040,11 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let result = capture?.snapshot()
         capture = nil
         guard let (audio,_,failed) = result, !failed, audio.count >= 8000 else {
-            if mode == .echo { update(6,"Sin audio suficiente","Comprueba el micrófono y graba al menos un segundo.") }
+            if mode == .recording { update(6,"Sin audio suficiente","Comprueba el micrófono y graba al menos un segundo.") }
             else { failedAttempt("Sin audio suficiente","Comprueba el micrófono y repite la frase.") }
             return
         }
-        if mode != .echo { evaluate(segment(audio,flush:true,capacity:captureLimit)); return }
+        if mode != .recording { evaluate(segment(audio,flush:true,capacity:captureLimit)); return }
         if fromButton {
             let question = segment(audio,flush:true,question:true)
             guard question.count >= 4000 else {
@@ -1894,10 +2058,13 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             ask()
             return
         }
-        play(clip, name:"Tu voz", line:"Reproducción local · El micrófono está apagado.")
+        update(1,"Prueba de micrófono","Tu grabación está en este Mac. Pulsa «Oír mi grabación» para escucharla o «Manos libres» para conversar.")
     }
     @objc private func repeatClip() {
-        if idle && !clip.isEmpty { play(clip, name:"Tu voz", line:"Reproducción local de tu última frase.") }
+        guard idle else { return }
+        if automaticAvailable { start(.recording,direct:true) }
+        else if !clip.isEmpty { play(clip, name:"Tu grabación", line:"Prueba local del micrófono.") }
+        else if !hasVoice { start(.recording) }
     }
     @objc private func clear() {
         guard idle else { return }
@@ -1916,32 +2083,39 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             playbackMouth = PlaybackMouth(pcm:pcm)
             update(4,name,line)
             face.viseme = playbackMouth?.at(p.currentTime)
-        } catch { update(6,"Salida de audio no disponible","Comprueba el dispositivo de salida del Mac.") }
+        } catch { stopConversation(); update(6,"Salida de audio no disponible","Comprueba el dispositivo de salida del Mac.") }
     }
     private func endPlayback() {
         player?.stop(); player = nil; playbackMouth = nil
-        update(1,clip.isEmpty ? "Listo" : "Tu frase está en memoria",
-               clip.isEmpty ? "Puedes grabar o probar otra expresión." : "Reprodúcela, bórrala o elige si quieres enviarla a la IA.")
+        if handsFree {
+            conversation.played(at:uptime)
+            update(1,"Un momento…","Preparando el micrófono.")
+            return
+        }
+        if hasVoice { update(1,"Listo","Pulsa «Una pregunta» o BOOT para volver a hablar.") }
+        else { update(1,"Listo","Pulsa «Manos libres» para hablar con Pelusa.") }
     }
     @objc private func ask() {
         guard idle else { return }
         guard hasVoice else { connectVoice(); return }
         guard !clip.isEmpty else { return }
+        if voice?.onDevice == true { sendConfirmed(summary:false); return }
         let confirm = NSAlert()
         confirm.messageText = disclosure.title
         confirm.informativeText = disclosure.details
         confirm.addButton(withTitle:"Cancelar")
         confirm.addButton(withTitle:"Enviar una vez")
         guard confirm.runModal() == .alertSecondButtonReturn else {
-            update(1,"Pregunta en el Mac","No se ha enviado. Puedes escucharla, borrarla o grabar otra.")
+            update(1,"Pregunta en el Mac","No se ha enviado. Puedes borrarla o grabar otra.")
             return
         }
         sendConfirmed(summary:false)
     }
-    private func sendConfirmed(summary:Bool) {
-        let data = summary ? Data() : clip
+    private func sendConfirmed(summary:Bool,greeting:Bool = false,dialogue:UUID? = nil,question:Data? = nil) {
+        let data = summary || greeting ? Data() : (question ?? clip)
         guard let service = voice else {
-            guard let req = makeRequest(data,token,port,summary:summary) else {
+            guard !handsFree, let req = makeRequest(data,token,port,summary:summary) else {
+                stopConversation()
                 update(6,"Configuración incompleta","Revisa el puerto y el token del servidor local.")
                 return
             }
@@ -1951,31 +2125,33 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let id = UUID()
         currentID = id
         request = { [weak self] in self?.dropVoice() }
-        update(3,summary ? "Consultando Empremta" : "Consultando a \(disclosure.recipient)",
-               "Cancelar la espera cerrará esta sesión de voz.")
-        service.send(data,summary:summary) { [weak self] result in
+        let title = greeting ? "Preparando el saludo" : summary ? "Consultando Empremta" :
+            service.onDevice ? "Pensando en el Mac" : "Consultando a \(disclosure.recipient)"
+        update(3,title,greeting ? "Probando la voz de \(disclosure.recipient).\nEl micrófono sigue apagado." :
+               "El micrófono está apagado mientras Pelusa responde.")
+        service.send(data,summary:summary,dialogue:dialogue,greeting:greeting) { [weak self] result in
             guard let self, self.currentID == id, self.request != nil else { return }
             self.request = nil
             guard let reply = result else {
                 self.dropVoice()
+                self.stopConversation()
                 self.update(6,"Sesión interrumpida","Pulsa «Conectar IA» para volver a iniciar la voz.")
                 return
             }
-            guard reply.status == 200, let pcm = reply.audio, (2...640000).contains(pcm.count), pcm.count % 2 == 0 else {
-                let reason: String
-                switch reply.status {
-                case 400,413: reason = "Graba otra pregunta de entre uno y ocho segundos."
-                case 403: reason = "Conecta Empremta para consultar tu agenda y correo."
-                case 429,503: reason = "Espera un minuto y revisa el crédito de la API antes de repetir."
-                case 504: reason = "Se agotó el tiempo de respuesta. Comprueba tu conexión."
-                default: reason = "Comprueba Internet y la clave de \(self.disclosure.recipient). Usa «Desconectar IA» para cambiarla."
-                }
-                self.update(6,"Sin respuesta de IA",reason)
+            guard reply.status == 200, let pcm = reply.audio, (2...640000).contains(pcm.count), pcm.count % 2 == 0,
+                  pcm != data else {
+                let reason: (String,String)
+                if service.onDevice, let hint = reply.error { reason = ("Voz local no disponible",hint) }
+                else if reply.audio == data { reason = ("Eco descartado","La respuesta coincidía con tu grabación.") }
+                else { reason = VoiceSession.reason(reply,provider:self.disclosure.recipient) }
+                self.stopConversation()
+                self.update(6,reason.0,reason.1)
                 return
             }
+            if self.handsFree && !self.conversation.reply() { return }
             let message = summary ? summaryText175(reply.day) : nil
-            self.play(pcm,name:summary ? "Resumen de Empremta" : "Respuesta de \(self.disclosure.recipient)",
-                      line:message ?? "Voz generada por inteligencia artificial.")
+            self.play(pcm,name:greeting ? "Hola, soy Pelusa" : summary ? "Resumen de Empremta" : "Pelusa · \(self.disclosure.recipient)",
+                      line:message ?? (self.handsFree ? "El micrófono se activará cuando termine de hablar." : "Voz generada por inteligencia artificial."))
         }
     }
     private func sendToRelay(_ req:URLRequest,summary:Bool) {
@@ -1994,8 +2170,12 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     if summary {
                         self.update(6,"Sin resumen","Comprueba el puente y la conexión de Empremta.\nNo se han podido consultar tus datos.")
                     } else {
-                        self.update(6,"Sin respuesta de IA","Comprueba el servidor y su configuración. Puedes reproducir tu voz.")
+                        self.update(6,"Sin respuesta de IA","Comprueba el servidor y su configuración.")
                     }
+                    return
+                }
+                if !summary && bytes == req.httpBody {
+                    self.update(6,"Eco descartado","El servidor devolvió tu propia grabación. Comprueba el proveedor de voz.")
                     return
                 }
                 let message = summary ? summaryText175(http.value(forHTTPHeaderField:"X-Codol-Day")) : nil
@@ -2010,6 +2190,8 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var currentID = UUID()
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ note: Notification) {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        stopConversation()
         voiceStarting = false; voice?.stop(); voice = nil
         buttons.reset(); webPanel?.stop(); timer?.invalidate(); waiting = false; request?(); request = nil
         stopInput(); capture = nil; stream = nil; player?.stop(); playbackMouth = nil; clip = Data(); codol_kws_clear_all()
@@ -2060,6 +2242,11 @@ if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--icon" {
     try Maintenance175.verify()
     try LocalDetector.verify()
     try Detector175.verify()
+    Conversation.verify()
+    try HandsFreeAudio.verify()
+    OnDeviceVoice.verify()
+} else if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--verify-handsfree" {
+    try HandsFreeAudio.verify(URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
 } else if CommandLine.arguments.contains("--test-ia") {
     try VoiceSession.verify()
 } else if CommandLine.arguments.contains("--test-panel") {

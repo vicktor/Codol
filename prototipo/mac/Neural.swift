@@ -50,8 +50,8 @@ final class LocalDetector {
         return s[target] > s[2] ? target : 2
     }
 
-    func predict(_ pcm: [Int16]) -> NeuralResult? {
-        discardReview()
+    func predict(_ pcm: [Int16], remember: Bool = true) -> NeuralResult? {
+        if remember { discardReview() }
         guard (4800...32000).contains(pcm.count) else { return nil }
         var raw = [Float](repeating:0, count:Int(CODOL_AUDIO_FEATURES))
         guard codol_acoustic_features(encoder,pcm,Int32(pcm.count),&raw) == 1 else { return nil }
@@ -88,10 +88,14 @@ final class LocalDetector {
             let scale = 1/sqrt(energy*Float(2*bins))
             for i in start..<(start+width) { shape[i] *= scale }
         }
-        nextID += 1
-        pending = nextID
-        if recent.count == 12 { recent.removeFirst() }
-        recent.append(Observation(id:nextID,shape:shape))
+        // Hands-free standby is not a training session. Never add acoustic
+        // observations to the review list unless this was a deliberate test.
+        if remember {
+            nextID += 1
+            pending = nextID
+            if recent.count == 12 { recent.removeFirst() }
+            recent.append(Observation(id:nextID,shape:shape))
+        }
         let base = winner(s)
         var closest = [Float](repeating:0,count:3)
         for e in examples {
@@ -106,7 +110,7 @@ final class LocalDetector {
         let influence = min(1,max(0,(closest[best]-start)/0.31),max(0,(closest[best]-rival)/0.16))
         for k in 0..<3 { s[k] = (1-influence)*s[k] + (k == best ? influence : 0) }
         let label = winner(s)
-        return NeuralResult(id:nextID,similarity:closest[best],label:label,scores:s,adjusted:label != base)
+        return NeuralResult(id:remember ? nextID : -1,similarity:closest[best],label:label,scores:s,adjusted:label != base)
     }
 
     func annotation(id: Int) -> Int? {
@@ -146,6 +150,8 @@ extension LocalDetector {
         precondition(model.predict(quiet) == nil && !model.canReview)
         let tone = (0..<16000).map { Int16(6000 * sin(Double($0) * 0.081)) }
         guard let first = model.predict(tone) else { throw Problem.input }
+        for _ in 0..<13 { precondition(model.predict(tone,remember:false)?.id == -1) }
+        precondition(model.canReview && model.count == 0)
         let correction = (first.label + 1) % 3
         precondition(model.correct(correction) && !model.correct(1))
         precondition(model.predict(tone)?.label == correction && model.count == 1)

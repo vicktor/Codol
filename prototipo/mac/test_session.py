@@ -8,6 +8,7 @@ import subprocess
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 import session
 
 
@@ -67,14 +68,132 @@ class TestGui(unittest.TestCase):
         pcm = b"\x00\x01" * 4000
         message = b'{"voice":"' + base64.b64encode(pcm) + b'"}\n'
         wav = base64.b64encode(session.relay.wav_input(pcm)).decode()
-        response = {"choices": [{"finish_reason": "stop", "message": {"audio": {"data": wav}}}]}
+        spoken = b"\x01\x02" * 5000
+        response = self.openai_reply(spoken)
         with patch.object(session.relay, "provider_json", return_value=response) as provider:
             ready, reply = self.run_gui(b'{"provider":"openai","key":"mock-key"}\n' + message)
             self.assertEqual(ready, {"ready": True})
             self.assertEqual(reply["status"], 200)
-            self.assertEqual(base64.b64decode(reply["audio"]), pcm)
+            self.assertEqual(base64.b64decode(reply["audio"]), spoken)
             payload = provider.call_args.args[1]
             self.assertEqual(payload["messages"][-1]["content"][0]["input_audio"]["data"], wav)
+
+    @staticmethod
+    def openai_reply(raw, transcript="De acuerdo."):
+        wav = base64.b64encode(session.relay.wav_input(raw)).decode()
+        return {"choices": [{"finish_reason": "stop", "message": {
+            "audio": {"data": wav, "transcript": transcript}}}]}
+
+    @staticmethod
+    def question(identifier, sample):
+        return {"voice": base64.b64encode(bytes([sample, 1]) * 4000).decode(),
+                "dialogue": identifier}
+
+    def dialogue_script(self, provider, commands, replies):
+        init = {"provider": provider, "key": "mock-key", "personal": "emps_" + "Z" * 43}
+        script = b"".join(json.dumps(item).encode() + b"\n" for item in [init, *commands])
+        with patch.object(session.relay, "provider_json", side_effect=replies) as api, \
+                patch.object(session.relay.empremta, "lookup") as lookup:
+            ready, *results = self.run_gui(script)
+            self.assertEqual(ready, {"ready": True})
+            lookup.assert_not_called()
+        for request in api.call_args_list:
+            self.assertFalse(request.args[1]["store"])
+            self.assertNotIn("emps_", str(request.args[1]))
+        return results, [request.args for request in api.call_args_list]
+
+    def test_followups_bounded_cleared_on_stop_or_new_wake(self):
+        current, fresh = str(uuid4()).upper(), str(uuid4())
+        commands = [self.question(current, x) for x in range(1, 6)]
+        commands += [self.question(fresh, 6), {"reset": True}, self.question(fresh, 7)]
+        replies = [self.openai_reply(b"\x07\x07" * 4000, f"Respuesta {x}") for x in range(1, 8)]
+        results, calls = self.dialogue_script("openai", commands, replies)
+        self.assertEqual([item["status"] for item in results], [200] * len(commands))
+        self.assertEqual(results[-2], {"status": 200})
+        self.assertEqual(len(calls), 7)
+        for config, payload, _ in calls:
+            self.assertFalse(config.empremta_token)
+            self.assertNotIn("tools", payload)
+            self.assertNotIn("dialogue", payload)
+        turns = [body["messages"] for _, body, _ in calls]
+        self.assertEqual([len(messages) for messages in turns], [2, 4, 6, 8, 8, 2, 2])
+        self.assertEqual(turns[1][1], turns[0][1])
+        self.assertEqual(turns[1][2], {"role":"assistant", "content":"Respuesta 1"})
+        self.assertNotEqual(turns[1][-1], turns[0][-1])
+        self.assertNotIn("Respuesta 1", str(turns[4]))
+        self.assertIn("Respuesta 2", str(turns[4]))
+
+    def test_manual_requests_and_greeting_are_separate(self):
+        uid = str(uuid4())
+        commands = [{"greeting": True}, self.question(uid, 1), {"voice":self.question(uid, 2)["voice"]},
+                    self.question(uid, 3), {"greeting": True}, self.question(uid, 4)]
+        replies = [self.openai_reply(b"\x08\x02" * 4000)] * len(commands)
+        results, calls = self.dialogue_script("openai", commands, replies)
+        self.assertEqual([item["status"] for item in results], [200] * len(commands))
+        for i, (config, body, _) in enumerate(calls):
+            self.assertEqual(len(body["messages"]), 2)
+            self.assertEqual(bool(config.empremta_token), i == 2)
+            self.assertEqual("tools" in body, i == 2)
+            if i in (0, 4):
+                self.assertEqual(body["messages"][-1]["content"], session.relay.GREETING)
+                self.assertNotIn("input_audio", str(body))
+
+    def test_gemini_roundtrip_and_signed_history(self):
+        uid = str(uuid4())
+        commands = [{"greeting": True}, self.question(uid, 1), self.question(uid, 2)]
+        def result(kind, **fields):
+            return {"status": "completed", "steps": [
+                {"type": "model_output", "content": [{"type": kind, **fields}]}]}
+        wav = base64.b64encode(session.relay.wav_input(b"\x00\x05" * 4000)).decode()
+        speech = result("audio", data=wav)
+        first = result("text", text="Hablamos de una película.")
+        first["steps"].insert(0, {"type": "thought", "signature": "test_only"})
+        results, calls = self.dialogue_script("gemini", commands, [
+            speech, first, speech, result("text", text="De aventuras."), speech])
+        self.assertEqual([item["status"] for item in results], [200] * len(commands))
+        self.assertEqual(len(calls), 5)
+        for i, (config, body, _) in enumerate(calls):
+            self.assertFalse(config.empremta_token)
+            self.assertNotIn("tools", body)
+            if i in (0, 2, 4):
+                self.assertEqual(len(body["input"]), 1)
+                self.assertNotIn("data", str(body["input"]))
+        self.assertEqual(calls[0][1]["input"][0]["content"][0]["text"], session.relay.GREETING)
+        first_input, _, second_input, _ = [p["input"] for _, p, _ in calls[1:]]
+        self.assertEqual(second_input[:-1], first_input + first["steps"])
+        self.assertNotEqual(second_input[-1], first_input[0])
+
+    def test_failure_does_not_save_unanswered_turns_or_echo(self):
+        uid = str(uuid4())
+        commands = [self.question(uid, x) for x in range(1, 6)]
+        success = self.openai_reply(b"\x03\x05" * 4000)
+        echo = self.openai_reply(b"\x02\x01" * 4000)
+        results, calls = self.dialogue_script("openai", commands, [
+            success, echo, session.relay.RelayError(502, "auth"), TimeoutError("mock-key"), success])
+        self.assertEqual(results[1:4], [{"status":502, "error":"echo"},
+                                       {"status":502, "error":"auth"},
+                                       {"status":504, "error":"timeout"}])
+        self.assertEqual([len(p["messages"]) for _, p, _ in calls], [2, 4, 4, 4, 4])
+        self.assertEqual(calls[4][1]["messages"][1], calls[0][1]["messages"][1])
+
+    def test_strict_dialogue_and_reset_even_when_limited(self):
+        uid = str(uuid4())
+        config = session.voice_config("mock-key", "openai", "", {})
+        quota = session.relay.Quota(1)
+        dialogue = session.Dialogue()
+        def request(fields):
+            return session.gui_request(json.dumps(fields).encode(), config, quota, dialogue)
+        with patch.object(session.relay, "provider_json", return_value=self.openai_reply(b"\x03\x02" * 4000)) as api:
+            for fields in ({"reset":1}, {"greeting":1}, {"voice":"AA==", "greeting":True},
+                           {"summary":True, "dialogue":uid}, {"reset":True, "dialogue":uid},
+                           self.question(None, 1), self.question("", 2), self.question("bad-id", 1)):
+                self.assertEqual(request(fields), {"status":400})
+            self.assertEqual(request(self.question(uid, 1))["status"], 200)
+            self.assertEqual(request(self.question(uid, 2))["status"], 429)
+            self.assertTrue(dialogue.turns)
+            self.assertEqual(request({"reset":True}), {"status":200})
+            self.assertFalse(dialogue.turns)
+            api.assert_called_once()
 
     def test_invalid_queries_and_quota(self):
         config = session.voice_config("mock-key", "openai", "", {})

@@ -7,11 +7,13 @@
   <key>CFBundleName</key><string>Còdol</string>
   <key>CFBundleDisplayName</key><string>Còdol</string>
   <key>CFBundleIdentifier</key><string>xyz.bauber.codol.preview</string>
-  <key>CFBundleVersion</key><string>17</string>
-  <key>CFBundleShortVersionString</key><string>1.4.1</string>
+  <key>CFBundleVersion</key><string>18</string>
+  <key>CFBundleShortVersionString</key><string>1.5.0</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Probar tu frase en este Mac durante un minuto o grabar hasta ocho segundos para escucharte. Enviar el audio a la IA requiere otra confirmación.</string>
+  <string>El micrófono permite probar la voz y hablar con Pelusa. En manos libres, tras «Hola Còdol» se envían las preguntas automáticamente al proveedor que elijas.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>El modo En este Mac transcribe tus preguntas en el dispositivo para responder con Apple Intelligence.</string>
 </dict>
 </plist>

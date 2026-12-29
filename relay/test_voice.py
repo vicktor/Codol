@@ -1,6 +1,7 @@
 """One simulated question through the real request handler, providers and MCP."""
 import base64
 import json
+import ssl
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -174,6 +175,50 @@ class VoiceTools(unittest.TestCase):
                     {"CODOL_EMPREMTA_TOKEN": personal.TOKEN, "CODOL_EMPREMTA_URL": "https://example.org"}]:
             with self.assertRaises(ValueError):
                 s.Config.from_env({"CODOL_TOKEN": voice.TOKEN, "OPENAI_API_KEY": "fake", **cfg})
+        self.upstream.assert_not_called()
+
+    def test_upstream_error_categories_without_response_text(self):
+        self.configure("openai", enabled=False)
+        for status, value, code in (
+                (400, {"details":[{"reason":"API_KEY_INVALID"}]}, "auth"),
+                (400, {"param":"model"}, "model"), (400, {}, "request"),
+                (401, {}, "auth"), (403, {}, "auth"), (404, {}, "model"),
+                (429, {"code":"insufficient_quota"}, "billing"), (402, {}, "billing"),
+                (429, {"code":"rate_limit_exceeded"}, "quota"), (500, {}, "provider")):
+            body = json.dumps({"error":{"message":"NEVER_RETURN", **value}}).encode()
+            self.conn.getresponse.side_effect = [voice.ApiReply(body, status)]
+            with self.assertRaises(s.RelayError) as error:
+                s.answer(voice.AUDIO, self.app.config)
+            self.assertEqual(error.exception.code, code)
+            self.assertNotIn("NEVER_RETURN", str(error.exception))
+        for failure, code in ((ssl.SSLCertVerificationError(), "certificate"),
+                              (TimeoutError(), "timeout"), (OSError(), "network")):
+            self.conn.getresponse.side_effect = [failure]
+            with self.assertRaises(s.RelayError) as error:
+                s.answer(voice.AUDIO, self.app.config)
+            self.assertEqual(error.exception.code, code)
+
+    def test_unknown_wav_lengths_and_extra_chunks(self):
+        original = voice.wav()
+        expected = s.pcm_output(original)
+        for length_offset in ((4,), (40,), (4,40)):
+            raw = bytearray(original)
+            for index in length_offset:
+                raw[index:index+4] = b"\xff" * 4
+            self.assertEqual(s.pcm_output(raw), expected)
+        raw[36:36] = b"JUNK\x03\x00\x00\x00abc\x00"
+        self.assertEqual(s.pcm_output(raw), expected)
+        with self.assertRaises(s.RelayError):
+            s.pcm_output(raw[:-1])
+        with self.assertRaises(s.RelayError):
+            s.pcm_output(original[:-2])
+
+    def test_dialogue_rejects_personal_tokens(self):
+        self.configure("openai", enabled=True)
+        with self.assertRaises(s.RelayError):
+            s.answer(voice.AUDIO, self.app.config, [])
+        with self.assertRaises(s.RelayError):
+            s.answer(None, self.app.config, greeting=True)
         self.upstream.assert_not_called()
 
 

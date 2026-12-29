@@ -1,8 +1,8 @@
 # Còdol · Servidor de voz opcional
 
-Para un prototipo privado. El ESP32-S3 detecta la frase de activación en local. Cuando está habilitada la voz por red, envía la consulta al servidor. El servidor llama al proveedor elegido, OpenAI o Gemini, y devuelve audio mono para el altavoz. También puede consultar correo y calendario sincronizados en Empremta si habilitas esa opción. Cada petición es independiente. El dispositivo debe indicar al usuario cuándo se envía su voz y que la respuesta está generada por IA.
+Para un prototipo privado. El ESP32-S3 detecta la frase de activación en local. Cuando está habilitada la voz por red, envía la consulta al servidor. El servidor llama al proveedor elegido, OpenAI o Gemini, y devuelve audio mono para el altavoz. También puede consultar correo y calendario sincronizados en Empremta si habilitas esa opción. Cada petición HTTP de la placa es independiente. El dispositivo debe indicar al usuario cuándo se envía su voz y que la respuesta está generada por IA.
 
-Para probar con el [simulador de Mac](../prototipo/mac/#hablar-con-openai-o-gemini), abre `Con_IA.command` y elige proveedor. El servidor usa Python 3.11 o posterior y su biblioteca estándar, con la zona de sistema `Europe/Madrid` instalada. Solo escucha en `127.0.0.1`. Requiere un proxy HTTPS en la misma máquina para conectar el dispositivo. Este paquete no crea cuentas, no registra dominios ni abre puertos.
+Para probar con el [simulador de Mac](../prototipo/mac/#hablar-con-openai-o-gemini), abre `Con_IA.command` y elige proveedor. La interfaz gráfica usa un canal privado con el proceso auxiliar. En manos libres, tras el saludo, envía cada pregunta automáticamente con hasta tres turnos anteriores. El contexto local se borra tras 15 segundos de silencio o al parar. La opción de Apple Intelligence funciona sin este servidor. El servidor usa Python 3.11 o posterior y su biblioteca estándar, con la zona de sistema `Europe/Madrid` instalada. Solo escucha en `127.0.0.1`. Requiere un proxy HTTPS en la misma máquina para conectar el dispositivo. Este paquete no crea cuentas, no registra dominios ni abre puertos.
 
 ## Comprobar sin credenciales ni red
 
@@ -56,7 +56,7 @@ OpenAI recibe WAV con [Chat Completions](https://developers.openai.com/api/docs/
 ## Consultar Empremta
 
 1. Comprueba en tu cuenta de Empremta que están sincronizadas las fuentes que quieras consultar y que la zona horaria del perfil coincide con Madrid. El servicio solo ve la información sincronizada y permitida por tu cuenta. Por ejemplo, puede faltar una repetición de una cita, un correo reciente o un mensaje excluido por el conector.
-2. En Mac, activa Empremta cuando lo pregunte `Con_IA.command`. Para el servidor independiente carga antes de iniciarlo la variable siguiente con un token personal de Empremta. No utilices claves de administración ni de producto.
+2. En Mac, marca Empremta en `Con_IA.command` y elige **Modo manual**. Para el servidor independiente carga antes de iniciarlo la variable siguiente con un token personal de Empremta. No utilices claves de administración ni de producto.
 
 ```sh
 export CODOL_EMPREMTA_TOKEN="$(python3 -c 'from getpass import getpass; print(getpass("Token personal de Empremta > "))')"
@@ -66,7 +66,7 @@ export CODOL_EMPREMTA_TOKEN="$(python3 -c 'from getpass import getpass; print(ge
 
 El modelo puede pedir una búsqueda. El servidor valida los argumentos y solo admite `review_period` y `read_item` en el MCP de Empremta. El listado que llega al servidor puede contener otras fuentes. Se filtra por tipo, fecha y estado antes de leer detalles. Como máximo se consultan tres páginas y seis detalles. El proveedor puede recibir hasta cuatro resultados con título, autor, hora y un extracto de hasta 180 caracteres por resultado. Una respuesta parcial se marca como tal. Un error de acceso no equivale a una agenda vacía. La voz generada puede equivocarse. Comprueba la fuente si la decisión es importante.
 
-**Uso privado.** Cada proceso del servidor corresponde a una sola cuenta. Un dispositivo con el token del puente puede pedir los datos de esa cuenta. Còdol no verifica la identidad de quien habla. En la placa, una activación accidental puede iniciar una pregunta. El Mac pide confirmación antes de cada envío. Los extractos se tratan como datos y nunca habilitan una segunda búsqueda o cambios en la cuenta. Aun filtrados, pueden contener datos sensibles. Nunca introduzcas el token personal en la placa ni en el panel. Para retirar el acceso de un dispositivo, cambia el token del puente y reinicia el servidor. No compartas la misma instancia entre clientes.
+**Uso privado.** Cada proceso del servidor corresponde a una sola cuenta. Un dispositivo con el token del puente puede pedir los datos de esa cuenta. Còdol no verifica la identidad de quien habla. En la placa, una activación accidental puede iniciar una pregunta. En la app del Mac, Empremta requiere el modo manual y confirmación de cada envío. Los extractos se tratan como datos y nunca habilitan una segunda búsqueda o cambios en la cuenta. Aun filtrados, pueden contener datos sensibles. Nunca introduzcas el token personal en la placa ni en el panel. Para retirar el acceso de un dispositivo, cambia el token del puente y reinicia el servidor. No compartas la misma instancia entre clientes.
 
 ### Resumen del día con doble pulsación en BOOT
 

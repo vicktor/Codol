@@ -37,9 +37,12 @@ GEMINI_TTS = "gemini-3.8-flash-tts"
 PROMPT = (
     "Eres Còdol, el asistente de voz con la mascota Pelusa. Responde en el idioma de la persona que habla, "
     "en una o dos frases naturales, con un máximo de 25 palabras. "
+    "Sigue el hilo de la conversación y contesta al último turno sin repetir las palabras de la persona. "
     "Si no entiendes la pregunta, pide que la repita. No afirmes haber ejecutado acciones. "
     "Nunca inventes datos personales, correos, citas ni acceso a una cuenta."
 )
+VOICE_TURN = "Responde a lo que te digo en este audio. No lo transcribas ni lo repitas."
+GREETING = "Hola, soy Pelusa. Di hola Còdol para empezar."
 
 
 @dataclasses.dataclass(frozen=True)
@@ -99,9 +102,34 @@ class Config:
 
 
 class RelayError(Exception):
-    def __init__(self, status):
+    def __init__(self, status, code=None):
         super().__init__(status)
         self.status = status
+        self.code = code
+
+
+def provider_error(response):
+    # Expose only fixed, actionable categories to the GUI. Provider messages
+    # may contain credentials, project names or fragments of the request.
+    status = response.status
+    if status in (400, 401, 402, 403, 404, 429):
+        mapped = 503 if status == 429 else 502
+        code = {400:"request", 401:"auth", 402:"billing", 403:"auth", 404:"model", 429:"quota"}[status]
+        try:
+            error = json.loads(response.read(16384))["error"]
+            reasons = [error.get("code"), error.get("type")] + [
+                detail.get("reason") for detail in error.get("details", [])]
+            if any(reason in ("invalid_api_key", "API_KEY_INVALID", "API_KEY_EXPIRED") for reason in reasons):
+                code = "auth"
+            elif any(reason in ("insufficient_quota", "billing_hard_limit_reached",
+                                "billing_not_active", "BILLING_DISABLED") for reason in reasons):
+                code = "billing"
+            elif error.get("param") == "model" or "model_not_found" in reasons:
+                code = "model"
+        except (ValueError, KeyError, TypeError, RecursionError, AttributeError):
+            pass
+        return RelayError(mapped, code)
+    return RelayError(503 if status == 503 else 502, "provider")
 
 
 def wav_input(pcm):
@@ -131,7 +159,35 @@ def coefficients(rate, phase):
     return tuple(w / total for w in weights)
 
 
+def complete_wav_sizes(wav):
+    # A WAV from a nonseekable encoder can use 0xffffffff as the unknown
+    # length. Only repair those sentinels in a complete, bounded response.
+    # Keep ordinary truncated files invalid. Never search PCM for chunk tags.
+    if len(wav) < 44 or wav[:4] != b"RIFF" or wav[8:12] != b"WAVE":
+        return wav
+    riff, = struct.unpack_from("<I", wav, 4)
+    if riff not in (0xffffffff, len(wav) - 8):
+        return wav
+    offset = 12
+    while offset + 8 <= len(wav):
+        tag, size = struct.unpack_from("<4sI", wav, offset)
+        if tag == b"data":
+            if size == 0xffffffff or riff == 0xffffffff:
+                remaining = len(wav) - offset - 8
+                if size == 0xffffffff and remaining % 2:
+                    raise RelayError(502, "audio")
+                fixed = bytearray(wav)
+                struct.pack_into("<I", fixed, 4, len(wav) - 8)
+                if size == 0xffffffff:
+                    struct.pack_into("<I", fixed, offset + 4, remaining)
+                return fixed
+            break
+        offset += 8 + size + size % 2
+    return wav
+
+
 def pcm_output(wav):
+    wav = complete_wav_sizes(wav)
     with wave.open(io.BytesIO(wav), "rb") as w:
         channels, size, rate, frames, encoding, _ = w.getparams()
         if (rate not in (8000, 12000, 16000, 22050, 24000, 32000, 44100, 48000)
@@ -253,7 +309,7 @@ def provider_json(config, payload, deadline):
             sock.settimeout(left)
         with conn.getresponse() as response:
             if response.status != 200:
-                raise RelayError(503 if response.status in (429, 503) else 502)
+                raise provider_error(response)
             buf = bytearray()
             while True:
                 left = deadline - time.monotonic()
@@ -280,20 +336,26 @@ def openai_payload(config, messages):
     }
 
 
+def decode_audio(part):
+    try:
+        return pcm_output(base64.b64decode(part["data"], validate=True))
+    except (RelayError, wave.Error, EOFError, ValueError, TypeError, KeyError, struct.error):
+        raise RelayError(502, "audio") from None
+
+
 def openai_audio(choice):
     if choice["finish_reason"] != "stop" or choice["message"].get("tool_calls"):
-        raise RelayError(502)
-    return pcm_output(base64.b64decode(choice["message"]["audio"]["data"], validate=True))
+        raise RelayError(502, "audio")
+    return decode_audio(choice["message"].get("audio"))
 
 
-def ask_openai(pcm, config, deadline):
-    messages = [
-        {"role": "system", "content": instructions(config)},
-        {"role": "user", "content": [{
-            "type": "input_audio",
-            "input_audio": {"format": "wav", "data": base64.b64encode(wav_input(pcm)).decode("ascii")},
-        }]},
-    ]
+def ask_openai(pcm, config, deadline, history):
+    question = {"role": "user", "content": [
+        {"type": "input_audio", "input_audio": {
+            "format": "wav", "data": base64.b64encode(wav_input(pcm)).decode("ascii")}},
+        {"type": "text", "text": VOICE_TURN},
+    ]}
+    messages = [{"role": "system", "content": instructions(config)}, *history, question]
     payload = openai_payload(config, messages)
     if config.empremta_token:
         payload["tools"] = [{"type": "function", "function": SEARCH}]
@@ -310,7 +372,14 @@ def ask_openai(pcm, config, deadline):
                          {"role": "tool", "tool_call_id": call["id"], "content": result}])
         payload["tool_choice"] = "none"
         choice = provider_json(config, payload, deadline)["choices"][0]
-    return openai_audio(choice)
+    audio = openai_audio(choice)
+    message = choice["message"]
+    text = message["audio"].get("transcript") or message.get("content")
+    # No provider-side audio IDs or second transcription request. Do not
+    # keep a dangling user question if the API omitted the assistant text.
+    turn = [question, {"role": "assistant", "content": text}] if (
+        isinstance(text, str) and text.strip() and len(text) <= 2048) else None
+    return audio, turn
 
 
 def gemini_steps(config, payload, deadline):
@@ -330,10 +399,11 @@ def gemini_parts(steps, kind):
             for part in step["content"] if part["type"] == kind]
 
 
-def ask_gemini(pcm, config, deadline):
-    history = [{"type": "user_input", "content": [
+def ask_gemini(pcm, config, deadline, history):
+    question = {"type": "user_input", "content": [
         {"type": "audio", "data": base64.b64encode(wav_input(pcm)).decode("ascii"),
-         "mime_type": "audio/wav"}]}]
+         "mime_type": "audio/wav"}, {"type": "text", "text": VOICE_TURN}]}
+    history = [*history, question]
     generation = {"max_output_tokens": config.max_tokens}
     if config.model == GEMINI_MODEL:
         generation["thinking_level"] = "low"
@@ -354,7 +424,13 @@ def ask_gemini(pcm, config, deadline):
                         "result": [{"type": "text", "text": result}]})
         steps = gemini_steps(config, payload, deadline)
     text = " ".join(p["text"] for p in gemini_parts(steps, "text")).strip()
-    return gemini_speech(text, config, deadline)
+    audio = gemini_speech(text, config, deadline)
+    # Stateless Interactions expects signed steps to be returned verbatim.
+    # Only ordinary model responses can enter the local conversation.
+    turn = [question, *steps] if (
+        all(step["type"] in ("thought", "model_output") for step in steps)
+        and len(json.dumps(steps)) <= 65536) else None
+    return audio, turn
 
 
 def gemini_speech(text, config, deadline):
@@ -367,8 +443,8 @@ def gemini_speech(text, config, deadline):
               "generation_config": {"speech_config": [{"voice": "Kore"}]}}
     audio = gemini_parts(gemini_steps(config, speech, deadline), "audio")
     if len(audio) != 1:
-        raise RelayError(502)
-    return pcm_output(base64.b64decode(audio[0]["data"], validate=True))
+        raise RelayError(502, "audio")
+    return decode_audio(audio[0])
 
 
 def summary_text(day):
@@ -418,18 +494,42 @@ def spoken_summary(config, deadline):
     return openai_audio(provider_json(config, payload, deadline)["choices"][0]), header
 
 
-def answer(pcm, config):
+def answer(pcm, config, turns=None, *, greeting=False):
     deadline = time.monotonic() + config.timeout
     try:
+        if greeting:
+            if pcm is not None or turns is not None or config.empremta_token:
+                raise RelayError(400)
+            if config.provider == "gemini":
+                return gemini_speech(GREETING, config, deadline), None
+            payload = openai_payload(config, [
+                {"role":"system", "content":"Lee en español exactamente la frase del usuario, sin añadir nada."},
+                {"role":"user", "content": GREETING},
+            ])
+            return openai_audio(provider_json(config, payload, deadline)["choices"][0]), None
+        history = []
+        if turns is not None:
+            if pcm is None or config.empremta_token:
+                raise RelayError(403)
+            history = [item for pair in turns for item in pair]
         if pcm is None:
             return spoken_summary(config, deadline)
         ask = ask_gemini if config.provider == "gemini" else ask_openai
-        return ask(pcm, config, deadline), None
+        audio, pair = ask(pcm, config, deadline, history)
+        if audio == pcm:
+            raise RelayError(502, "echo")
+        if turns is not None and pair is not None:
+            turns.append(pair)
+        return audio, None
     except TimeoutError:
-        raise RelayError(504) from None
-    except (OSError, http.client.HTTPException, wave.Error, EOFError, ValueError, TypeError,
-            KeyError, IndexError, AttributeError, RecursionError, struct.error):
-        raise RelayError(502) from None
+        raise RelayError(504, "timeout") from None
+    except ssl.SSLCertVerificationError:
+        raise RelayError(502, "certificate") from None
+    except (OSError, http.client.HTTPException):
+        raise RelayError(502, "network") from None
+    except (wave.Error, EOFError, ValueError, TypeError, KeyError, IndexError, AttributeError,
+            RecursionError, struct.error):
+        raise RelayError(502, "provider") from None
 
 
 class Quota:

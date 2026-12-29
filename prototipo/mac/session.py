@@ -1,5 +1,7 @@
 """Use private pipes for the Mac app, or a loopback relay for the CLI."""
 import base64
+from collections import deque
+from dataclasses import replace
 import getpass
 import json
 import os
@@ -8,6 +10,8 @@ import secrets
 import subprocess
 import sys
 import threading
+import time
+import uuid
 import warnings
 
 HERE = Path(__file__).resolve().parent
@@ -54,16 +58,51 @@ def gui_config(stream):
     return voice_config(fields["key"].strip(), fields["provider"], fields.get("personal", "").strip(), {})
 
 
-def gui_request(line, config, quota):
+class Dialogue:
+    """Private, per-pipe context. Never share turns between wakes or processes."""
+    def __init__(self):
+        self.turns = deque(maxlen=3)
+        self.reset()
+
+    def reset(self):
+        self.identifier = None
+        self.expires = 0.0
+        self.turns.clear()
+
+    def select(self, identifier):
+        now = time.monotonic()
+        if self.identifier != identifier or now >= self.expires:
+            self.reset()
+        if not isinstance(identifier, str) or str(uuid.UUID(identifier)) != identifier.lower():
+            raise ValueError
+        self.identifier = identifier
+        # The Mac sends an explicit reset as soon as the conversation ends.
+        # This second guard prevents stale turns after a sleep/resume.
+        self.expires = now + 90
+
+
+def gui_request(line, config, quota, dialogue=None):
+    hands_free = False
+    greeting = False
     try:
         fields = json.loads(line.decode("utf-8"))
-        if not isinstance(fields, dict) or len(fields) != 1:
+        if not isinstance(fields, dict):
             return {"status": 400}
-        if fields.get("summary") is True:
+        if dialogue is not None:
+            if set(fields) == {"voice", "dialogue"}:
+                dialogue.select(fields["dialogue"])
+                hands_free = True
+            else:
+                dialogue.reset()
+        if set(fields) == {"reset"} and fields["reset"] is True:
+            return {"status": 200}
+        if set(fields) == {"greeting"} and fields["greeting"] is True:
+            greeting, pcm = True, None
+        elif set(fields) == {"summary"} and fields["summary"] is True:
             if not config.empremta_token:
                 return {"status": 403}
             pcm = None
-        elif isinstance(fields.get("voice"), str):
+        elif (hands_free or set(fields) == {"voice"}) and isinstance(fields.get("voice"), str):
             pcm = base64.b64decode(fields["voice"], validate=True)
             if len(pcm) > relay.MAX_INPUT:
                 return {"status": 413}
@@ -77,10 +116,21 @@ def gui_request(line, config, quota):
     if not quota.allow():
         return {"status": 429}
     try:
-        audio, day = relay.answer(pcm, config)
+        if hands_free or greeting:
+            # The user opts in separately to a manual Empremta request. No
+            # personal token, search tool or personal history in automatic mode.
+            clean = replace(config, empremta_token="")
+            audio, day = relay.answer(pcm, clean, dialogue.turns if hands_free else None,
+                                      greeting=greeting)
+        else:
+            audio, day = relay.answer(pcm, config)
         return {"status": 200, "audio": base64.b64encode(audio).decode("ascii"), "day": day}
     except relay.RelayError as exc:
-        return {"status": exc.status}
+        result = {"status": exc.status}
+        if exc.code in ("auth", "model", "billing", "quota", "request", "certificate", "network",
+                        "timeout", "provider", "audio", "echo"):
+            result["error"] = exc.code
+        return result
     except Exception:
         # Never pass exception details, upstream data or credentials to the UI.
         return {"status": 500}
@@ -98,18 +148,20 @@ def gui_session():
         print(json.dumps({"error": error}), flush=True)
         return 1
     quota = relay.Quota(config.rpm)
+    dialogue = Dialogue()
     print(json.dumps({"ready": True}), flush=True)
     # Foundation can escape each slash in a base64 string. Bound even invalid
     # frames and discard any excess up to the next message boundary.
-    limit = 8 * ((relay.MAX_INPUT + 2) // 3) + 64
+    limit = 8 * ((relay.MAX_INPUT + 2) // 3) + 128
     while line := stream.readline(limit):
         if not line.endswith(b"\n"):
             while line and not line.endswith(b"\n"):
                 line = stream.readline(limit)
             result = {"status": 413}
         else:
-            result = gui_request(line, config, quota)
+            result = gui_request(line, config, quota, dialogue)
         print(json.dumps(result), flush=True)
+        del line, result
     return 0
 
 
@@ -126,7 +178,7 @@ def session(key, provider="openai", personal_token=None):
         try:
             personal = " · Empremta de solo lectura" if personal_token else ""
             print(f"Sesión con {PROVIDERS[provider]}{personal}. Cierra la app para finalizar.", flush=True)
-            return subprocess.call([str(HERE / "build/1.4.1/Codol.app/Contents/MacOS/Codol")],
+            return subprocess.call([str(HERE / "build/1.5.0/Codol.app/Contents/MacOS/Codol")],
                                    cwd=HERE, env=env)
         finally:
             server.shutdown()
