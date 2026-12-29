@@ -272,6 +272,20 @@ def provider_json(config, payload, deadline):
         conn.close()
 
 
+def openai_payload(config, messages):
+    return {
+        "model": config.model, "modalities": ["text", "audio"],
+        "audio": {"format": "wav", "voice": "alloy"},
+        "store": False, "max_completion_tokens": config.max_tokens, "messages": messages,
+    }
+
+
+def openai_audio(choice):
+    if choice["finish_reason"] != "stop" or choice["message"].get("tool_calls"):
+        raise RelayError(502)
+    return pcm_output(base64.b64decode(choice["message"]["audio"]["data"], validate=True))
+
+
 def ask_openai(pcm, config, deadline):
     messages = [
         {"role": "system", "content": instructions(config)},
@@ -280,11 +294,7 @@ def ask_openai(pcm, config, deadline):
             "input_audio": {"format": "wav", "data": base64.b64encode(wav_input(pcm)).decode("ascii")},
         }]},
     ]
-    payload = {
-        "model": config.model, "modalities": ["text", "audio"],
-        "audio": {"format": "wav", "voice": "alloy"},
-        "store": False, "max_completion_tokens": config.max_tokens, "messages": messages,
-    }
+    payload = openai_payload(config, messages)
     if config.empremta_token:
         payload["tools"] = [{"type": "function", "function": SEARCH}]
         payload["parallel_tool_calls"] = False
@@ -300,9 +310,7 @@ def ask_openai(pcm, config, deadline):
                          {"role": "tool", "tool_call_id": call["id"], "content": result}])
         payload["tool_choice"] = "none"
         choice = provider_json(config, payload, deadline)["choices"][0]
-    if choice["finish_reason"] != "stop" or choice["message"].get("tool_calls"):
-        raise RelayError(502)
-    return pcm_output(base64.b64decode(choice["message"]["audio"]["data"], validate=True))
+    return openai_audio(choice)
 
 
 def gemini_steps(config, payload, deadline):
@@ -346,6 +354,10 @@ def ask_gemini(pcm, config, deadline):
                         "result": [{"type": "text", "text": result}]})
         steps = gemini_steps(config, payload, deadline)
     text = " ".join(p["text"] for p in gemini_parts(steps, "text")).strip()
+    return gemini_speech(text, config, deadline)
+
+
+def gemini_speech(text, config, deadline):
     if not text or len(text) > 400:
         raise RelayError(502)
     # Synthesis gets just the short answer, without the recording or tool history.
@@ -359,11 +371,60 @@ def ask_gemini(pcm, config, deadline):
     return pcm_output(base64.b64decode(audio[0]["data"], validate=True))
 
 
+def summary_text(day):
+    # A busy day may exceed Empremta's single-page limit. Never report
+    # global totals, a free calendar or an unread count in that case.
+    prefix = "Resumen parcial de hoy." if day["incomplete"] else "Hoy en Empremta."
+    events, emails = day["events"], day["emails"]
+    if not events and not emails:
+        return prefix + " No veo próximas citas ni correos de hoy entre los datos sincronizados."
+    if events:
+        count = "una cita" if events == 1 else f"{events} citas"
+        meeting = f"Veo {count} por delante. " + ("Una" if day["incomplete"] else "La próxima")
+        meeting += f" a las {day['first']}."
+    else:
+        meeting = "No veo más citas sincronizadas."
+    if emails:
+        count = "un correo" if emails == 1 else f"{emails} correos"
+        mail = f"Veo {count} de hoy. " + ("Uno" if day["incomplete"] else "El último")
+        mail += f" a las {day['last']}."
+    else:
+        mail = "No veo correos sincronizados de hoy."
+    return f"{prefix} {meeting} {mail}"
+
+
+def spoken_summary(config, deadline):
+    if not config.empremta_token:
+        raise RelayError(403)
+    now = dt.datetime.now(ZoneInfo("Europe/Madrid"))
+    start = time.monotonic()
+    if deadline <= start:
+        raise TimeoutError
+    # One MCP call and one synthesis request. No audio, planner or tool loop.
+    limit = start + min(6.0, (deadline - start) * .45)
+    try:
+        day = empremta.today(config.empremta_url, config.empremta_token, now=now, deadline=limit)
+    except empremta.Unavailable:
+        raise RelayError(504 if time.monotonic() >= limit else 502) from None
+    text = summary_text(day)
+    first = day["first"].replace(":", "") if day["first"] else "----"
+    header = f'{day["events"]:02d},{day["emails"]:02d},{first},{int(day["incomplete"])}'
+    if config.provider == "gemini":
+        return gemini_speech(text, config, deadline), header
+    payload = openai_payload(config, [
+        {"role": "system", "content": "Lee el texto en español exactamente como está. No añadas nada."},
+        {"role": "user", "content": text},
+    ])
+    return openai_audio(provider_json(config, payload, deadline)["choices"][0]), header
+
+
 def answer(pcm, config):
     deadline = time.monotonic() + config.timeout
     try:
+        if pcm is None:
+            return spoken_summary(config, deadline)
         ask = ask_gemini if config.provider == "gemini" else ask_openai
-        return ask(pcm, config, deadline)
+        return ask(pcm, config, deadline), None
     except TimeoutError:
         raise RelayError(504) from None
     except (OSError, http.client.HTTPException, wave.Error, EOFError, ValueError, TypeError,
@@ -395,7 +456,7 @@ class VoiceHandler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass  # No request lines, auth headers, transcripts or payloads in logs.
 
-    def reply(self, status, pcm=b""):
+    def reply(self, status, pcm=b"", day=None):
         self.close_connection = True
         self.send_response_only(status)
         self.send_header("Content-Length", str(len(pcm)))
@@ -403,6 +464,8 @@ class VoiceHandler(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         if status == 200:
             self.send_header("Content-Type", MIME)
+            if day is not None:
+                self.send_header("X-Codol-Day", day)
         if status == 401:
             self.send_header("WWW-Authenticate", "Bearer")
         if status == 405:
@@ -426,14 +489,15 @@ class VoiceHandler(BaseHTTPRequestHandler):
 
     def process(self):
         config = self.server.config
-        if self.path != "/voice":
+        summary = self.path == "/summary"
+        if not summary and self.path != "/voice":
             raise RelayError(404)
         auth = self.one("Authorization")
         if not auth.isascii() or not hmac.compare_digest(auth, "Bearer " + config.token):
             raise RelayError(401)
         if any(h in self.headers for h in ("Transfer-Encoding", "Content-Encoding", "Expect")):
             raise RelayError(400)
-        if self.one("Content-Type").strip().lower() != MIME:
+        if (not summary or "Content-Type" in self.headers) and self.one("Content-Type").strip().lower() != MIME:
             raise RelayError(415)
         length = self.one("Content-Length")
         if not length:
@@ -443,11 +507,18 @@ class VoiceHandler(BaseHTTPRequestHandler):
         n = int(length)
         if n > MAX_INPUT:
             raise RelayError(413)
-        if n < MIN_INPUT or n % 2:
-            raise RelayError(400)
-        pcm = self.rfile.read(n)
-        if len(pcm) != n or (pcm.startswith(b"RIFF") and pcm[8:12] == b"WAVE"):
-            raise RelayError(400)
+        if summary:
+            if n:
+                raise RelayError(400)
+            if not config.empremta_token:
+                raise RelayError(403)
+            pcm = None
+        else:
+            if n < MIN_INPUT or n % 2:
+                raise RelayError(400)
+            pcm = self.rfile.read(n)
+            if len(pcm) != n or (pcm.startswith(b"RIFF") and pcm[8:12] == b"WAVE"):
+                raise RelayError(400)
         if not self.server.quota.allow():
             raise RelayError(429)
         return answer(pcm, config)
@@ -462,7 +533,7 @@ class VoiceHandler(BaseHTTPRequestHandler):
         except Exception:
             self.reply(500)
         else:
-            self.reply(200, result)
+            self.reply(200, *result)
 
 
 class VoiceServer(ThreadingHTTPServer):
@@ -503,7 +574,8 @@ def main():
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
     with VoiceServer(config) as server:
-        print(f"Còdol escuchando en 127.0.0.1:{config.port}/voice", flush=True)
+        print(f"Còdol en 127.0.0.1:{config.port} · /voice" + (" · /summary" if config.empremta_token else ""),
+              flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

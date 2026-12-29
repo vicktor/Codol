@@ -12,7 +12,7 @@ Desde este directorio, ejecutar el siguiente comando.
 python3 -B -m unittest -v
 ```
 
-Las 29 pruebas en [test_server.py](test_server.py), [test_voice.py](test_voice.py) y [test_empremta.py](test_empremta.py) usan voces y registros sintéticos, bloquean conexiones y DNS y simulan las respuestas HTTPS. Cubren el recorrido por los dos proveedores, la separación de credenciales, los límites del audio y el acceso de solo lectura. Quedan por validar el servicio desplegado, las cuentas reales, la latencia y la reproducción en placa.
+Las pruebas en [test_server.py](test_server.py), [test_voice.py](test_voice.py), [test_summary.py](test_summary.py) y [test_empremta.py](test_empremta.py) usan voces y registros sintéticos, bloquean conexiones y DNS y simulan las respuestas HTTPS. Cubren el recorrido por los dos proveedores, la separación de credenciales, los límites del audio, el resumen del día y el acceso de solo lectura. Con `cc` instalado también prueban el lector de la cabecera de resumen del firmware. Quedan por validar el servicio desplegado, las cuentas reales, la latencia y la reproducción en placa.
 
 ## Arranque local
 
@@ -68,6 +68,14 @@ El modelo puede pedir una búsqueda. El servidor valida los argumentos y solo ad
 
 **Uso privado.** Cada proceso del servidor corresponde a una sola cuenta. Un dispositivo con el token del puente puede pedir los datos de esa cuenta. Còdol no verifica la identidad de quien habla. En la placa, una activación accidental puede iniciar una pregunta. El Mac pide confirmación antes de cada envío. Los extractos se tratan como datos y nunca habilitan una segunda búsqueda o cambios en la cuenta. Aun filtrados, pueden contener datos sensibles. Nunca introduzcas el token personal en la placa ni en el panel. Para retirar el acceso de un dispositivo, cambia el token del puente y reinicia el servidor. No compartas la misma instancia entre clientes.
 
+### Resumen del día con doble pulsación en BOOT
+
+Para oír el resumen, habilita Empremta en el servidor y deja pasar la ruta `/summary` en el proxy. Còdol mantiene el mismo token de dispositivo y sustituye el final `/voice` de la URL por `/summary`. Esta acción no envía grabaciones ni requiere la frase de activación. La respuesta se oye en voz alta. Usa el botón en un lugar privado.
+
+El servidor hace una sola consulta de lectura `review_period` para el día de Madrid. Cuenta las citas que empiezan en el minuto actual o después y los correos de hoy recibidos hasta ese minuto. Indica la hora de la siguiente cita y la del correo más reciente que aparecen en la consulta. El recuento incluye mensajes leídos. No solicita los cuerpos de los mensajes ni envía nombres, asuntos o direcciones al proveedor. Genera localmente una frase breve en español y solicita una sola síntesis al proveedor elegido. No hay consultas periódicas.
+
+El resultado refleja lo sincronizado en Empremta. Si no caben todos los elementos en una página, la locución avisa de que el resumen es parcial y las horas solo describen lo visible en esa página. Ante un fallo de lectura del servicio se devuelve un error. No se anuncia una agenda libre.
+
 ## Enlace TLS con el ESP32-S3
 
 El módulo [http.server](https://docs.python.org/3/library/http.server.html) sirve para este prototipo local. No exponerlo directamente a Internet. Para probar dentro de una red de confianza, usar un nombre de servidor que el dispositivo resuelva y un certificado cuya cadena valide su almacén de confianza. Mantener la comprobación de nombre, fecha y autoridad en el microcontrolador. El dispositivo necesita sincronizar la hora antes de llamar.
@@ -78,7 +86,7 @@ Ejemplo orientativo para un administrador que ya dispone de [Caddy con HTTPS](ht
 voz.example.org {
     @voice {
         method POST
-        path /voice
+        path /voice /summary
     }
     handle @voice {
         request_body {
@@ -97,18 +105,21 @@ voz.example.org {
 }
 ```
 
-El proxy debe preservar `Authorization`, el cuerpo binario, el tipo MIME y una longitud explícita en ambos sentidos. Evitar redirecciones, compresión, transferencia por fragmentos, reintentos de POST y almacenamiento temporal en disco. En el firmware configurar `CODOL_RELAY_URL` con la URL completa, por ejemplo `https://voz.example.org/voice`, y el token propio del dispositivo. Nunca usar `localhost` como destino del ESP32. La compilación de red es opcional y debe respetar los controles eléctricos de la placa.
+El proxy debe preservar `Authorization`, el cuerpo binario, el tipo MIME, una longitud explícita en ambos sentidos y la cabecera de respuesta `X-Codol-Day`. Si usas un prefijo de ruta, retíralo en el proxy para ambas rutas. Evitar redirecciones, compresión, transferencia por fragmentos, reintentos de POST y almacenamiento temporal en disco. En el firmware configurar `CODOL_RELAY_URL` con la URL completa, por ejemplo `https://voz.example.org/voice`, y el token propio del dispositivo. Nunca usar `localhost` como destino del ESP32. La compilación de red es opcional y debe respetar los controles eléctricos de la placa.
 
 ## Contrato de la petición
 
 | Campo | Requisito |
 |---|---|
-| Método y ruta | `POST /voice`, sin parámetros |
+| Método y ruta | `POST /voice` o `POST /summary`, sin parámetros y con la misma cuota |
 | Autenticación | `Authorization: Bearer <CODOL_TOKEN>` |
-| Contenido | `Content-Type: application/octet-stream` y una cabecera `Content-Length` explícita |
-| Entrada | PCM con signo de 16 bits little-endian, mono a 16 kHz, sin cabecera WAV. Entre 8000 y 256000 bytes pares, 0,25–8 s |
+| Contenido | `Content-Type: application/octet-stream` (opcional al pedir el resumen) y una cabecera `Content-Length` explícita |
+| Entrada de voz | PCM con signo de 16 bits little-endian, mono a 16 kHz, sin cabecera WAV. Entre 8000 y 256000 bytes pares, 0,25–8 s |
+| Entrada del resumen | Cuerpo vacío y `Content-Length: 0` |
 | Salida correcta | HTTP 200 con el mismo formato y MIME, longitud par explícita y hasta 640000 bytes, 20 s |
-| Fallos | Cuerpo vacío. 400 por formato, 401 por token, 404 por ruta, 405 por método, 408 por espera de lectura, 411 por falta de longitud, 413 por exceso, 415 por MIME, 417 por `Expect`, 429 por cuota, 502 por respuesta externa inválida, 503 por saturación y 504 por espera del proveedor |
+| Fallos | Cuerpo vacío. 400 por formato, 401 por token, 403 por modo personal desactivado al pedir resumen, 404 por ruta, 405 por método, 408 por espera de lectura, 411 por falta de longitud, 413 por exceso, 415 por MIME, 417 por `Expect`, 429 por cuota, 502 por respuesta externa inválida, 503 por saturación y 504 por espera del proveedor |
+
+Solo el resumen correcto devuelve `X-Codol-Day`. Por ejemplo, `02,05,1430,0` indica dos citas pendientes, cinco correos, primera cita a las 14:30 y lista completa. Cada recuento va de `00` a `20`. Sin citas, la hora es `----`. El último campo es `1` si la lista es parcial. El dispositivo puede reproducir el audio aunque falte la cabecera o no sea válida. Evita registrar esta cabecera en el proxy.
 
 [server.py](server.py) pide respuestas de hasta 25 palabras en el idioma de la consulta. Convierte el WAV PCM de 16 bits a 16 kHz mediante un filtro de paso bajo y remuestreo polifásico. Si hay dos canales, promedia ambos. Una respuesta truncada, sin audio o de más de 20 segundos produce error.
 

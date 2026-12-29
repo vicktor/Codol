@@ -225,18 +225,9 @@ def _search(call, source, words, start, end):
     return {"source": source, "items": matches, "incomplete": incomplete}
 
 
-def lookup(url, token, *, source, query="", start, end, deadline):
-    """Search synchronized items by keywords. The caller supplies a monotonic deadline."""
+def _session(url, token, deadline, read):
+    """Run a bounded read with no credentials or HTTP handles escaping the session."""
     validate(url, token)
-    if not isinstance(source, str) or source not in _KINDS:
-        raise ValueError("Origen de consulta no válido")
-    if not isinstance(query, str) or len(query) > 80 or any(not c.isprintable() for c in query):
-        raise ValueError("Usa como máximo 80 caracteres de consulta sin controles")
-    words = _words(query)
-    if query.strip() and not words:
-        raise ValueError("La consulta debe contener palabras")
-    if not 0 <= (_day(end) - _day(start)).days < 7:
-        raise ValueError("El intervalo debe tener de uno a siete días")
     if not math.isfinite(deadline):
         raise ValueError("Plazo no válido")
     deadline = min(deadline, time.monotonic() + 10)
@@ -250,7 +241,7 @@ def lookup(url, token, *, source, query="", start, end, deadline):
     try:
         conn = http.client.HTTPSConnection(_HOST, timeout=_remaining(deadline), context=ssl.create_default_context())
         try:
-            data = _search(call, source, words, start, end)
+            data = read(call)
             _remaining(deadline)
             return data
         finally:
@@ -258,3 +249,48 @@ def lookup(url, token, *, source, query="", start, end, deadline):
     except (OSError, http.client.HTTPException, EOFError, ValueError, TypeError, KeyError,
             IndexError, AttributeError, RecursionError, OverflowError):
         raise Unavailable() from None
+
+
+def lookup(url, token, *, source, query="", start, end, deadline):
+    """Search synchronized items by keywords. The caller supplies a monotonic deadline."""
+    if not isinstance(source, str) or source not in _KINDS:
+        raise ValueError("Origen de consulta no válido")
+    if not isinstance(query, str) or len(query) > 80 or any(not c.isprintable() for c in query):
+        raise ValueError("Usa como máximo 80 caracteres de consulta sin controles")
+    words = _words(query)
+    if query.strip() and not words:
+        raise ValueError("La consulta debe contener palabras")
+    if not 0 <= (_day(end) - _day(start)).days < 7:
+        raise ValueError("El intervalo debe tener de uno a siete días")
+    return _session(url, token, deadline, lambda call: _search(call, source, words, start, end))
+
+
+def today(url, token, *, now, deadline):
+    """One review of today's synchronized headers. Never fetch message bodies.
+
+    Only numbers and validated local times reach synthesis. No free-form fields,
+    addresses, subjects or instructions from a third party cross that boundary.
+    """
+    day = now.date().isoformat()
+    current = now.strftime("%H:%M")
+
+    def read(call):
+        page = call("review_period", {"from": day, "to": day})
+        rows = page["items"]
+        _require(isinstance(rows, list) and len(rows) <= 20)
+        partial = bool(page.get("truncated") or page.get("omitted", {}).get("items"))
+        upcoming, received = {}, {}
+        for item in rows:
+            if _belongs(item, "event", day, day):
+                stamp = _minute(item["date"])[11:]
+                if stamp >= current:
+                    upcoming[item["itemId"]] = stamp
+            elif _belongs(item, "email", day, day):
+                stamp = _minute(item["date"])[11:]
+                if stamp <= current:
+                    received[item["itemId"]] = stamp
+        return {"incomplete": partial, "events": len(upcoming), "emails": len(received),
+                "first": min(upcoming.values(), default=None),
+                "last": max(received.values(), default=None)}
+
+    return _session(url, token, deadline, read)
