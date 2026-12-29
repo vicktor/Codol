@@ -11,7 +11,7 @@ typedef struct {
     enum codol_mood mood;
     unsigned level, count, voiced_count;
     int64_t previous, window, render, submit, peak, voiced_time;
-    int64_t started, deadline, hold_until;
+    int64_t origin, started, deadline, hold_until;
     bool fast;
 } frame_stats_t;
 
@@ -24,23 +24,25 @@ static inline bool frame_continues(const frame_stats_t *s, enum codol_mood mood,
 }
 
 /* En cuadros consecutivos se puede usar directamente el búfer del LCD. */
-static inline bool frame_render(frame_stats_t *s, uint16_t *pixels, enum codol_mood mood,
-                                int64_t start, unsigned energy, int takes) {
+static inline enum face_damage frame_render(frame_stats_t *s, uint16_t *pixels,
+                                enum codol_mood mood, int64_t start, unsigned energy, int takes) {
     if(energy>100) energy=100;
     bool same=frame_continues(s,mood,start);
-    if(!same) *s=(frame_stats_t){.mood=mood,.level=energy,.hold_until=start+240000};
+    unsigned prev_level=s->level;
+    if(!same) *s=(frame_stats_t){.mood=mood,.level=energy,.origin=start,.hold_until=start+240000};
     else if(start-s->started<45000) {
         /* Ataque y caída cercanos a los del Mac a 30 fps. */
         if(energy>s->level) s->level=(2*energy+s->level+2)/3;
         else s->level=(energy+3*s->level)/4;
     } else if(energy>s->level) s->level=(7*energy+s->level+7)/8;
     else s->level=(3*energy+4*s->level)/7;
+    uint32_t prev_ms=same?(uint32_t)((s->started-s->origin)/1000):0;
     s->started=start;
-    uint32_t ms=(uint32_t)(start/1000);
-    bool partial=same && frame_voice(mood);
-    if(partial) face_draw_halo(pixels,mood,ms,s->level);
-    else face_draw(pixels,mood,ms,s->level,takes);
-    return partial;
+    uint32_t ms=(uint32_t)((start-s->origin)/1000);
+    if(same && frame_voice(mood))
+        return face_update_voice(pixels,mood,ms,s->level,prev_ms,prev_level);
+    face_draw(pixels,mood,ms,s->level,takes);
+    return FACE_FULL;
 }
 
 /* El primer cuadro fija el origen. Las pausas entre entregas cuentan

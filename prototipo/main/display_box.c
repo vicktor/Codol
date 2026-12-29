@@ -127,12 +127,12 @@ esp_err_t box_init(void) {
     TRY(ledc_channel_config(&light));
     return start_panel();
 }
-esp_err_t box_draw(const uint16_t *src,bool resting,bool halo_only) {
+esp_err_t box_draw(const uint16_t *src,bool resting,enum face_damage damage) {
     static int light=-1;
-    halo_only=halo_only && !resting && light>=0;
-    unsigned count=halo_only?HALO_WINDOWS:FULL_WINDOWS;
+    if(resting || light<0) damage=FACE_FULL;
+    unsigned count=panel_window_count(damage);
     for(unsigned i=0;i<count;++i) {
-        panel_window_t r=panel_window(i,halo_only);
+        panel_window_t r=panel_window(i,damage);
         panel_pack(dma,src,r);
         unsigned right=r.x+r.w-1,bottom=r.y+r.h-1;
         uint8_t cols[]={r.x>>8,r.x&255,right>>8,right&255};

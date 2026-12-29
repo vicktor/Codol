@@ -10,7 +10,7 @@ Esta variante de desarrollo está pensada para ensayar el tacto, las expresiones
 
 | Prueba | Qué se comparte con la A2 |
 |---|---|
-| Animación | Mismo motor en C con siete expresiones. La BOX adapta 480 × 480 a 360 × 360 y añade el modo de voz. |
+| Animación | [Pelusa v2](../firmware/README.md#pelusa-v2) con siete estados de conversación y 21 gestos disponibles. La BOX adapta 480 × 480 a 360 × 360 y añade el modo de voz. |
 | Audio | Mismo PCM mono de 16 kHz, detector de voz y comparación de tres tomas. La BOX usa ES7210 y ES8311, con MIC1 y reproducción por turnos. |
 | Diálogo | Misma petición HTTPS y [servidor opcional](../relay/README.md). Cada consulta es independiente. |
 | Hardware | El panel, el amplificador, la geometría, los micrófonos y la alimentación son diferentes. El consumo, la acústica, la seguridad de carga y el encaje de la A2 se comprueban en la A2. |
@@ -32,11 +32,13 @@ idf.py set-target esp32s3
 idf.py build
 ```
 
+La [tabla de particiones](../firmware/partitions.csv) compartida amplía `factory` a 6 MiB para Pelusa v2. Con un `sdkconfig` anterior selecciona **Partition Table → Custom partition table CSV**, ruta `../firmware/partitions.csv`. Comprueba con `idf.py partition-table` que `factory` empieza en `0x10000` y mide `0x600000`. Usa `flash` para actualizar también la tabla.
+
 Para voz por red, configurar **Codol BOX Rev2.0** en `idf.py menuconfig`. Introducir wifi, URL HTTPS terminada en /voice y token propio del dispositivo. Guardar y volver a compilar. Nunca publicar sdkconfig, binarios personalizados ni credenciales. La clave del proveedor solo se usa en el servidor.
 
 Una vez confirmada la revisión y guardada una copia recuperable del firmware de fábrica, conectar únicamente la placa de prueba y ejecutar `idf.py -p "$PUERTO" flash monitor` con PUERTO definido para la BOX. La programación reemplaza la aplicación instalada. Revisar por USB el [identificador del panel](PANEL.md) y la detección de los dos códecs antes de evaluar el sonido.
 
-Para [medir la fluidez del halo](../firmware/README.md#medir-la-fluidez-en-el-esp32-s3), busca `halo` en la consola durante una frase de más de dos segundos. La BOX apunta a 30 fps en la escucha y la respuesta con voz, y 10 fps en las pausas. El tiempo de entrega incluye la conversión a 360 × 360 y el envío al panel. En cuadros consecutivos del halo, [22 ventanas](main/panel.h) cubren el borde y el aviso de modo. Se envían 126.336 bytes de píxeles frente a los 259.200 del cuadro completo. El primer cuadro de cada estado se envía entero. En los dos paneles admitidos hay que verificar que no quedan restos al bajar el volumen, volver al saludo o apagar el equipo.
+Para [medir la fluidez del halo](../firmware/README.md#medir-la-fluidez-en-el-esp32-s3), busca `halo` en la consola durante una frase de más de dos segundos. La BOX apunta a 30 fps en la escucha y la respuesta con voz, y 10 fps en las pausas. El tiempo de entrega incluye la conversión a 360 × 360 y el envío al panel. En cuadros consecutivos del halo, [22 ventanas](main/panel.h) cubren el borde y el aviso de modo. Se envían 126.336 bytes de píxeles frente a los 259.200 del cuadro completo. Cuando cambia la boca se suma una ventana de 24 × 22 y se envían 127.392 bytes en total. Una nueva postura añade cinco franjas y se envían 165.504 bytes en total. Se mantiene el mismo búfer de transferencia. El primer cuadro de cada estado se envía entero. En los dos paneles admitidos hay que verificar que no quedan restos al bajar el volumen, volver al saludo o apagar el equipo.
 
 ## Criterios para enseñar el prototipo
 

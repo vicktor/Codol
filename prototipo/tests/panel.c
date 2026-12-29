@@ -2,18 +2,19 @@
 #include <stdio.h>
 #include <string.h>
 #include "panel.h"
+#include "frame_stats.h"
 #include "caption.h"
 
 static uint16_t src[480*480], pixels[SIDE*SIDE];
 static bool touched[SIDE*SIDE];
 
 /* Model the panel RAM, including pixels retained between partial updates. */
-static unsigned transfer(bool halo_only) {
+static unsigned transfer(enum face_damage damage) {
     uint16_t dma[SIDE*LINES];
-    unsigned count=halo_only?HALO_WINDOWS:FULL_WINDOWS, sent=0;
+    unsigned count=panel_window_count(damage), sent=0;
     memset(touched,0,sizeof touched);
     for(unsigned i=0;i<count;++i) {
-        panel_window_t r=panel_window(i,halo_only);
+        panel_window_t r=panel_window(i,damage);
         assert(r.w && r.h && r.x+r.w<=SIDE && r.y+r.h<=SIDE);
         assert(!(r.x%6) && !(r.w%6) && !(r.y%2) && !(r.h%2));
         assert(r.w*r.h<=SIDE*LINES);
@@ -29,18 +30,56 @@ static unsigned transfer(bool halo_only) {
     return sent;
 }
 
-static void check_frame(bool halo_only) {
+static bool inside(int x,int y,int x0,int y0,int w,int h) {
+    return x>=x0 && x<x0+w && y>=y0 && y<y0+h;
+}
+
+static void check_frame(enum face_damage damage) {
     for(int y=0;y<SIDE;++y) for(int x=0;x<SIDE;++x) {
         int col=(int)((x+0.5)*480/SIDE),row=(int)((y+0.5)*480/SIDE);
         int r2=(col-240)*(col-240)+(row-240)*(row-240);
         int i=y*SIDE+x;
         uint16_t c=src[row*480+col];
-        if(!halo_only || (r2>CODOL_FACE_CONTENT_RADIUS*CODOL_FACE_CONTENT_RADIUS && r2<=240*240)
-           || (row>=407 && row<428 && col>=160 && col<=320))
-            assert(touched[i]);
+        bool halo=r2>CODOL_FACE_CONTENT_RADIUS*CODOL_FACE_CONTENT_RADIUS && r2<=240*240;
+        bool label=inside(col,row,160,407,161,21);
+        bool body=inside(col,row,PELUSA_X,PELUSA_Y,PELUSA_SIZE,PELUSA_SIZE);
+        bool mouth=inside(col,row,PELUSA_MOUTH_X,PELUSA_MOUTH_Y,PELUSA_MOUTH_W,PELUSA_MOUTH_H);
+        if(damage==FACE_FULL || halo || label ||
+           (damage==FACE_BODY && body) || (damage==FACE_MOUTH && mouth)) assert(touched[i]);
+        if(damage==FACE_HALO && body) assert(!touched[i]);
         assert(pixels[i]==(uint16_t)((c>>8)|(c<<8)));
     }
-    if(halo_only) assert(!touched[SIDE*SIDE/2+SIDE/2]);
+}
+
+/* Exercise the same state transitions as the display task. A fresh complete
+ * render serves as the reference for each incremental frame, including text. */
+static void voice_frames(bool online) {
+    static uint16_t full[480*480];
+    frame_stats_t stats={0};
+    unsigned hits[FACE_BODY+1]={0};
+    int64_t start=1000000;
+    for(int mode=0;mode<2;mode++) {
+        enum codol_mood mood=mode?SPEAKING:LISTENING;
+        for(int i=0;i<64;i++,start+=33333) {
+            unsigned energy=(i%16<5)?0:(i%16<11?100:24);
+            enum face_damage damage=frame_render(&stats,src,mood,start,energy,2);
+            assert((i==0)==(damage==FACE_FULL));
+            hits[damage]++;
+            caption(src,mood,online);
+            face_draw(full,mood,(uint32_t)((start-stats.origin)/1000),stats.level,2);
+            caption(full,mood,online);
+            assert(!memcmp(full,src,sizeof full));
+            transfer(damage);
+            check_frame(damage);
+            frame_sample(&stats,start,start+2000,start+11000);
+        }
+    }
+    assert(hits[FACE_FULL]==2 && hits[FACE_HALO] && hits[FACE_BODY] && hits[FACE_MOUTH]);
+    for(unsigned i=0;i<PELUSA_MOUTHS;i++) {
+        face_draw_mouth(src,i);
+        transfer(FACE_MOUTH);
+        check_frame(FACE_MOUTH);
+    }
 }
 
 static void registers(uint8_t id,unsigned expected) {
@@ -66,30 +105,30 @@ int main(void) {
     registers(2,184);
     assert(SIDE%LINES==0);
     for(int i=0;i<480*480;++i) src[i]=(uint16_t)i;
-    assert(transfer(false)==SIDE*SIDE);
-    check_frame(false);
-    unsigned partial=transfer(true);
-    assert(partial==63168 && HALO_WINDOWS<FULL_WINDOWS);
-    check_frame(true);
+    assert(transfer(FACE_FULL)==SIDE*SIDE);
+    check_frame(FACE_FULL);
+    unsigned halo=transfer(FACE_HALO);
+    assert(halo==63168);
+    check_frame(FACE_HALO);
+    unsigned mouth=transfer(FACE_MOUTH);
+    assert(mouth==halo+24*22);
+    check_frame(FACE_MOUTH);
+    unsigned body=transfer(FACE_BODY);
+    assert(body==halo+144*136 && panel_window_count(FACE_BODY)<FULL_WINDOWS);
+    check_frame(FACE_BODY);
     for(int s=0;s<MOODS;++s) for(int net=0;net<=1;++net) {
         face_draw(src,s,500,40,2);
         caption(src,s,net);
-        assert(transfer(false)==SIDE*SIDE);
-        check_frame(false);
+        assert(transfer(FACE_FULL)==SIDE*SIDE);
+        check_frame(FACE_FULL);
         int letters=0;
         for(int i=0;i<SIDE*SIDE;i++) if(pixels[i]==0xfcce) ++letters;
         assert(letters>40);
-        if(s==LISTENING || s==SPEAKING) {
-            for(unsigned i=0;i<8;i++) {
-                face_draw_halo(src,s,900+i*151,i%2?0:100);
-                caption(src,s,net);
-                assert(transfer(true)==partial);
-                check_frame(true);
-            }
-        }
     }
-    printf("BOX. Halo de %u píxeles en %d ventanas frente a %d píxeles en %d ventanas.\n",
-           partial,HALO_WINDOWS,SIDE*SIDE,FULL_WINDOWS);
-    puts("Dos paneles, 129600 píxeles, siete expresiones y ambos modos de voz verificados.");
+    voice_frames(false);
+    voice_frames(true);
+    printf("BOX. Halo %u, con boca %u, con cuerpo %u, cuadro completo %d píxeles.\n",
+           halo,mouth,body,SIDE*SIDE);
+    puts("Dos paneles, siete expresiones, nueve bocas y ambos modos de voz verificados.");
     return 0;
 }

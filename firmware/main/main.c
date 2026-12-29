@@ -54,7 +54,7 @@ static bool save_voice(void) {
 }
 #if CONFIG_CODOL_PANEL_EXPERIMENTAL
 /* El primer cuadro de un estado se prepara fuera del barrido. En los
- * siguientes se actualiza sólo la corona del propio búfer RGB. */
+ * siguientes se actualiza el halo y, si cambia, la pose o la boca. */
 static esp_err_t draw_frame(enum codol_mood state,int takes,unsigned energy,bool activity) {
     int64_t start=esp_timer_get_time();
     bool direct=frame_voice(state) && frame_continues(&stats,state,start);

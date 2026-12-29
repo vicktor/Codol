@@ -1,6 +1,6 @@
 # Còdol en el Mac
 
-Prueba la cara, graba una frase y entrena la activación sin una placa. La app empieza con el micrófono apagado. Funciona en local sin cuenta ni conexión.
+Conoce a Pelusa v2, la mascota de Còdol. Graba una frase y entrena la activación sin una placa. La app empieza con el micrófono apagado. Funciona en local sin cuenta ni conexión.
 
 ## Abrir
 
@@ -10,11 +10,11 @@ Si recibiste **Codol.app**, ábrela con doble clic. Si tienes el código fuente,
 ./prototipo/mac/Abrir.command
 ```
 
-Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de comandos de Xcode con Swift. Si faltan, se instalan con `xcode-select --install`. El script compila para la arquitectura del Mac y deja una app con firma local en `prototipo/mac/build/1.2.4/Codol.app`. No requiere paquetes adicionales. Una copia compilada en Apple Silicon necesita un Mac compatible. La firma local carece de notarización de Apple.
+Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de comandos de Xcode con Swift. Si faltan, se instalan con `xcode-select --install`. El script compila para la arquitectura del Mac y deja una app con firma local en `prototipo/mac/build/1.2.5/Codol.app`. No requiere paquetes adicionales. Una copia compilada en Apple Silicon necesita un Mac compatible. La firma local carece de notarización de Apple.
 
-## Probar «Hola, Còdol» en la versión 1.2.4
+## Probar «Hola, Còdol» en la versión 1.2.5
 
-1. Comprueba que la esquina inferior indica **SIMULADOR MAC 1.2.4**. El perfil se conserva en memoria durante una sesión. El nuevo motor necesita tres tomas nuevas.
+1. Comprueba que la esquina inferior indica **SIMULADOR MAC 1.2.5**. El perfil se conserva en memoria durante una sesión. Cada sesión requiere tres tomas.
 2. Pulsa **Grabar toma 1**, espera a que se indique que el micrófono está activo y di «Hola, Còdol» a tu ritmo habitual. Deja una pausa. Repite con las dos tomas restantes, variando un poco el ritmo de forma natural. Se admite una frase de 0,3 a 2 segundos y se espera hasta cinco segundos por toma.
 3. Pulsa **Probar frase** y repítela una vez. En cada intento verás la mejor similitud, la segunda y el umbral. Una coincidencia indica que las características acústicas se parecen a las de tus tomas. La puntuación carece de valor como probabilidad o identificación del hablante.
 4. Si el simulador rechaza una frase correcta, pulsa **Sí, era mi frase**. Para una activación equivocada, pulsa **Era otra frase**. Cada corrección utiliza el último intento válido una sola vez. No se repite la grabación. Si faltó voz, se recortó la señal o la duración quedó fuera de rango, vuelve a probar. El contador conserva las decisiones originales.
@@ -26,12 +26,24 @@ Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de c
 
 ## Pantalla y sonido
 
-![Saludo, escucha, espera y voz](../../firmware/graficos/expresiones.png)
+![Expresiones de Pelusa](../../firmware/graficos/expresiones.png)
 
-- **Ver demo sin micrófono** recorre la escucha, la espera y la respuesta con niveles simulados durante nueve segundos. No graba, reproduce sonido ni usa la red. Puedes salir en cualquier momento. Toca la cara para recorrer las siete expresiones. Los dos menús permiten elegir un estado o simular uno de los nueve errores.
-- **Probar audio** reproduce tres notas locales. El halo del borde se ensancha y brilla con el volumen. En escucha predomina el azul y, al reproducir, el rosa y el ámbar. El círculo central queda libre. [Ver el efecto con niveles simulados](../../firmware/graficos/halo.mp4).
+- **Ver demo sin micrófono** muestra cómo Pelusa saluda al despertar, escucha, piensa, responde y se duerme. Son doce segundos de animación con volumen simulado, sin grabaciones, sonido ni red. Puedes salir en cualquier momento.
+- **Elegir expresión** permite repetir el saludo, ver a Pelusa dormida en el Mac o mantenerla hablando con volumen simulado en **Voz**. Toca a Pelusa para recorrer las siete expresiones. **Simular error** permite probar nueve casos de fallo.
+- **Clic derecho o Control + clic sobre Pelusa** permite explorar los 21 gestos de la tabla y las nueve bocas. Elige un gesto para verlo en bucle o una boca para verla fija. Haz clic sobre Pelusa para volver al saludo. Después del saludo respira y parpadea hasta que la necesites. El menú se desactiva durante la demo, la grabación, la consulta y la reproducción.
+- **Probar audio** reproduce tres notas locales. Durante la reproducción de estas notas, tu voz o la respuesta de IA, la boca de Pelusa elige entre cuatro grados de apertura según el volumen de salida. El halo cálido responde al mismo nivel. Al escuchar, el halo azul reacciona al micrófono.
 - **Grabar mi voz** permite grabar hasta ocho segundos, de forma independiente al perfil. Pulsa **Detener** para reproducir antes. **Reproducir** repite la última frase y el botón **Borrar** situado debajo de la cara la descarta. Solo esa grabación se puede enviar a la IA tras confirmarlo.
 - El indicador superior muestra el estado del micrófono. Si deniegas el permiso, puedes revisarlo en Ajustes del Sistema → Privacidad y seguridad → Micrófono.
+
+| Menú | Animaciones de Pelusa |
+|---|---|
+| Conversación | Saludar, activar, escuchar, preguntar, pensar, contestar y hablar |
+| Emociones | Duda, preocuparse, enfadarse y abrazo |
+| Celebraciones | Éxito, cumpleaños, felicitar y regalo |
+| Tareas | Calendario, correo y buscar |
+| Descanso | Parpadear, respirar y dormir |
+
+Las opciones de **Tareas** muestran únicamente gestos. **Conversación → Hablar** recorre las nueve formas de la boca en una secuencia de ejemplo. Las vocales y consonantes del menú **Bocas** sirven como referencias visuales. Durante la reproducción la animación responde al volumen y desconoce los fonemas.
 
 ## Respuesta de IA opcional
 
@@ -70,4 +82,4 @@ Desde la raíz del proyecto, el primer comando genera el paquete sin abrirlo. El
 
 Si hay voces instaladas en macOS, `python3 prototipo/mac/voces.py` ejecuta también un ensayo con voces sintéticas. Genera las muestras en una carpeta temporal sin reproducir sonido.
 
-Se comprueban las siete expresiones, el parpadeo, la conversión PCM, el límite de ocho segundos, el formato WAV, el detector de actividad, el alta de tres muestras, la separación de dos frases, las correcciones positivas y negativas, el borrado y la validación del intercambio con el servidor. La prueba interactiva de voz real requiere el permiso del usuario.
+Se comprueban las siete expresiones, los 21 gestos, las nueve bocas, las etapas y el volumen de la demo, la conversión PCM, el límite de ocho segundos, el formato WAV, el detector de actividad, el alta de tres muestras, la separación de dos frases, las correcciones positivas y negativas, el borrado y la validación del intercambio con el servidor. La prueba interactiva de voz real requiere el permiso del usuario.

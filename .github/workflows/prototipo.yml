@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'firmware/main/**'
+      - 'firmware/partitions.csv'
       - 'prototipo/**'
       - '!prototipo/mac/**'
       - '.github/workflows/prototipo.yml'

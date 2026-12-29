@@ -1,7 +1,7 @@
 #pragma once
-#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "face.h"
 #include "panel_data.h"
 
 enum { SIDE = 360, LINES = 12 };
@@ -29,9 +29,34 @@ static const panel_window_t halo_top[]={
     { 6, 94, 78,40}, {276, 94, 78,40},
     { 0,134, 60,46}, {300,134, 60,46}
 };
-enum { HALO_WINDOWS=2*sizeof halo_top/sizeof halo_top[0], FULL_WINDOWS=SIDE/LINES };
-static inline panel_window_t panel_window(unsigned i,bool halo_only) {
-    if(!halo_only) return (panel_window_t){0,i*LINES,SIDE,LINES};
+/* Pelusa's 180x180 pose covers [112,247) on both axes at 360x360.
+ * Round outwards to six columns and two rows. A 144x30 stripe fills
+ * the existing DMA buffer. The smaller mouth fits a single transfer. */
+static const panel_window_t body_windows[]={
+    {108,112,144,30}, {108,142,144,30}, {108,172,144,30},
+    {108,202,144,30}, {108,232,144,16}
+};
+enum { HALO_WINDOWS=2*sizeof halo_top/sizeof halo_top[0], FULL_WINDOWS=SIDE/LINES,
+       BODY_WINDOWS=sizeof body_windows/sizeof body_windows[0] };
+static inline unsigned panel_window_count(enum face_damage damage) {
+    switch(damage) {
+    case FACE_HALO: return HALO_WINDOWS;
+    case FACE_MOUTH: return HALO_WINDOWS+1;
+    case FACE_BODY: return HALO_WINDOWS+BODY_WINDOWS;
+    default: return FULL_WINDOWS;
+    }
+}
+static inline panel_window_t panel_window(unsigned i,enum face_damage damage) {
+    if(damage!=FACE_HALO && damage!=FACE_MOUTH && damage!=FACE_BODY)
+        return (panel_window_t){0,i*LINES,SIDE,LINES};
+    /* Send the changing expression first, before the 22 halo windows. */
+    if(damage==FACE_MOUTH) {
+        if(!i) return (panel_window_t){168,178,24,22};
+        i--;
+    } else if(damage==FACE_BODY) {
+        if(i<BODY_WINDOWS) return body_windows[i];
+        i-=BODY_WINDOWS;
+    }
     if(i<HALO_WINDOWS/2) return halo_top[i];
     panel_window_t r=halo_top[HALO_WINDOWS-1-i];
     r.y=SIDE-r.y-r.h;

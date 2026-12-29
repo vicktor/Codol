@@ -9,11 +9,51 @@ func color(_ hex: UInt32, _ alpha: Double = 1) -> NSColor {
             blue: CGFloat(hex & 255) / 255, alpha: alpha)
 }
 
+typealias Gesture = (name: String, id: pelusa_gesture)
+let gestureGroups: [(name: String, choices: [Gesture])] = [
+    ("Conversación", [
+        ("Saludar", PELUSA_SALUDAR), ("Activar", PELUSA_ACTIVAR),
+        ("Escuchar", PELUSA_ESCUCHAR), ("Preguntar", PELUSA_PREGUNTAR),
+        ("Pensar", PELUSA_PENSAR), ("Contestar", PELUSA_CONTESTAR),
+        ("Hablar", PELUSA_HABLAR)
+    ]),
+    ("Emociones", [
+        ("Duda", PELUSA_DUDA), ("Preocuparse", PELUSA_PREOCUPARSE),
+        ("Enfadarse", PELUSA_ENFADARSE), ("Abrazo", PELUSA_ABRAZO)
+    ]),
+    ("Celebraciones", [
+        ("Éxito", PELUSA_EXITO), ("Cumpleaños", PELUSA_CUMPLEANOS),
+        ("Felicitar", PELUSA_FELICITAR), ("Regalo", PELUSA_REGALO)
+    ]),
+    ("Tareas", [
+        ("Calendario", PELUSA_CALENDARIO), ("Correo", PELUSA_CORREO),
+        ("Buscar", PELUSA_BUSCAR)
+    ]),
+    ("Descanso", [
+        ("Parpadear", PELUSA_PARPADEAR), ("Respirar", PELUSA_RESPIRAR),
+        ("Dormir", PELUSA_DORMIR)
+    ])
+]
+let gestures = gestureGroups.flatMap { $0.choices }
+let mouthLabels = ["Silencio · M, B, P", "Apertura leve", "Apertura media", "A", "E", "I", "O", "U", "F"]
+enum PelusaSample {
+    case gesture(pelusa_gesture)
+    case mouth(UInt32)
+}
+
 final class Frame {
     private var pixels = [UInt16](repeating: 0, count: 480*480)
     private var rgba = [UInt32](repeating: 0, count: 480*480)
-    func draw(_ state: Int, _ ms: UInt32, _ energy: UInt32) -> CGImage {
-        face_draw(&pixels, states[state], ms, energy, codol_kws_count())
+    func draw(_ state: Int, _ ms: UInt32, _ energy: UInt32, sample: PelusaSample? = nil) -> CGImage {
+        switch sample {
+        case .gesture(let id):
+            face_draw_gesture(&pixels, id, ms)
+        case .mouth(let index):
+            face_draw(&pixels, SPEAKING, 0, 0, 0)
+            face_draw_mouth(&pixels, index)
+        case nil:
+            face_draw(&pixels, states[state], ms, energy, codol_kws_count())
+        }
         for i in pixels.indices {
             let p = UInt32(pixels[i])
             let r = ((p >> 11) * 255) / 31
@@ -70,6 +110,24 @@ func validReply(_ d: Data, _ r: HTTPURLResponse) -> Bool {
     r.statusCode == 200 && r.mimeType == "application/octet-stream" &&
     (2...640000).contains(d.count) && d.count % 2 == 0 &&
     r.value(forHTTPHeaderField: "Content-Length") == String(d.count)
+}
+
+// Tiempos relativos al inicio de cada expresión. Las pausas del volumen
+// de prueba dejan que se cierre la boca entre grupos de sílabas.
+enum PelusaDemo {
+    static let stages: [(start: TimeInterval, state: Int, title: String)] = [
+        (0, 1, "¡Hola!"), (1.5, 2, "Escuchando"), (4.5, 3, "Pensando"),
+        (6, 4, "Respondiendo"), (10.5, 0, "Descansando")
+    ]
+    static let duration: TimeInterval = 12
+
+    static func volume(_ ms: UInt32) -> Float {
+        let t = Double(ms % 1500) * 0.001
+        guard t < 1.16 else { return 0 }
+        let syllable = 0.5 - 0.5 * cos(2 * Double.pi * (3.4*t + 0.55*t*t))
+        let accent = 0.72 + 0.23 * sin(11*t)
+        return Float(100 * accent * syllable)
+    }
 }
 
 func verify() throws {
@@ -155,28 +213,72 @@ func verify() throws {
     let frame = Frame()
     let pictures = states.indices.map { frame.draw($0, 1700, 55).dataProvider!.data! as Data }
     precondition(Set(pictures).count == 7 && pictures[1] != frame.draw(1, 2830, 0).dataProvider!.data! as Data)
-    print("Còdol OK · 7 expresiones, parpadeo, PCM a 16 kHz, límite de 8 s, VAD, tres tomas, escucha continua, correcciones, borrado, WAV y contrato del relay. Sin micrófono ni red.")
+    // Aislar el gesto y la boca para que el movimiento del halo no baste.
+    func region(_ image: CGImage, x: Int, y: Int, width: Int, height: Int) -> Data {
+        let bytes = image.dataProvider!.data! as Data
+        var result = Data(capacity: width * height * 4)
+        for row in y..<(y + height) {
+            let start = row * image.bytesPerRow + 4 * x
+            result.append(bytes[start..<(start + 4 * width)])
+        }
+        return result
+    }
+    func mouthPixels(_ image: CGImage) -> Data {
+        region(image, x: Int(PELUSA_MOUTH_X), y: Int(PELUSA_MOUTH_Y),
+               width: Int(PELUSA_MOUTH_W), height: Int(PELUSA_MOUTH_H))
+    }
+    let mouths = (0..<UInt32(PELUSA_MOUTHS)).map { mouthPixels(frame.draw(4, 0, 0, sample: .mouth($0))) }
+    precondition(Set(mouths).count == 9 && mouths.count == mouthLabels.count)
+    precondition(mouthPixels(frame.draw(4, 500, 0)) != mouthPixels(frame.draw(4, 500, 100)))
+    precondition(gestures.count == 21 && Set(gestures.map { $0.id.rawValue }) == Set(0..<PELUSA_GESTURES.rawValue))
+    for gesture in gestures {
+        func pixels(_ ms: UInt32) -> Data {
+            region(frame.draw(1, ms, 0, sample: .gesture(gesture.id)),
+                   x: Int(PELUSA_X), y: Int(PELUSA_Y), width: Int(PELUSA_SIZE), height: Int(PELUSA_SIZE))
+        }
+        // El parpadeo termina en 280 ms. Respirar empieza con una pausa de 600 ms.
+        let first = pixels(0)
+        precondition([130, 300, 800].contains { pixels($0) != first }, gesture.name)
+    }
+    let volumes = stride(from: UInt32(0), to: 1500, by: 33).map(PelusaDemo.volume)
+    precondition(volumes.min() == 0 && volumes.max()! > 80 && volumes.max()! <= 100)
+    precondition(PelusaDemo.stages.map { states[$0.state] } == [READY, LISTENING, THINKING, SPEAKING, REST])
+    print("Còdol OK · Pelusa v2, 7 expresiones, 21 gestos, 9 bocas, demo, PCM a 16 kHz, límite de 8 s, VAD, tres tomas, escucha continua, correcciones, borrado, WAV y contrato del relay. Sin micrófono ni red.")
 }
 
 final class FaceView: NSView {
     let frameSource = Frame()
-    var state = 1
+    private(set) var state = 1
+    private var started = ProcessInfo.processInfo.systemUptime
     var energy: UInt32 = 0
     var simulate = false
+    var sample: PelusaSample?
     private var level: Float = 0
+    func begin(_ state: Int, simulated: Bool) {
+        self.state = state
+        started = ProcessInfo.processInfo.systemUptime
+        simulate = simulated
+        sample = nil
+        level = 0
+        energy = 0
+        needsDisplay = true
+    }
     var onClick: (() -> Void)?
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-    override func mouseDown(with event: NSEvent) { onClick?() }
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control), let menu {
+            NSMenu.popUpContextMenu(menu, with: event, for: self)
+        } else { onClick?() }
+    }
     override func draw(_ dirtyRect: NSRect) {
-        let clock = UInt32(truncatingIfNeeded: UInt64(ProcessInfo.processInfo.systemUptime * 1000))
-        let t = Double(clock % 60000) * 0.001
-        let simulated = 44 + 24 * sin(7*t) + 18 * sin(13*t)
-        let target = simulate ? Float(simulated) : Float(energy)
+        let elapsed = ProcessInfo.processInfo.systemUptime - started
+        let ms = UInt32(truncatingIfNeeded: UInt64(elapsed * 1000))
+        let voice = [LISTENING, SPEAKING, LEARNING].contains(states[state])
+        let target = voice ? (simulate ? PelusaDemo.volume(ms) : Float(energy)) : 0
         level += (target - level) * (target > level ? 0.65 : 0.25)
-        let image = frameSource.draw(state, clock, UInt32(level))
+        let image = frameSource.draw(state, ms, UInt32(level), sample: sample)
         let circle = bounds.insetBy(dx: 25, dy: 25)
         let ctx = NSGraphicsContext.current!.cgContext
-        let voice = [LISTENING, SPEAKING, LEARNING].contains(states[state])
         let strength = voice ? 0.09 + 0.14 * Double(level) / 100 : 0.10
         ctx.saveGState()
         ctx.setShadow(offset: .zero, blur: 25, color: color(palette[state],strength).cgColor)
@@ -244,7 +346,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var stream: ActivationStream?
     private var lastHit = false
     private var corrections = 0
-    private var demoStart: Date?
+    private var demoStart: TimeInterval?
     private var resumeAt: Date?
     private var listening: Bool { mode == .live && engine != nil }
     private let mood = NSPopUpButton(), fault = NSPopUpButton()
@@ -272,7 +374,24 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var waiting = false
     private var request: URLSessionDataTask?
     private var began = Date()
-    private var clicked = 1
+    private lazy var gestureMenu: NSMenu = {
+        let menu = NSMenu(title: "Gestos de Pelusa")
+        var tag = 0
+        func addGroup(_ name: String, options: [String]) {
+            let group = NSMenu(title: name)
+            menu.addItem(withTitle: name, action: nil, keyEquivalent: "").submenu = group
+            for title in options {
+                let item = group.addItem(withTitle: title, action: #selector(pickSample(_:)), keyEquivalent: "")
+                item.target = self
+                item.tag = tag
+                tag += 1
+            }
+        }
+        for group in gestureGroups { addGroup(group.name, options: group.choices.map { $0.name }) }
+        menu.addItem(.separator())
+        addGroup("Bocas", options: mouthLabels.enumerated().map { "\($0.offset + 1) · \($0.element)" })
+        return menu
+    }()
     private let token = ProcessInfo.processInfo.environment["CODOL_TOKEN"] ?? ""
     private let port = Int(ProcessInfo.processInfo.environment["CODOL_PORT"] ?? "8787") ?? 0
     private var idle: Bool { demoStart == nil && engine == nil && player == nil && !waiting && request == nil }
@@ -301,7 +420,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         label(privacy, NSRect(x: 180,y: 625,width: 250,height: 19), 13,.semibold,0x68e4d3,.right)
         page.addSubview(face)
         face.onClick = { [weak self] in self?.nextState() }
-        face.setAccessibilityLabel("Cambiar expresión de prueba")
+        face.setAccessibilityLabel("Pelusa. Clic para cambiar de expresión y clic derecho para explorar los gestos.")
         label(status, NSRect(x: 10,y: 207,width: 440,height: 29), 22,.semibold,0xf3f8ff)
         label(detail, NSRect(x: 14,y: 163,width: 432,height: 40), 14,.regular,0xb6cadd)
         func control(_ button: Pill, _ title: String, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ action: Selector) {
@@ -315,7 +434,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         control(tone,"Probar audio",30,61,126,#selector(testSound))
         control(erase,"Borrar",166,61,85,#selector(clear))
         control(send,"Enviar a la IA…",261,61,169,#selector(ask))
-        let help = NSTextField(labelWithString: "Toca la cara para recorrer las 7 expresiones")
+        let help = NSTextField(labelWithString: "Clic para cambiar de expresión · Clic derecho para ver 21 gestos")
         label(help,NSRect(x: 10,y: 19,width: 440,height: 22),13,.regular,0x92abc5)
         let sidebar = NSView(frame: NSRect(x:460, y:0, width:350, height:694))
         sidebar.wantsLayer = true; sidebar.layer?.backgroundColor = color(0x101f33).cgColor
@@ -354,7 +473,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             box.controlSize = .large; page.addSubview(box)
         }
         caption("La activación se procesa en el Mac.\nSolo se envía la voz si lo confirmas.",y:53)
-        label(NSTextField(labelWithString:"BAUBER    /    SIMULADOR MAC  1.2.4"),NSRect(x:485,y:14,width:300,height:22),
+        label(NSTextField(labelWithString:"BAUBER    /    SIMULADOR MAC  1.2.5"),NSRect(x:485,y:14,width:300,height:22),
               11,.semibold,0x92abc5,.left)
         update(1,"Hola, soy Còdol","Prueba la demo o enséñame tu frase de activación.")
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in self?.tick() }
@@ -377,13 +496,31 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             for i in [2,1,0] {
                 sensitivity.selectItem(at:i); changeSensitivity()
             }
+            precondition(face.menu === gestureMenu)
+            let options = gestureMenu.items.compactMap { $0.submenu }.flatMap { $0.items }
+            precondition(options.count == gestures.count + mouthLabels.count)
+            for (index, item) in options.enumerated() {
+                pickSample(item)
+                switch face.sample {
+                case .gesture(let id): precondition(index < gestures.count && gestures[index].id == id)
+                case .mouth(let mouth): precondition(index == gestures.count + Int(mouth))
+                case nil: preconditionFailure("No se pudo seleccionar " + item.title)
+                }
+            }
+            nextState()
+            precondition(face.sample == nil)
+            pickSample(options.last!)
+            precondition(face.sample != nil)
             showDemo()
-            precondition(face.state == 2 && !record.isEnabled)
-            demoStart = Date(timeIntervalSinceNow:-4); tick(); precondition(face.state == 3)
-            demoStart = Date(timeIntervalSinceNow:-6); tick(); precondition(face.state == 4)
-            showDemo(); precondition(idle)
+            precondition(face.state == 1 && !record.isEnabled && face.sample == nil && face.menu == nil)
+            for stage in PelusaDemo.stages {
+                stepDemo(stage.start)
+                precondition(face.state == stage.state && face.simulate)
+            }
+            stepDemo(PelusaDemo.duration)
+            precondition(idle && !face.simulate && face.state == 1)
             precondition(engine == nil && player == nil && request == nil && !waiting && clip.isEmpty)
-            print("Interfaz comprobada · 7 expresiones y 9 errores. Vista en build/preview.png.")
+            print("Interfaz comprobada · 7 expresiones, 21 gestos, 9 bocas, demo y 9 errores.")
             NSApp.terminate(nil)
             return
         }
@@ -392,8 +529,8 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func update(_ state: Int, _ title: String, _ line: String) {
-        face.state = state; face.energy = 0; face.needsDisplay = true
-        face.simulate = demoStart != nil
+        face.begin(state, simulated: demoStart != nil)
+        face.menu = idle ? gestureMenu : nil
         status.stringValue = title; detail.stringValue = line
         privacy.stringValue = engine != nil ? "●  Micrófono activo" : (request != nil ? "●  Consulta en red" : "●  Micrófono apagado")
         privacy.textColor = color(engine != nil ? 0xff8292 : request != nil ? 0xc3a3ff : 0x68e4d3)
@@ -427,17 +564,26 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if engine != nil && (mode == .learn || mode == .match) { record.title = "Terminar toma" }
         if demoStart != nil { record.title = "Grabar mi voz" }
     }
+    @objc private func pickSample(_ item: NSMenuItem) {
+        guard idle else { return }
+        let i = item.tag
+        guard (0..<(gestures.count + Int(PELUSA_MOUTHS))).contains(i) else { return }
+        update(1, item.title, "Pelusa · Haz clic para volver o clic derecho para elegir otro gesto.")
+        face.sample = i < gestures.count ? .gesture(gestures[i].id) : .mouth(UInt32(i - gestures.count))
+    }
+    private func showExpression(_ index: Int) {
+        update(index, titles[index], "Prueba visual · Expresión \(index+1) de 7")
+        face.simulate = true
+    }
     private func nextState() {
         guard idle else { return }
-        clicked = (clicked + 1) % states.count
-        update(clicked, titles[clicked], "Prueba visual · Expresión \(clicked+1) de 7")
-        face.simulate = true
+        if face.sample != nil { update(1, "Listo", "Puedes probar tu voz o elegir otra expresión.") }
+        else { showExpression((face.state + 1) % states.count) }
     }
     @objc private func pickMood() {
         let index = mood.indexOfSelectedItem - 1
         guard idle && titles.indices.contains(index) else { return }
-        clicked = index-1
-        nextState()
+        showExpression(index)
     }
     @objc private func pickFault() {
         let index = fault.indexOfSelectedItem - 1
@@ -468,8 +614,15 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             demoStart = nil
             update(1,"Listo","La demo ha terminado. Puedes probar tu voz.")
         } else if idle {
-            demoStart = Date()
-            update(2,"Escuchando","Simulación visual · Sin grabar ni usar la red.")
+            demoStart = ProcessInfo.processInfo.systemUptime
+            stepDemo(0)
+        }
+    }
+    private func stepDemo(_ elapsed: TimeInterval) {
+        guard elapsed < PelusaDemo.duration else { showDemo(); return }
+        guard let stage = PelusaDemo.stages.last(where: { elapsed >= $0.start }) else { return }
+        if elapsed == 0 || face.state != stage.state {
+            update(stage.state, stage.title, "Pelusa · Simulación sin micrófono ni red.")
         }
     }
     @objc private func forget() {
@@ -518,12 +671,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     private func tick() {
         if let began = demoStart {
-            let time = Date().timeIntervalSince(began)
-            if time >= 9 { showDemo(); return }
-            let step = time < 3.5 ? 2 : time < 5.3 ? 3 : 4
-            if face.state != step {
-                update(step,step == 3 ? "Pensando" : "Respondiendo","Simulación visual · Sin grabar ni usar la red.")
-            }
+            stepDemo(ProcessInfo.processInfo.systemUptime - began)
         } else if let source = capture {
             let (data, level, failed) = source.snapshot(drain:listening)
             if listening {
@@ -561,6 +709,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             p.updateMeters()
             face.energy = UInt32(max(0,min(100, (p.averagePower(forChannel: 0) + 60)*2)))
         }
+        if case .mouth = face.sample { return }  // Fotograma fijo elegido en el menú.
         if window.isVisible && !window.isMiniaturized { face.needsDisplay = true }
     }
     @objc private func mic() {

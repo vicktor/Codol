@@ -1,165 +1,217 @@
 #include "face.h"
 #include "aurora.h"
 #include "letters.h"
-#include <math.h>
-#include <stdlib.h>
 #include <string.h>
 
-/* All coordinates are in the LCD's physical pixel grid. No heap or font assets. */
-static uint16_t *canvas;
+/* Datos constantes de flash. Se regeneran con host/pack_pelusa.mjs. */
+struct pelusa_step { uint16_t frame, ms; };
+#include "pelusa/timeline.inc"
+#include "pelusa/saludar.inc"
+#include "pelusa/preguntar.inc"
+#include "pelusa/contestar.inc"
+#include "pelusa/dormir.inc"
+#include "pelusa/preocuparse.inc"
+#include "pelusa/enfadarse.inc"
+#include "pelusa/hablar.inc"
+#include "pelusa/escuchar.inc"
+#include "pelusa/pensar.inc"
+#include "pelusa/activar.inc"
+#include "pelusa/duda.inc"
+#include "pelusa/exito.inc"
+#include "pelusa/abrazo.inc"
+#include "pelusa/cumpleanos.inc"
+#include "pelusa/felicitar.inc"
+#include "pelusa/regalo.inc"
+#include "pelusa/calendario.inc"
+#include "pelusa/correo.inc"
+#include "pelusa/buscar.inc"
+#include "pelusa/parpadear.inc"
+#include "pelusa/respirar.inc"
 
-static uint16_t rgb(uint32_t c) {
-    return (uint16_t)(((c>>8)&0xf800)|((c>>5)&0x7e0)|((c>>3)&31));
+/* Una secuencia se puede reproducir entera o como introducción y bucle.
+ * En el visor la secuencia completa sigue el orden del atlas original. */
+typedef struct { const struct pelusa_step *steps; unsigned count; } sequence_t;
+typedef struct {
+    const uint16_t *const *poses;
+    sequence_t full, loop;
+    unsigned intro;
+} clip_t;
+#define SEQ(a) {a,sizeof a/sizeof a[0]}
+#define CLIP(n) {pelusa_##n, SEQ(pasos_##n), {NULL,0}, 0}
+#define LOOP(n,k) {pelusa_##n, SEQ(pasos_##n), SEQ(bucle_##n), k}
+static const clip_t clips[PELUSA_GESTURES]={
+    [PELUSA_SALUDAR]=CLIP(saludar),
+    [PELUSA_PREGUNTAR]=CLIP(preguntar),
+    [PELUSA_CONTESTAR]=CLIP(contestar),
+    [PELUSA_DORMIR]=LOOP(dormir,2),
+    [PELUSA_PREOCUPARSE]=CLIP(preocuparse),
+    [PELUSA_ENFADARSE]=CLIP(enfadarse),
+    [PELUSA_HABLAR]=CLIP(hablar),
+    [PELUSA_ESCUCHAR]=LOOP(escuchar,2),
+    [PELUSA_PENSAR]=LOOP(pensar,1),
+    [PELUSA_ACTIVAR]=CLIP(activar),
+    [PELUSA_DUDA]=CLIP(duda),
+    [PELUSA_EXITO]=CLIP(exito),
+    [PELUSA_ABRAZO]=CLIP(abrazo),
+    [PELUSA_CUMPLEANOS]=CLIP(cumpleanos),
+    [PELUSA_FELICITAR]=CLIP(felicitar),
+    [PELUSA_REGALO]=CLIP(regalo),
+    [PELUSA_CALENDARIO]=CLIP(calendario),
+    [PELUSA_CORREO]=CLIP(correo),
+    [PELUSA_BUSCAR]=LOOP(buscar,1),
+    [PELUSA_PARPADEAR]=CLIP(parpadear),
+    [PELUSA_RESPIRAR]=LOOP(respirar,0)
+};
+#undef LOOP
+#undef CLIP
+#undef SEQ
+
+static uint32_t duration(sequence_t seq) {
+    uint32_t total=0;
+    for(unsigned i=0;i<seq.count;i++) total+=seq.steps[i].ms;
+    return total;
 }
-static uint32_t mix(uint32_t a, uint32_t b, unsigned t) {
-    unsigned v=256-t;
-    return (((a&0xff00ff)*v+(b&0xff00ff)*t)>>8&0xff00ff)
-         | (((a&0xff00)*v+(b&0xff00)*t)>>8&0xff00);
-}
-static void span(int x,int y,int n,uint32_t color) {
-    if ((unsigned)y>=480 || n<1 || x>=480) return;
-    if (x<0) { n+=x; x=0; }
-    if (x+n>480) n=480-x;
-    uint16_t c=rgb(color);
-    for (int i=0;i<n;++i) canvas[480*y+x+i]=c;
-}
-static void pill(int x,int y,int w,int h,uint32_t a,uint32_t b) {
-    int r=(w<h?w:h)/2;
-    for (int j=0;j<h;++j) {
-        int d=j<r?r-j-1:(j>=h-r?j-h+r:0);
-        int edge=r-(int)sqrtf((float)(r*r-d*d));
-        span(x-w/2+edge,y-h/2+j,w-2*edge,mix(a,b,256*j/h));
+
+static unsigned frame_at(sequence_t seq,uint32_t ms) {
+    for(unsigned i=0;i+1<seq.count;i++) {
+        if(ms<seq.steps[i].ms) return seq.steps[i].frame;
+        ms-=seq.steps[i].ms;
     }
+    return seq.steps[seq.count-1].frame;
 }
-static void dot(int x,int y,int r,uint32_t c) { pill(x,y,2*r,2*r,c,c); }
-static void arc(int x,int y,int w,int h,int r,uint32_t c) {
-    for(int i=-w;i<=w;i+=2) dot(x+i,y+h*(w*w-i*i)/(w*w),r,c);
-}
-static void spark(int x,int y,int r,uint32_t c) {
-    for(int i=-r;i<=r;++i) {
-        int a=1+(r-abs(i))*(r-abs(i))/r;
-        span(x-a,y+i,2*a,c);
+
+static const uint16_t *pose(enum pelusa_gesture gesture,uint32_t ms) {
+    const clip_t *c=&clips[gesture];
+    if(c->loop.count) {
+        uint32_t entry=duration((sequence_t){c->full.steps,c->intro});
+        if(ms>=entry) return c->poses[frame_at(c->loop,(ms-entry)%duration(c->loop))];
     }
+    return c->poses[frame_at(c->full,ms)];
 }
-/* Elliptical corners with a flat middle. The light is high on the left,
- * with a narrow reflected edge along the bottom of the ceramic pieces. */
-static void shell(int x,int y,int rx,int ry,int flat,int tilt,uint32_t top,uint32_t base) {
-    for(int j=-ry;j<=ry;j++) {
-        float d=sqrtf((float)(ry*ry-j*j));
-        int w=flat+(int)((rx-flat)*d/ry+0.5f);
-        int cx=x+tilt*j/ry;
-        int v=(j+ry)*256/(2*ry);
-        uint32_t fill=mix(top,base,(unsigned)(v*v/256));
-        if(w<2) {span(cx-w,y+j,2*w+1,fill);continue;}
-        uint16_t *row=canvas+480*(y+j)+cx;
-        int light=w*3/4;
-        for(int i=-w;i<=w;i++) {
-            int dx=i+w-light;
-            int edge=dx*dx*100/(w*w);
-            row[i]=rgb(mix(fill,base,(unsigned)edge));
-        }
+
+/* Como Reposo.h de Pelusa v2. Usar los pasos completos de respirar (3,2 s).
+ * Los dos tramos de bajada son algo más lentos que los de subida. */
+static const uint16_t *idle_pose(uint32_t ms) {
+    sequence_t breath=clips[PELUSA_RESPIRAR].full;
+    uint32_t cycle=duration(breath), blink=duration(clips[PELUSA_PARPADEAR].full);
+    uint32_t t=ms%(3*cycle+2*blink);
+    bool second=t>=cycle+blink;
+    if(second) t-=cycle+blink;
+    unsigned awake=second?2*cycle:cycle;
+    if(t>=awake) return pose(PELUSA_PARPADEAR,t-awake);
+    return pelusa_respirar[frame_at(breath,t%cycle)];
+}
+
+static const uint16_t *listening_pose(uint32_t ms) {
+    uint32_t intro=duration(clips[PELUSA_ACTIVAR].full);
+    return ms<intro?pose(PELUSA_ACTIVAR,ms):pose(PELUSA_ESCUCHAR,ms-intro);
+}
+
+/* Cada fila lleva x, longitud y los píxeles visibles. Al cambiar de pose
+ * borrar también los márgenes de la fila anterior sin vaciar la pantalla. */
+static void body(uint16_t *pixels,const uint16_t *data,int dy) {
+    uint16_t *row=pixels+(PELUSA_Y+dy)*480+PELUSA_X;
+    for(int y=0;y<PELUSA_SIZE;y++,row+=480) {
+        unsigned x=*data++, n=*data++;
+        if(x) memset(row,0,x*sizeof *row);
+        if(n) memcpy(row+x,data,n*sizeof *row);
+        if(x+n<PELUSA_SIZE) memset(row+x+n,0,(PELUSA_SIZE-x-n)*sizeof *row);
+        data+=n;
     }
 }
 
-static void eye(int x,int y,int blink,int gaze,uint32_t tint) {
-    int h=6+blink*24/100;
-    pill(x,y,44,2*h,0xf2ffff,tint);
-    if(h>12) {
-        pill(x+gaze/2,y,30,2*h-12,0x040b22,0x142260);
-        dot(x-5,y-h/3,7,0xffffff);
-        dot(x+7,y+h/4,3,0x77edff);
-    }
+void face_draw_mouth(uint16_t *pixels,unsigned viseme) {
+    if(!pixels || viseme>=PELUSA_MOUTHS) return;
+    uint16_t *row=pixels+PELUSA_MOUTH_Y*480+PELUSA_MOUTH_X;
+    const uint16_t *src=pelusa_bocas[viseme];
+    for(int y=0;y<PELUSA_MOUTH_H;y++,row+=480,src+=PELUSA_MOUTH_W)
+        memcpy(row,src,PELUSA_MOUTH_W*sizeof *src);
 }
 
-static void pebble(enum codol_mood state,uint32_t ms,float t) {
-    int y=211+(int)(6*sinf(t*2.35f));
-    int gaze=(int)(6*sinf(t*.82f));
-    int blink=abs((int)(ms%3740)-2830);
-    int open=blink<115?blink*100/115:100;
-    bool rest=state==REST, sad=state==FAILURE, thinking=state==THINKING;
-    uint32_t tint=rest?0x8db4ff:sad?0xff839d:thinking?0xae89ff:0x42dbff;
-    uint32_t ice=rest?0xafc8ec:0xfffffe;
-    uint32_t edge=rest?0x58638c:0x9284da;
-    if(rest) y+=13;
-    if(thinking) gaze=7;
-    if(!thinking) {
-        shell(240,377,86,8,0,0,0x211c50,0x070621);
-        shell(240,376,54,4,0,0,0x474383,0x141638);
-    }
-    if(!rest && !sad) {
-        spark(88,167,10+(int)(4*sinf(3*t)),0x70e2ff);
-        spark(369,129,12+(int)(4*cosf(4*t)),0xdbcaff);
-        spark(392,144,5,0xa589ff);
-        dot(99,145,3,0x5792ff);
-        dot(379,292,3,0x957bf3);
-    }
-    /* Feet, torso and floating hands. */
-    for(int side=-1;side<=1;side+=2) {
-        int lift=side==1&&!rest&&!sad?(int)(9*cosf(t*3.f))-11:4;
-        shell(240+side*35,y+127,25,15,4,side*3,0xe3edff,edge);
-        shell(240+side*94,y+94+lift,19,30,1,-side*10,ice,edge);
-    }
-    shell(240,y+91,67,48,13,0,ice,edge);
-    shell(240,y+100,47,26,6,0,ice,0xc0cef9);
-    pill(240,y+108,32,14,0x3c337f,0x7561ed);
-    pill(240,y+107,20,6,tint,0xffffff);
-
-    /* Small, illuminated antenna and the two earpieces. */
-    pill(240,y-81,9,38,0xc3bbff,0x715ba5);
-    dot(240,y-98,13,0x7763d4);
-    dot(240,y-99,10,tint);
-    dot(237,y-102,4,0xffffff);
-    for(int side=-1;side<=1;side+=2) {
-        pill(240+side*119,y+5,28,65,0xaf8bff,0x423498);
-        pill(240+side*129,y+5,10,37,0xf2faff,0x87a9ff);
-    }
-    shell(240,y,125,86,36,0,ice,edge);
-    shell(240,y+1,116,76,37,0,ice,0xcad3ff);
-    shell(240,y+3,108,66,39,0,0x545584,0xaba7f6);
-    shell(240,y+3,105,63,38,0,0x10183d,0x060b25);
-    for(int side=-1;side<=1;side+=2) {
-        int x=240+side*49+gaze;
-        if(rest) arc(x,y+5,19,8,4,tint);
-        else if(sad) {
-            for(int i=-14;i<=14;i+=2) {
-                dot(x+i,y+i,5,tint);dot(x+i,y-i,5,tint);
-            }
-        } else eye(x,y-(thinking?12:1),open,gaze,tint);
-        pill(240+side*71,y+36,21,8,rest?0x5556ac:0xf68db3,rest?0x45438b:0xfe628a);
-    }
-    if(rest || thinking) dot(240+gaze,y+29,6,tint);
-    else arc(240+gaze,y+(sad?34:23),15,sad?-8:10,4,sad?tint:0xd9faff);
-    if(rest) {
-        spark(346,117,13,0x8a98ff);
-        spark(365,98,6,0xb3ceff);
-    }
+/* El medidor de reproducción da 0..100 con suavizado, no fonemas. */
+static unsigned opening(unsigned level) {
+    return level<8?0:level<32?1:level<62?2:3;
 }
 
 void face_draw_halo(uint16_t *pixels,enum codol_mood s,uint32_t ms,unsigned energy) {
-    if (!pixels || (unsigned)s>=MOODS) return;
+    if(!pixels || (unsigned)s>=MOODS) return;
     bool voice=s==LISTENING || s==SPEAKING || s==LEARNING;
     aurora_render(pixels,ms,voice?energy:0,s==SPEAKING || s==FAILURE);
 }
 
+enum face_damage face_update_voice(uint16_t *pixels,enum codol_mood s,
+                                   uint32_t ms,unsigned level,uint32_t prev_ms,unsigned prev_level) {
+    face_draw_halo(pixels,s,ms,level);
+    if(s==SPEAKING && opening(level)!=opening(prev_level)) {
+        face_draw_mouth(pixels,opening(level));
+        return FACE_MOUTH;
+    }
+    if(s==LISTENING) {
+        const uint16_t *next=listening_pose(ms);
+        if(next!=listening_pose(prev_ms)) {
+            body(pixels,next,0);
+            return FACE_BODY;
+        }
+    }
+    return FACE_HALO;
+}
+
+void face_draw_gesture(uint16_t *pixels,enum pelusa_gesture gesture,uint32_t ms) {
+    if(!pixels || (unsigned)gesture>=PELUSA_GESTURES) return;
+    sequence_t seq=clips[gesture].full;
+    unsigned gap=gesture==PELUSA_PARPADEAR?1200:0;
+    unsigned id=frame_at(seq,ms%(duration(seq)+gap));
+    bool speech=gesture==PELUSA_HABLAR;
+    memset(pixels,0,480*480*sizeof *pixels);
+    aurora_render(pixels,ms,speech && id?52:0,speech || gesture==PELUSA_ENFADARSE);
+    const uint16_t *data=gesture==PELUSA_RESPIRAR?idle_pose(ms):clips[gesture].poses[speech?0:id];
+    body(pixels,data,0);
+    if(speech) face_draw_mouth(pixels,id);
+}
+
+static void dot(uint16_t *pixels,int x,int y,int r,uint16_t color) {
+    for(int j=-r;j<=r;j++) for(int i=-r;i<=r;i++)
+        if(i*i+j*j<=r*r) pixels[(y+j)*480+x+i]=color;
+}
+
 void face_draw(uint16_t *pixels,enum codol_mood s,uint32_t ms,unsigned energy,int takes) {
-    static const char *const labels[MOODS]={
-        "DESCANSO","LISTO",NULL,"PENSANDO",NULL,"APRENDIENDO","REPITE"};
-    static const uint32_t colors[MOODS]={0x93acf5,0xb3dfff,0x7ceeff,0xd3c2ff,0xffc7aa,0xbcb2ff,0xff96ae};
-    if (!pixels || (unsigned)s>=MOODS) return;
+    /* Dejar el centro exacto cuando no hay texto o se usan las dos bandas.
+     * El aviso de modo de la BOX va debajo, a partir de y=407. */
+    static const struct {
+        enum pelusa_gesture gesture;
+        int dy;
+        const char *label;
+        uint16_t color;
+    } scene[MOODS]={
+        [REST]     ={PELUSA_DORMIR,      16,"DESCANSO",  0x957e},
+        [READY]    ={PELUSA_SALUDAR,     16,"LISTO",     0xb6ff},
+        [LISTENING]={PELUSA_ESCUCHAR,     0,NULL,        0},
+        [THINKING] ={PELUSA_PENSAR,       0,"PENSANDO",  0xd61f},
+        [SPEAKING] ={PELUSA_HABLAR,       0,NULL,        0},
+        [LEARNING] ={PELUSA_PREGUNTAR,    0,"APRENDIENDO",0xbd9f},
+        [FAILURE]  ={PELUSA_DUDA,       -16,"REPITE",    0xfcbb}
+    };
+    if(!pixels || (unsigned)s>=MOODS) return;
     memset(pixels,0,480*480*sizeof *pixels);
     face_draw_halo(pixels,s,ms,energy);
-    if(s==LISTENING || s==SPEAKING) return;
-    canvas=pixels;
-    float t=(ms%60000)*.001f;
-    if(s!=LEARNING) pebble(s,ms,t);
+    enum pelusa_gesture gesture=scene[s].gesture;
+    const uint16_t *data;
+    if(s==SPEAKING) data=pelusa_hablar[0];
+    else if(s==LISTENING) data=listening_pose(ms);
+    else if(s==READY && ms>=duration(clips[gesture].full))
+        data=idle_pose(ms-duration(clips[gesture].full));
+    else data=pose(gesture,ms);
+    body(pixels,data,scene[s].dy);
+    if(s==SPEAKING) face_draw_mouth(pixels,opening(energy));
+    uint16_t color=scene[s].color;
+    if(scene[s].label)
+        letters(pixels,scene[s].label,scene[s].dy<0?356:96,3,20,color);
     if(s==THINKING) {
-        for(int i=-1;i<=1;i++) dot(240+i*21,382-(int)(6*sinf(6*t-i*1.6f)),5,colors[s]);
+        float t=(ms%60000)*.006f;
+        for(int i=-1;i<=1;i++) dot(pixels,240+i*21,370-(int)(6*sinf(t-i*1.6f)),5,color);
     }
-    letters(pixels,labels[s],s==LEARNING?78:60,3,20,rgb(colors[s]));
-    if(s==LEARNING) {
-        for(int i=0;i<3;i++) {
-            dot(210+30*i,376,8,colors[s]);
-            if(i>=takes) dot(210+30*i,376,5,0x000000);
-        }
+    if(s==LEARNING) for(int i=0;i<3;i++) {
+        dot(pixels,210+30*i,370,8,color);
+        if(i>=takes) dot(pixels,210+30*i,370,5,0);
     }
 }

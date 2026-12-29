@@ -2,7 +2,7 @@
 
 Aplicación de banco para ESP32-S3-WROOM-1U-N8R8. La consola usa USB Serial/JTAG porque GPIO43 y GPIO44 forman parte del bus RGB. La configuración de partida usa flash de 8 MB, PSRAM octal, captura I²S a 16 kHz, detector acústico D1 y detección local de frase. La pantalla experimental y el envío de audio por red quedan desactivados de fábrica.
 
-![Siete expresiones dibujadas por el firmware](graficos/expresiones.png)
+![Pelusa saluda, escucha, piensa y habla](graficos/expresiones.png)
 
 ## Compilar
 
@@ -13,6 +13,8 @@ idf.py set-target esp32s3
 idf.py menuconfig
 idf.py build
 ```
+
+Pelusa v2 necesita la [tabla de particiones](partitions.csv) compartida por los dos proyectos. La aplicación pasa de 1.500 KiB a 6 MiB. Se conservan las posiciones y tamaños de NVS y PHY y el inicio de la aplicación en `0x10000`. Si ya existe un `sdkconfig`, elige **Partition Table → Custom partition table CSV** y usa `partitions.csv`. Comprueba con `idf.py partition-table` que `factory` mide `0x600000`. En el primer cambio usa `flash` para escribir también la tabla. No hace falta borrar NVS.
 
 Antes de conectar una placa, leer [el protocolo de alimentación](../A2/potencia/BANCO.md). Mantener JP1 y JP2 abiertos. Trabajar con simulador de batería y límites de banco verificados. El límite USB inicial puede ser insuficiente para el arranque. No usar la batería real. Comprobar tensiones y arranque con el pulsador libre. Conectar la antena a U1 antes de activar Wi-Fi. Tras validar el hardware, usar el puerto serie real.
 
@@ -60,7 +62,7 @@ La A2 y la BOX apuntan a **30 fps mientras hay voz**. Al entrar en escucha o res
 
 El [reloj de la animación](main/frame_stats.h) programa inicios cada 33.333 µs en modo rápido. Descuenta el coste de cada cuadro y evita acumular trabajo atrasado. Si el dibujo y la entrega ocupan más de unos 26,7 ms, la siguiente espera deja un margen de un cuarto del tiempo empleado. En escucha y respuesta el límite protege los turnos de otras tareas. No mide ni garantiza el consumo.
 
-La A2 prepara los cuadros completos fuera del barrido. En los cuadros consecutivos de voz escribe directamente en el borde del búfer RGB de ESP-IDF. Esto evita copiar 460.800 bytes por actualización. El controlador sigue sincronizando la caché y el LCD sigue leyendo la imagen. La BOX envía 63.168 píxeles por actualización del halo frente a 129.600 por cuadro completo. El primer cuadro tras cada cambio de estado sigue siendo completo.
+La A2 prepara los cuadros completos fuera del barrido. En los cuadros consecutivos de voz actualiza el halo y las partes de Pelusa que cambian en el búfer RGB de ESP-IDF. Esto evita copiar 460.800 bytes por actualización. El controlador sigue sincronizando la caché y el LCD sigue leyendo la imagen. La BOX envía 63.168 píxeles por actualización del halo frente a 129.600 por cuadro completo. El primer cuadro tras cada cambio de estado sigue siendo completo.
 
 Con la pantalla ya validada y activa, abre `idf.py monitor` y mantén una frase de varios segundos. Busca las líneas `halo` de los estados 2 (escucha), 4 (respuesta) y 5 (aprendizaje). Las ventanas duran unos dos segundos a partir de la primera entrega del estado.
 
@@ -73,23 +75,44 @@ Con la pantalla ya validada y activa, abre `idf.py monitor` y mantén una frase 
 
 Verifica visualmente la estabilidad del borde, sobre todo con Wi-Fi y audio a la vez. Comprueba que se mantienen las primeras sílabas y que no hay discontinuidades. Los fps de entrega no incluyen una comprobación óptica del barrido. Para contrastar la autonomía con la referencia, sigue la [prueba de carga A/B](../A2/autonomia/HALO.md). Las medidas de fluidez, consumo y autonomía en hardware están pendientes.
 
-## Diseño y pruebas locales
+## Pelusa v2
 
-[face.c](main/face.c) dibuja directamente en RGB565 a 480 × 480. Los ojos, el parpadeo, la mirada, los puntos de espera, el nivel de escucha y los tres indicadores de aprendizaje se calculan a partir del estado y del tiempo. El halo de [aurora.h](main/aurora.h) responde a la entrada al escuchar y a la salida al hablar. El volumen modifica el brillo y la anchura del degradado. La escucha usa tonos fríos y la respuesta, tonos cálidos. Los siete PNG son capturas del mismo código. El panel circular recorta el área exterior. Las conexiones están en [GPIO.csv](../A2/KiCad/GPIO.csv).
+El [motor en C](main/face.c) comparte los mismos gráficos con el simulador y las dos placas. Dibuja en RGB565 sobre negro a 480 × 480. La mascota ocupa 180 × 180 desde (150, 150). Se desplaza 16 píxeles hacia abajo con un rótulo superior y hacia arriba con el aviso inferior. Si hay contenido a ambos lados, vuelve al centro. En la BOX, el cuadro se adapta a 360 × 360 y el dispositivo añade un aviso de modo.
+
+| Estado | Qué hace Pelusa |
+|---|---|
+| Lista | Saluda una vez, respira en ciclos de 3,2 s y parpadea durante 280 ms después de una o dos respiraciones. |
+| Escucha | Hace el gesto de activación y acerca la mano a la oreja. El halo frío sigue la entrada. |
+| Pensando | Mira hacia arriba y repite el gesto mientras espera. |
+| Respuesta | Mantiene la pose frontal y abre la boca según la salida. El halo usa tonos cálidos. |
+| Aprendizaje | Inclina la cabeza. Los tres puntos indican las tomas guardadas. |
+| Error | Expresa duda y pide repetir. |
+| Descanso | Cierra los ojos y alterna dos poses en el simulador y en la BOX atenuada. La A2 apaga la pantalla inmediatamente. |
+
+Los tiempos se cuentan desde el inicio de cada estado. Ningún gesto retrasa la captura o la reproducción. El [visor local](graficos/pelusa/Pelusa-visor.html) y el menú contextual del [Mac](../prototipo/mac/) permiten ensayar las 21 secuencias. Los gestos de calendario, correo, búsqueda y celebración son recursos gráficos. La versión actual carece de conexiones a esos servicios.
+
+Las nueve bocas se ensayan en la secuencia de habla de ejemplo. En vivo se escogen las aperturas 0, 1, 2 y 3 con umbrales provisionales de 8, 32 y 62 sobre el medidor suavizado de 0 a 100. Para sincronizar vocales, el sintetizador tendría que proporcionar marcas temporales de visemas. La función `face_draw_mouth` admite los nueve índices en la postura frontal. Cada parche de 32 × 28 reemplaza la boca anterior y el pelo que la rodea en (224, 238).
+
+[El halo](main/aurora.h) preserva un disco central de 344 píxeles de diámetro. Durante la escucha y la respuesta, [frame_render](main/frame_stats.h) indica si hay que actualizar todo, solo el borde, el borde con la boca o el borde con la postura. El primer cuadro tras cada transición es completo. Las pruebas comparan 400 cuadros con un redibujado completo y comprueban las posiciones del texto y la mascota.
+
+### Recursos y pruebas locales
+
+Los [21 atlas transparentes](graficos/pelusa/atlas/) y [sus secuencias](graficos/pelusa/animaciones.json) contienen 89 fotogramas. El empaquetador compone sobre negro, recorta los márgenes de cada fila y conserva una sola base para las nueve bocas. Los datos de píxel suman 2.866.842 bytes en flash, aparte de punteros y tiempos. Los [archivos generados](main/pelusa/) ya están en el proyecto. El dispositivo evita decodificar PNG o abrir ficheros durante la animación.
+
+Desde `firmware`, usa Node.js y FFmpeg solo para regenerar o verificar los datos. Tras cambiar los atlas o tiempos, ejecuta el primer comando sin `--check` y revisa las secuencias del visor.
 
 ```sh
+node host/pack_pelusa.mjs --check
 sh test.sh
 python3 -B host/render.py
 ```
 
-Para añadir contenido durante la escucha o la respuesta, dibuja el fondo completo una vez con `face_draw`. Puedes mantener un círculo central de 344 píxeles de diámetro y refrescar solo los 68 píxeles exteriores con `face_draw_halo`. La prueba [test_halo.c](host/test_halo.c) comprueba que al volver al silencio se borra el resplandor anterior y se conservan los píxeles del centro. La BOX superpone su aviso de modo debajo del centro. Al actualizar el halo en la BOX, vuelve a dibujar el aviso antes de enviar el cuadro.
-
-La [demo del halo](graficos/halo.mp4) reproduce nueve segundos con niveles simulados, sin sonido. Para generarla de nuevo con FFmpeg en un equipo little-endian, desde la carpeta de firmware, ejecuta lo siguiente.
+La [demo de Pelusa](graficos/Pelusa.mp4) reproduce doce segundos con niveles simulados y sin sonido. Para generarla con FFmpeg en un equipo little-endian, ejecuta desde esta carpeta los siguientes comandos.
 
 ```sh
 tmp=$(mktemp -d)
 cc -std=c11 -O2 -Imain host/halo_demo.c main/face.c -lm -o "$tmp/halo_demo"
-"$tmp/halo_demo" | ffmpeg -y -f rawvideo -pixel_format rgb565le -video_size 480x480 -framerate 30 -i - -an -c:v libx264 -preset slow -crf 16 -pix_fmt yuv420p -movflags +faststart graficos/halo.mp4
+"$tmp/halo_demo" | ffmpeg -y -f rawvideo -pixel_format rgb565le -video_size 480x480 -framerate 30 -i - -an -c:v libx264 -preset slow -crf 16 -pix_fmt yuv420p -movflags +faststart graficos/Pelusa.mp4
 ```
 
 Las pruebas del firmware usan un compilador C11 y Python 3. Comprueban la captura simulada, el reconocimiento sintético y la generación gráfica. Se deben validar por separado los relojes, el nivel del audio, el reconocimiento de personas reales, el panel, Wi-Fi, HTTPS y el consumo de la placa.

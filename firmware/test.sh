@@ -3,11 +3,11 @@ set -eu
 cd "$(dirname "$0")"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-for test in vad kws face halo; do
+for test in vad kws face halo pelusa; do
   impl="main/$test.c"
   src="host/test_$test.c"
   if [ "$test" = face ]; then src=host/faces.c; fi
-  if [ "$test" = halo ]; then impl=main/face.c; fi
+  if [ "$test" = halo ] || [ "$test" = pelusa ]; then impl=main/face.c; fi
   "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -pedantic -Imain "$src" "$impl" -lm -o "$tmp/$test"
   if [ "$test" = face ]; then
     "$tmp/face" >"$tmp/faces.rgb565"

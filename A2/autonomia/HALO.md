@@ -2,6 +2,8 @@
 
 Queda pendiente medir la placa. Con el perfil previsto de 60 s de interacción por hora, cada 1 mA adicional durante toda la interacción suma 1,2 mAh en 72 h. En cambio, 1 mA adicional permanente suma 72 mAh. Con 2.500 mAh nominales y un 85 % útil supuesto, el presupuesto total es de 2.125 mAh, unos 29,514 mA de media.
 
+Para evaluar la versión con Pelusa v2, anota la revisión exacta de cada prueba. La comparación con la 1.2.4 incluye el coste de la mascota y el cambio de cadencia. Para aislar la mascota, conserva la cadencia adaptativa en ambos ensayos y compara por separado con la [revisión previa a Pelusa](https://github.com/vicktor/Codol/tree/24c30d583ecbe7cfedfda47c485f873b39ac399d). El comparador automatizado espera la referencia 1.2.4.
+
 ## Comparar dos ensayos
 
 Seguir el [protocolo de banco](LEEME.md#ensayo-propuesto-de-aceptación) y sus condiciones previas de seguridad. Usar la misma A2, pack, instrumento, perfil acústico, brillo, volumen, red, temperatura y estado inicial de carga. Repetir el mismo guion de voz con marcas relativas idénticas. Registrar el consumo completo, incluido el reposo. Alternar el orden entre repeticiones.

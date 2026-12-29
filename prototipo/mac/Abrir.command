@@ -8,14 +8,14 @@ case "${1-}" in
   ""|--test|--preview|--build) ;;
   *) echo 'Ejecuta ./Abrir.command, ./Abrir.command --build, ./Abrir.command --test o ./Abrir.command --preview' >&2; exit 2 ;;
 esac
-build="$PWD/build/1.2.4"
+build="$PWD/build/1.2.5"
 app="$build/Codol.app"
 exe="$app/Contents/MacOS/Codol"
 fw="../../firmware/main"
 mkdir -p "$build"
 chmod 755 "$build"
 export MACOSX_DEPLOYMENT_TARGET=13.0
-for file in Abrir.command Info.plist main.swift Capture.swift Bridge.* ../../firmware/graficos/hola.png "$fw"/face.[ch] "$fw"/aurora.h "$fw"/letters.h "$fw"/kws.[ch] "$fw"/vad.[ch]; do
+for file in Abrir.command Info.plist main.swift Capture.swift Bridge.* ../../firmware/graficos/hola.png "$fw"/face.[ch] "$fw"/pelusa/* "$fw"/aurora.h "$fw"/letters.h "$fw"/kws.[ch] "$fw"/vad.[ch]; do
     if [ ! -x "$exe" ] || [ "$file" -nt "$exe" ] || [ "${1-}" = '--test' ]; then
         echo 'Preparando Còdol para Mac…'
         temp="$(mktemp -d "$build/tmp.XXXXXXXX")"

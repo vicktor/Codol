@@ -6,6 +6,8 @@ La imagen de la izquierda se genera 30 veces por segundo con el suavizado del si
 
 ## Reproducir la prueba
 
+Para repetir el vídeo original sin mascota, usa una copia de la [revisión anterior a Pelusa](https://github.com/vicktor/Codol/tree/24c30d583ecbe7cfedfda47c485f873b39ac399d). La [demo actual](../../firmware/graficos/Pelusa.mp4) muestra el motor con Pelusa.
+
 En macOS, con las herramientas de línea de comandos de Xcode y FFmpeg, ejecuta desde la raíz del proyecto lo siguiente.
 
 ```sh
