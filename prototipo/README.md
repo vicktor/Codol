@@ -36,7 +36,7 @@ Para voz por red, configurar **Codol BOX Rev2.0** en `idf.py menuconfig`. Introd
 
 Una vez confirmada la revisión y guardada una copia recuperable del firmware de fábrica, conectar únicamente la placa de prueba y ejecutar `idf.py -p "$PUERTO" flash monitor` con PUERTO definido para la BOX. La programación reemplaza la aplicación instalada. Revisar por USB el [identificador del panel](PANEL.md) y la detección de los dos códecs antes de evaluar el sonido.
 
-Para [medir la fluidez del halo](../firmware/README.md#medir-la-fluidez-en-el-esp32-s3), busca `halo` en la consola durante una frase de más de dos segundos. La BOX apunta a 16,7 fps en actividad. El tiempo de entrega incluye la conversión a 360 × 360 y el envío de las franjas al panel.
+Para [medir la fluidez del halo](../firmware/README.md#medir-la-fluidez-en-el-esp32-s3), busca `halo` en la consola durante una frase de más de dos segundos. La BOX apunta a 30 fps en la escucha y la respuesta con voz, y 10 fps en las pausas. El tiempo de entrega incluye la conversión a 360 × 360 y el envío al panel. En cuadros consecutivos del halo, [22 ventanas](main/panel.h) cubren el borde y el aviso de modo. Se envían 126.336 bytes de píxeles frente a los 259.200 del cuadro completo. El primer cuadro de cada estado se envía entero. En los dos paneles admitidos hay que verificar que no quedan restos al bajar el volumen, volver al saludo o apagar el equipo.
 
 ## Criterios para enseñar el prototipo
 

@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include "sdkconfig.h"
@@ -28,10 +29,17 @@ static const char *TAG="codol";
 static vad_t vad;
 static uint8_t blob[CODOL_KWS_MAX_BLOB];
 static int16_t block[FRAME],*utterance,*answer;
+#if CONFIG_CODOL_PANEL_EXPERIMENTAL
 static uint16_t *pixels;
+static frame_stats_t stats;
+static atomic_uint mic_view;
+enum { MIC_ACTIVE=256 };
+static uint32_t painted,interval_ms=100;
+static bool animating;
+#endif
 static nvs_handle_t nv;
 static enum codol_mood mood=REST;
-static uint32_t since,painted,interval_ms=100;
+static uint32_t since;
 static bool on;
 static uint32_t now(void) { return (uint32_t)(esp_timer_get_time()/1000); }
 static bool save_voice(void) {
@@ -44,29 +52,34 @@ static bool save_voice(void) {
     memset(blob,0,sizeof blob);
     return saved;
 }
-static esp_err_t draw_frame(enum codol_mood state,int takes,unsigned energy) {
-    static frame_stats_t stats;
+#if CONFIG_CODOL_PANEL_EXPERIMENTAL
+/* El primer cuadro de un estado se prepara fuera del barrido. En los
+ * siguientes se actualiza sólo la corona del propio búfer RGB. */
+static esp_err_t draw_frame(enum codol_mood state,int takes,unsigned energy,bool activity) {
     int64_t start=esp_timer_get_time();
-    frame_render(&stats,pixels,state,start,energy,takes);
+    bool direct=frame_voice(state) && frame_continues(&stats,state,start);
+    uint16_t *target=direct?codol_display_buffer():pixels;
+    if(!target) return ESP_ERR_INVALID_STATE;
+    frame_render(&stats,target,state,start,energy,takes);
     int64_t drawn=esp_timer_get_time();
-    esp_err_t result=codol_display_draw(pixels);
-    if(result==ESP_OK) frame_sample(&stats,start,drawn,esp_timer_get_time());
+    esp_err_t result=codol_display_draw(target);
+    if(result==ESP_OK) {
+        frame_sample(&stats,start,drawn,esp_timer_get_time());
+        frame_schedule(&stats,activity);
+    }
     return result;
 }
 static void paint(void) {
-    if(!on) return;
     painted=now();
-    ESP_ERROR_CHECK(draw_frame(mood,codol_kws_count(),vad.energy));
-    /* Dejar tiempo al lector I²S si el cuadro tarda más de 30 ms. */
-    interval_ms=frame_interval(mood,now()-painted);
+    ESP_ERROR_CHECK(draw_frame(mood,codol_kws_count(),vad.energy,false));
+    /* El aprendizaje sigue en la tarea de captura. */
+    uint32_t cost=now()-painted;
+    interval_ms=mood==LEARNING?(cost>30?2*cost:60):100;
 }
 
-#if CONFIG_CODOL_PANEL_EXPERIMENTAL
-/* La tarea principal enciende y pinta el primer cuadro antes de ceder el
- * búfer. Conserva el control exclusivo de U8, táctil, I2S y red. La tarea
- * gráfica sólo usa draw_bitmap con el panel ya iluminado. No hay acceso
- * simultáneo al lienzo de face.c ni apagado durante una transferencia RGB.
- */
+/* La tarea principal cede el búfer tras el primer cuadro. Conserva el
+ * control de U8, táctil, I²S y red. La tarea de pantalla sólo recibe
+ * un nivel y un bit de actividad, nunca accede al VAD ni a sus muestras. */
 static TaskHandle_t animator;
 static SemaphoreHandle_t frame_done;
 static struct {
@@ -82,10 +95,20 @@ static void animate(void *unused) {
          * consulta local termine antes de que se ejecute esta tarea. */
         ulTaskNotifyTake(pdFALSE,portMAX_DELAY);
         esp_err_t result=ESP_OK;
-        while(!ulTaskNotifyTake(pdFALSE,pdMS_TO_TICKS(40)+1)) {
-            if(result!=ESP_OK) continue;
-            unsigned level=animation.state==SPEAKING ? codol_audio_output_level() : 0;
-            result=draw_frame(animation.state,animation.takes,level);
+        for(;;) {
+            TickType_t wait=pdMS_TO_TICKS(frame_wait_ms(&stats,esp_timer_get_time()));
+            if(ulTaskNotifyTake(pdFALSE,result==ESP_OK?(wait?wait:1):portMAX_DELAY)) break;
+            unsigned level=0;
+            bool activity=false;
+            if(animation.state==SPEAKING) {
+                level=codol_audio_output_level();
+                activity=level>1;
+            } else if(animation.state==LISTENING) {
+                unsigned v=atomic_load_explicit(&mic_view,memory_order_relaxed);
+                level=v&255;
+                activity=(v&MIC_ACTIVE)!=0;
+            }
+            result=draw_frame(animation.state,animation.takes,level,activity);
         }
         /* Un error gráfico se atiende en la tarea principal después de
          * silenciar el amplificador y descartar el eco del micrófono. */
@@ -94,6 +117,8 @@ static void animate(void *unused) {
     }
 }
 static void animation_start(void) {
+    animating=true;
+    atomic_store_explicit(&mic_view,0,memory_order_relaxed);
     animation.state=mood;
     animation.takes=codol_kws_count();
     xTaskNotifyGive(animator);
@@ -101,14 +126,15 @@ static void animation_start(void) {
 static void animation_stop(void) {
     xTaskNotifyGive(animator);
     xSemaphoreTake(frame_done,portMAX_DELAY);
+    animating=false;
     ESP_ERROR_CHECK(animation.result);
 }
-#else
-static void animation_start(void) {}
-static void animation_stop(void) {}
 #endif
 
 static void transition(enum codol_mood next) {
+#if CONFIG_CODOL_PANEL_EXPERIMENTAL
+    if(animating) animation_stop();
+#endif
     vad_reset(&vad);
     mood=next;
 #if CONFIG_CODOL_PANEL_EXPERIMENTAL
@@ -122,6 +148,7 @@ static void transition(enum codol_mood next) {
         if(!on) ESP_ERROR_CHECK(codol_display_power(true));
         on=true;
         paint();
+        if(frame_voice(next) || next==THINKING) animation_start();
     }
 #endif
     since=now();
@@ -182,15 +209,14 @@ static void handle_voice(size_t n) {
         if(n<4000) return;
         transition(THINKING);
         size_t count=RESPONSE_FRAMES;
-        animation_start();
         esp_err_t e=voice_query(utterance,n,answer,&count);
-        animation_stop();
         if(e==ESP_OK || e==ESP_ERR_NOT_SUPPORTED) {
             transition(SPEAKING);
-            animation_start();
             esp_err_t playback=e==ESP_OK ? codol_audio_play(answer,count) : codol_audio_beep();
             if(e==ESP_OK) memset(answer,0,count*sizeof(*answer));
+#if CONFIG_CODOL_PANEL_EXPERIMENTAL
             animation_stop();
+#endif
             ESP_ERROR_CHECK(playback);
             transition(READY);
         } else {
@@ -226,7 +252,7 @@ void app_main(void) {
     ESP_ERROR_CHECK(pixels?ESP_OK:ESP_ERR_NO_MEM);
     frame_done=xSemaphoreCreateBinary();
     ESP_ERROR_CHECK(frame_done?ESP_OK:ESP_ERR_NO_MEM);
-    BaseType_t created=xTaskCreate(animate,"codol_lcd",6144,NULL,tskIDLE_PRIORITY+1,&animator);
+    BaseType_t created=xTaskCreatePinnedToCore(animate,"codol_lcd",6144,NULL,tskIDLE_PRIORITY+1,&animator,1);
     ESP_ERROR_CHECK(created==pdPASS?ESP_OK:ESP_ERR_NO_MEM);
 #endif
 #if CONFIG_PM_ENABLE
@@ -254,11 +280,25 @@ void app_main(void) {
             memset(utterance,0,ASK_FRAMES*sizeof(*utterance));
             transition(REST);
         }
-        if(on && now()-painted>=interval_ms) paint();
-        if(gpio_get_level(KEY)) { vad_reset(&vad); continue; }
+#if CONFIG_CODOL_PANEL_EXPERIMENTAL
+        if(on && !animating && now()-painted>=interval_ms) paint();
+#endif
+        if(gpio_get_level(KEY)) {
+            vad_reset(&vad);
+#if CONFIG_CODOL_PANEL_EXPERIMENTAL
+            if(mood==LISTENING) atomic_store_explicit(&mic_view,0,memory_order_relaxed);
+#endif
+            continue;
+        }
         if(mood==REST||mood==READY||mood==LEARNING||mood==LISTENING) {
             size_t cap=mood==LISTENING?ASK_FRAMES:CODOL_KWS_MAX_SAMPLES;
             size_t n=(mood==LISTENING?vad_feed:vad_feed_wake)(&vad,block,utterance,cap);
+#if CONFIG_CODOL_PANEL_EXPERIMENTAL
+            if(mood==LISTENING) {
+                unsigned view=vad.energy | (vad.active && !vad.quiet?MIC_ACTIVE:0);
+                atomic_store_explicit(&mic_view,view,memory_order_relaxed);
+            }
+#endif
             if(n) {
                 handle_voice(n);
                 memset(utterance,0,cap*sizeof(*utterance));

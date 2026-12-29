@@ -16,6 +16,7 @@
 
 enum { CS=1, CK=2, DIN=4, RESET_LCD=8, RESET_TP=16, AMP=32, POWER=64, IRQ_TP=128 };
 static const char *TAG="panel";
+static void *scanout;
 static i2c_master_bus_handle_t bus;
 static i2c_master_dev_handle_t expander;
 static uint8_t out;
@@ -115,11 +116,15 @@ static esp_err_t start_panel(void) {
     };
     for(int i=0;i<16;++i) cfg.data_gpio_nums[i]=pins[i];
     TRY(esp_lcd_new_rgb_panel(&cfg,&lcd));
+    /* IDF 5.4.2 reconoce su propio búfer en draw_bitmap y sincroniza
+     * la caché sin copiar el cuadro. El último argumento termina la lista. */
+    TRY(esp_lcd_rgb_panel_get_frame_buffer(lcd,1,&scanout,(void **)NULL));
     TRY(esp_lcd_panel_reset(lcd));
     TRY(esp_lcd_panel_init(lcd));
     return init_st7701();
 }
 static esp_err_t stop_panel(bool orderly) {
+    scanout=NULL;
     TRY(brightness(0));
     if(orderly&&lcd) {
         TRY(command(0x28,NULL,0));
@@ -164,6 +169,7 @@ esp_err_t codol_display_power(bool enabled) {
     return enabled?ESP_ERR_NOT_SUPPORTED:ESP_OK;
 #endif
 }
+uint16_t *codol_display_buffer(void) { return scanout; }
 esp_err_t codol_display_draw(const uint16_t *pixels) {
 #if CONFIG_CODOL_PANEL_EXPERIMENTAL
     if(!lcd||!pixels) return ESP_ERR_INVALID_STATE;

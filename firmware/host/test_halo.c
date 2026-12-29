@@ -50,12 +50,73 @@ static void test_frames(void) {
     assert(!frame_sample(&stats,t,t+10000,t+18000));
     frame_render(&stats,pixels,SPEAKING,t+2000000,0,0);
     assert(!stats.window && !stats.level);
-    assert(frame_interval(LISTENING,30)==60 && frame_interval(LEARNING,45)==90);
-    assert(frame_interval(READY,30)==100);
+    frame_sample(&stats,t+2000000,t+2010000,t+2018000);
+    frame_schedule(&stats,false);
+    assert(stats.fast && stats.deadline==t+2033333);
+    assert(!frame_render(&stats,pixels,READY,t+2034000,0,0));
+    assert(!stats.fast && !stats.window && !stats.deadline);
+    assert(!frame_render(&stats,pixels,LISTENING,t+2134000,0,0));
+    frame_sample(&stats,t+2134000,t+2144000,t+2152000);
+    assert(frame_render(&stats,pixels,LISTENING,t+2167000,100,0));
+    assert(stats.level==67);
+}
+
+/* Simula el temporizador y el tick de 1 ms, no el rendimiento del chip. */
+static void test_pacing(enum codol_mood mood) {
+    const int64_t epoch=6000000000LL;
+    int64_t start=epoch;
+    frame_stats_t s={.mood=mood};
+    unsigned reports=0;
+    for(unsigned n=0;n<301;n++) {
+        assert(start>=epoch+n*33333LL && start<epoch+n*33333LL+1000);
+        s.started=start;
+        int64_t drawn=start+9000+(n%7)*997;
+        int64_t done=drawn+6500;
+        unsigned fps10=frame_sample(&s,start,drawn,done);
+        if(fps10) {
+            assert(fps10>=298 && fps10<=302);
+            ++reports;
+        }
+        frame_schedule(&s,true);
+        assert(s.fast && s.deadline==epoch+(n+1)*33333LL);
+        start=done+1000*frame_wait_ms(&s,done);
+    }
+    assert(reports>=4);
+    /* Mantener la cadencia entre sílabas, bajar en pausas y volver
+     * al ritmo activo sin recuperar plazos viejos. */
+    for(unsigned n=0;n<12;n++) {
+        s.started=start;
+        frame_sample(&s,start,start+4000,start+7000);
+        frame_schedule(&s,false);
+        if(n<6) assert(s.fast);
+        if(n>=7) assert(!s.fast);
+        start=s.deadline;
+    }
+    assert(start-s.started==100000);
+    s.started=start;
+    frame_sample(&s,start,start+4000,start+7000);
+    frame_schedule(&s,true);
+    assert(s.fast && s.deadline-start==33333);
+    /* Con 40 ms de trabajo se dejan 10 ms de descanso. */
+    start=s.deadline;
+    s.started=start;
+    frame_sample(&s,start,start+30000,start+40000);
+    frame_schedule(&s,true);
+    assert(s.deadline-start==50000);
+    assert(frame_wait_ms(&s,start+40000)==10 && frame_wait_ms(&s,start+70000)==1);
+    /* Un cambio de estado borra plazos, nivel y contadores. */
+    assert(!frame_render(&s,pixels,REST,start+50000,0,0));
+    assert(!s.fast && !s.voiced_count && !s.deadline && !s.level);
+    frame_sample(&s,s.started,s.started+8000,s.started+20000);
+    frame_schedule(&s,false);
+    assert(s.deadline-s.started==150000);
 }
 
 int main(void) {
     test_frames();
+    test_pacing(LISTENING);
+    test_pacing(SPEAKING);
+    puts("Reloj simulado. 30 fps en voz, 10 en pausa y freno por sobrecarga verificados.");
     static const enum codol_mood modes[] = {LISTENING, SPEAKING, LEARNING};
     enum { COUNT = sizeof modes/sizeof modes[0] };
     static uint16_t snapshots[COUNT][N];

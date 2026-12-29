@@ -8,7 +8,8 @@
  * color y profundidad. Las filas del LCD solo requieren aritmética entera
  * dentro del bucle de píxeles. La tarea de pantalla posee ambas tablas. */
 enum { AURORA_RADIUS = 240, AURORA_QUARTER = 128 };
-typedef struct { uint8_t r, g, b, fall; } aurora_beam;
+/* De mayor a menor, caída, rojo, verde y azul. */
+typedef uint32_t aurora_beam;
 static aurora_beam aurora_ring[4 * AURORA_QUARTER];
 
 /* El radio útil se mantiene aunque crezca la zona visible del degradado.
@@ -45,7 +46,7 @@ static uint8_t aurora_channel(float light, float glint, float max)
     return (uint8_t)(value<max?value:max);
 }
 
-static void aurora_profile(uint32_t ms, unsigned energy, bool speaking)
+static unsigned aurora_profile(uint32_t ms, unsigned energy, bool speaking)
 {
     static const uint8_t cool[4][3] = {
         {24,234,244}, {36,116,255}, {120,65,255}, {242,80,221}
@@ -67,6 +68,7 @@ static void aurora_profile(uint32_t ms, unsigned energy, bool speaking)
         sn[k]=sinf(phase[k]); co[k]=cosf(phase[k]);
         ds[k]=sinf(step); dc[k]=cosf(step);
     }
+    unsigned min_fall=255;
     for(int i=0;i<4*AURORA_QUARTER;i++) {
         float hue = 1.5f + .56f*sn[0] + .93f*sn[1];
         float swell = .5f + .13f*sn[2] + .18f*sn[3] + .12f*sn[4] + .07f*sn[5];
@@ -79,30 +81,31 @@ static void aurora_profile(uint32_t ms, unsigned energy, bool speaking)
         float a = (1.f-f)*gain, b = f*gain;
         const uint8_t *lo = palette[j], *hi = palette[j+1];
         /* Normalizar R²-r² a 0..256, con la caída en punto fijo Q12. */
-        aurora_ring[i] = (aurora_beam){
-            aurora_channel(a*lo[0]+b*hi[0],glint,248.f),
-            aurora_channel(a*lo[1]+b*hi[1],glint,252.f),
-            aurora_channel(a*lo[2]+b*hi[2],glint,248.f),
-            (uint8_t)(.5f + 1048576.f/(width*(2*AURORA_RADIUS-width)))
-        };
+        uint32_t red=aurora_channel(a*lo[0]+b*hi[0],glint,248.f);
+        uint32_t green=aurora_channel(a*lo[1]+b*hi[1],glint,252.f);
+        uint32_t blue=aurora_channel(a*lo[2]+b*hi[2],glint,248.f);
+        uint32_t fall=(uint8_t)(.5f + 1048576.f/(width*(2*AURORA_RADIUS-width)));
+        if(fall<min_fall) min_fall=fall;
+        aurora_ring[i]=(fall<<24)|(red<<16)|(green<<8)|blue;
         for(int k=0;k<6;k++) {
             float next=sn[k]*dc[k]+co[k]*ds[k];
             co[k]=co[k]*dc[k]-sn[k]*ds[k];
             sn[k]=next;
         }
     }
+    return min_fall;
 }
 
 static inline uint16_t aurora_pixel(aurora_beam light, unsigned depth, unsigned dither)
 {
-    unsigned u=(depth*light.fall)>>12;
+    unsigned u=(depth*(light>>24))>>12;
     if(u>=256) return 0;
-    /* El tramado fijo suaviza RGB565 sin parpadeos en las sombras. */
+    /* El tramado fijo suaviza RGB565. Los productos de R y B caben en
+     * sus 16 bits incluso con el máximo sesgo (248 × 255 + 15 × 128). */
     unsigned alpha=aurora_map.fade[u];
-    unsigned r=(light.r*alpha+dither*128)>>11;
-    unsigned g=(light.g*alpha+dither*64)>>10;
-    unsigned b=(light.b*alpha+dither*128)>>11;
-    return (uint16_t)((r<<11) | (g<<5) | b);
+    unsigned rb=(light&0xff00ff)*alpha+dither*0x800080;
+    unsigned g=((light>>8)&255)*alpha+dither*64;
+    return (uint16_t)(((rb>>16)&0xf800) | ((g>>5)&0x7e0) | ((rb>>11)&31));
 }
 
 static void aurora_render(uint16_t *pixels, uint32_t ms, unsigned energy, bool speaking)
@@ -110,20 +113,42 @@ static void aurora_render(uint16_t *pixels, uint32_t ms, unsigned energy, bool s
     static const uint8_t bayer[4][4]={{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
     enum { R=AURORA_RADIUS, Q=AURORA_QUARTER };
     aurora_prepare();
-    aurora_profile(ms,energy,speaking);
-    for(int y=0;y<480;y++) {
-        int dy=y-R, ay=dy<0?-dy:dy;
+    unsigned min_fall=aurora_profile(ms,energy,speaking);
+    /* Si la caída más lenta ya da u >= 256, las cuatro direcciones se
+     * apagan. Limpiar esa franja evita dejar restos de la sílaba anterior. */
+    unsigned max_depth=((256U<<12)-1)/min_fall;
+    /* Un cálculo de ángulo y profundidad por grupo de cuatro píxeles.
+     * El centro está en (240,240). Cada reflejo conserva su propio tramado. */
+    for(int y=1;y<R;y++) {
+        int ay=R-y;
         int outer=aurora_map.last[ay];
         int inner=aurora_map.first[ay];
-        uint16_t *row=pixels+y*480;
-        const uint8_t *dither=bayer[y&3];
-        for(int dx=inner;dx<=outer;dx++) {
-            /* Proyección continua por cuadrantes sin atan2 por píxel. */
-            int offset=(ay*aurora_map.reciprocal[dx+ay]+32768)>>16;
-            int i=dy<0?-offset:offset;
-            unsigned depth=R*R-dy*dy-dx*dx;
-            row[R-dx]=aurora_pixel(aurora_ring[2*Q-i],depth,dither[(R-dx)&3]);
-            if(dx<R) row[R+dx]=aurora_pixel(aurora_ring[(4*Q+i)%(4*Q)],depth,dither[(R+dx)&3]);
+        uint16_t *top=pixels+y*480+R;
+        uint16_t *bot=pixels+(480-y)*480+R;
+        const uint8_t *dt=bayer[y&3], *db=bayer[(480-y)&3];
+        int dx=inner;
+        for(;dx<=outer && (unsigned)(R*R-ay*ay-dx*dx)>max_depth;dx++) {
+            top[-dx]=0; top[dx]=0;
+            bot[-dx]=0; bot[dx]=0;
+        }
+        for(;dx<=outer;dx++) {
+            int i=(ay*aurora_map.reciprocal[dx+ay]+32768)>>16;
+            unsigned depth=R*R-ay*ay-dx*dx;
+            int left=(R-dx)&3, right=(R+dx)&3;
+            top[-dx]=aurora_pixel(aurora_ring[2*Q+i],depth,dt[left]);
+            top[dx]=aurora_pixel(aurora_ring[(4*Q-i)%(4*Q)],depth,dt[right]);
+            bot[-dx]=aurora_pixel(aurora_ring[2*Q-i],depth,db[left]);
+            bot[dx]=aurora_pixel(aurora_ring[i],depth,db[right]);
         }
     }
+    /* La fila central y los extremos de los ejes no tienen pareja.
+     * Los puntos simétricos a (0,R) y (R,0) quedarían fuera del lienzo. */
+    uint16_t *mid=pixels+R*480+R;
+    for(int dx=aurora_map.first[0];dx<R;dx++) {
+        unsigned depth=R*R-dx*dx;
+        mid[-dx]=aurora_pixel(aurora_ring[2*Q],depth,bayer[0][(R-dx)&3]);
+        mid[dx]=aurora_pixel(aurora_ring[0],depth,bayer[0][(R+dx)&3]);
+    }
+    mid[-R]=aurora_pixel(aurora_ring[2*Q],0,0);
+    pixels[R]=aurora_pixel(aurora_ring[3*Q],0,0);
 }

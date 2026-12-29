@@ -40,9 +40,9 @@ El equipo mantiene activo el micrófono en espera. El modo de reposo apaga el pa
 
 Configurar [el servidor](../relay/README.md) por separado. Tras probar el panel, habilitar CODOL_VOICE en menuconfig. Introducir SSID, clave Wi-Fi, URL HTTPS completa terminada en /voice y un token exclusivo del dispositivo de al menos 32 caracteres. Configurar el mismo secreto en CODOL_TOKEN en el servidor. La clave del proveedor pertenece exclusivamente al servidor. Se requiere hora sincronizada por SNTP y un certificado público de confianza. Mantener privados sdkconfig, binarios personalizados, volcados y grabaciones. Informar a las personas que puedan ser grabadas antes de usarlo.
 
-## Animación durante la consulta y la respuesta
+## Animación durante la escucha, la consulta y la respuesta
 
-Con `CONFIG_CODOL_PANEL_EXPERIMENTAL` activo, [main.c](main/main.c) crea una tarea gráfica con 6 KiB de pila. La tarea principal enciende el panel, dibuja el primer cuadro y cede el búfer de imagen durante la consulta HTTPS y la reproducción. La tarea gráfica espera unos 40 ms entre dibujos. La frecuencia final depende del tiempo de renderizado y de la transferencia al LCD. Al terminar cada operación, la tarea principal espera a que se devuelva el búfer antes de cambiar de estado o apagar la pantalla. Solo ella maneja el táctil y el expansor I²C compartido por el panel y el amplificador.
+Con `CONFIG_CODOL_PANEL_EXPERIMENTAL` activo, [main.c](main/main.c) crea una tarea gráfica en el segundo núcleo con 6 KiB de pila. La tarea principal enciende el panel, dibuja el primer cuadro de cada estado y cede la imagen durante la escucha, la consulta HTTPS y la reproducción. El lector I²S publica el nivel y la actividad de voz en una sola variable atómica. La tarea gráfica se detiene antes de cambiar de estado o apagar la pantalla. Solo la tarea principal maneja el táctil y el expansor I²C compartido por el panel y el amplificador.
 
 | Estado | Señal que recibe el motor gráfico |
 |---|---|
@@ -56,9 +56,22 @@ En banco, contrastar la animación con la señal I²S y el silencio entre frases
 
 ### Medir la fluidez en el ESP32-S3
 
-En escucha y aprendizaje, la A2 intenta iniciar un cuadro cada 60 ms (16,7 fps). Si tarda más de 30 ms en dibujarlo y entregarlo, duplica ese tiempo para fijar el siguiente intervalo y dejar margen a la captura. La BOX usa una tarea independiente con un periodo objetivo de 60 ms. En ambas, después del primer cuadro de escucha o respuesta solo se vuelve a dibujar el borde. El controlador sigue recibiendo el cuadro completo.
+La A2 y la BOX apuntan a **30 fps mientras hay voz**. Al entrar en escucha o respuesta se inicia una ventana rápida de 240 ms. Cada cuadro con habla detectada en el micrófono o nivel de salida superior a 1 sobre 100 prolonga esa ventana. En las pausas largas se baja a 10 fps. La siguiente actualización puede tardar hasta un periodo lento más el tiempo de dibujo y entrega. Durante la consulta se buscan 12,5 fps y durante el aprendizaje unos 16,7. La A2 sigue apagando el panel en reposo. La BOX mantiene su modo de espera atenuado.
 
-Con la pantalla ya validada y activa, abre `idf.py monitor` y mantén una frase más de dos segundos. Busca las líneas `halo` del [medidor](main/frame_stats.h). Cada ventana de unos dos segundos empieza tras la primera entrega de ese estado. Los estados 2, 4 y 5 corresponden a escucha, respuesta y aprendizaje. El campo `fps` mide entregas completadas por segundo, incluidas las pausas. Los campos `dibujo_us` y `entrega_us` son promedios en microsegundos de dibujo y del tiempo dentro del controlador. El campo `max_us` recoge el peor tiempo conjunto. El barrido físico del LCD queda fuera de esta medición. Contrasta los datos con la imagen y comprueba también que no se pierden bloques de voz.
+El [reloj de la animación](main/frame_stats.h) programa inicios cada 33.333 µs en modo rápido. Descuenta el coste de cada cuadro y evita acumular trabajo atrasado. Si el dibujo y la entrega ocupan más de unos 26,7 ms, la siguiente espera deja un margen de un cuarto del tiempo empleado. En escucha y respuesta el límite protege los turnos de otras tareas. No mide ni garantiza el consumo.
+
+La A2 prepara los cuadros completos fuera del barrido. En los cuadros consecutivos de voz escribe directamente en el borde del búfer RGB de ESP-IDF. Esto evita copiar 460.800 bytes por actualización. El controlador sigue sincronizando la caché y el LCD sigue leyendo la imagen. La BOX envía 63.168 píxeles por actualización del halo frente a 129.600 por cuadro completo. El primer cuadro tras cada cambio de estado sigue siendo completo.
+
+Con la pantalla ya validada y activa, abre `idf.py monitor` y mantén una frase de varios segundos. Busca las líneas `halo` de los estados 2 (escucha), 4 (respuesta) y 5 (aprendizaje). Las ventanas duran unos dos segundos a partir de la primera entrega del estado.
+
+| Campo | Qué comprobar |
+|---|---|
+| `fps` | Entregas por segundo, incluidas las pausas |
+| `fps_voz`, `n_voz` | Frecuencia e intervalos en modo rápido, incluidos el arranque y la cola de 240 ms. Si el contador es cero, no hay muestra rápida |
+| `dibujo_us`, `entrega_us` | Tiempo medio de dibujo y dentro del controlador, en microsegundos |
+| `max_us` | Peor tiempo conjunto de dibujo y entrega en la ventana |
+
+Verifica visualmente la estabilidad del borde, sobre todo con Wi-Fi y audio a la vez. Comprueba que se mantienen las primeras sílabas y que no hay discontinuidades. Los fps de entrega no incluyen una comprobación óptica del barrido. Para contrastar la autonomía con la referencia, sigue la [prueba de carga A/B](../A2/autonomia/HALO.md). Las medidas de fluidez, consumo y autonomía en hardware están pendientes.
 
 ## Diseño y pruebas locales
 

@@ -12,7 +12,9 @@ Prototipo de asistente de voz con ESP32-S3, pantalla circular táctil y un perfi
 
 El simulador usa las mismas rutinas de dibujo, detección de voz y comparación de frases que el ESP32. El audio se procesa en el Mac de forma predeterminada. El [servidor de IA](relay/README.md) es opcional. Para probar una conversación, [Con_IA.command](prototipo/mac/Con_IA.command) arranca la app y el servidor juntos y solicita la clave solo para la sesión. Para descargar el proyecto completo, usa el [ZIP de la rama principal](https://github.com/vicktor/Codol/archive/refs/heads/main.zip).
 
-En la versión **1.2.4** del Mac, el halo del borde reacciona al volumen y deja el centro libre. Puedes ver la [demo de nueve segundos](firmware/graficos/halo.mp4) o pulsar **Ver demo sin micrófono** en el simulador. La [comparativa a 30 y 16,7 fps](pruebas/halo/) simula cómo cambia el movimiento entre ambas cadencias.
+En la versión **1.2.4** del Mac, el halo del borde reacciona al volumen y deja el centro libre. Puedes ver la [demo de nueve segundos](firmware/graficos/halo.mp4) o pulsar **Ver demo sin micrófono** en el simulador. La [comparativa de referencia](pruebas/halo/) muestra cómo cambia el movimiento entre 30 y 16,7 fps simulados.
+
+El firmware de la A2 y la BOX ahora busca **30 fps con voz y 10 fps en las pausas**. El objetivo está pendiente de [medición en placa](firmware/README.md#medir-la-fluidez-en-el-esp32-s3). La [comparación de consumo de la A2](A2/autonomia/HALO.md) evalúa por separado la diferencia respecto a la versión anterior y el objetivo de 72 horas.
 
 Para probar varias veces «Hola, Còdol», graba tres tomas nuevas y pulsa **Escucha continua**. Tienes un minuto de prueba local. Si un intento falla, para la escucha y pulsa **Sí, era mi frase**. Si reconoce otra frase por error, pulsa **Era otra frase**. Las correcciones se conservan solo durante esa sesión. Consulta los [resultados y las pruebas reproducibles de activación](pruebas/README.md).
 

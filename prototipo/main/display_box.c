@@ -127,16 +127,19 @@ esp_err_t box_init(void) {
     TRY(ledc_channel_config(&light));
     return start_panel();
 }
-esp_err_t box_draw(const uint16_t *src,bool resting) {
+esp_err_t box_draw(const uint16_t *src,bool resting,bool halo_only) {
     static int light=-1;
-    const uint8_t cols[]={0,0,(SIDE-1)>>8,(SIDE-1)&255};
-    for(int y=0;y<SIDE;y+=LINES) {
-        stripe(dma,src,y);
-        int last=y+LINES-1;
-        uint8_t rows[]={y>>8,y&255,last>>8,last&255};
+    halo_only=halo_only && !resting && light>=0;
+    unsigned count=halo_only?HALO_WINDOWS:FULL_WINDOWS;
+    for(unsigned i=0;i<count;++i) {
+        panel_window_t r=panel_window(i,halo_only);
+        panel_pack(dma,src,r);
+        unsigned right=r.x+r.w-1,bottom=r.y+r.h-1;
+        uint8_t cols[]={r.x>>8,r.x&255,right>>8,right&255};
+        uint8_t rows[]={r.y>>8,r.y&255,bottom>>8,bottom&255};
         TRY(cmd(0x2a,cols,sizeof cols));
         TRY(cmd(0x2b,rows,sizeof rows));
-        TRY(esp_lcd_panel_io_tx_color(lcd,0x32002c00,dma,BYTES));
+        TRY(esp_lcd_panel_io_tx_color(lcd,0x32002c00,dma,r.w*r.h*sizeof *dma));
         if(!xSemaphoreTake(sent,pdMS_TO_TICKS(250))) return ESP_ERR_TIMEOUT;
     }
     int duty=resting?115:720;

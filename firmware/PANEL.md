@@ -17,7 +17,13 @@
 | PCLK, DE, VSYNC, HSYNC | GPIO18, 8, 3, 9 |
 | Luz | GPIO17 a Q1. PWM de 20 kHz, arranque 160/1024, R10 de 33 Ω |
 
-[display.c](main/display.c) contiene el controlador y el acceso al amplificador. Todas las llamadas comparten una tarea. No llamar desde una interrupción. La inicialización precarga el registro de salida del [TCA9534](https://www.ti.com/lit/ds/symlink/tca9534.pdf) y mantiene su P7 de entrada. P5 se conserva al escribir órdenes al LCD. R11 eleva LCD_EN al arrancar antes de la intervención del firmware. El modo predeterminado apaga el panel al inicializar U8. El software por sí solo no impide un transitorio al enchufar.
+[display.c](main/display.c) contiene el controlador y el acceso al amplificador. La tarea principal controla la alimentación, el táctil y el expansor. Una sola tarea es dueña del dibujo en cada momento. No llamar desde una interrupción. La inicialización precarga el registro de salida del [TCA9534](https://www.ti.com/lit/ds/symlink/tca9534.pdf) y mantiene su P7 de entrada. P5 se conserva al escribir órdenes al LCD. R11 eleva LCD_EN al arrancar antes de la intervención del firmware. El modo predeterminado apaga el panel al inicializar U8. El software por sí solo no impide un transitorio al enchufar.
+
+## Actualización del halo
+
+La aplicación toma prestado el búfer RGB del controlador cada vez que enciende el LCD. Al apagarlo descarta el puntero. Los cambios de estado y la mascota siguen usando el lienzo de preparación para que el borrado inicial no quede expuesto al barrido. Solo el halo consecutivo se dibuja sobre el búfer visible. [ESP-IDF 5.4.2](https://github.com/espressif/esp-idf/blob/v5.4.2/components/esp_lcd/rgb/esp_lcd_panel_rgb.c#L616-L680) reconoce el puntero propio en `draw_bitmap` y sincroniza los datos sin hacer la copia de imagen. El [ajuste de sincronización por bloques](https://github.com/espressif/esp-idf/blob/v5.4.2/components/esp_mm/Kconfig) permite atender interrupciones de audio entre tramos. En proyectos con `sdkconfig` previo, revisar `CONFIG_ESP_MM_CACHE_MSYNC_C2M_CHUNKED_OPS=y` para igualar los valores nuevos.
+
+El [barrido RGB desde PSRAM](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32s3/api-reference/peripherals/lcd/rgb_lcd.html#single-frame-buffer-in-psram) continúa mientras el panel está activo. Los 16 MHz nominales y los porches provisionales dan unos 62 barridos por segundo. El procesador comparte ancho de banda con el controlador. Un único búfer visible puede mostrar partes de dos cuadros. Revisar desgarros en el halo y cambios de color con audio y red bajo carga.
 
 ## Comprobaciones de laboratorio
 

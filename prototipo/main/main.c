@@ -29,12 +29,12 @@ static int16_t block[FRAME], *utterance;
 static int16_t *answer;
 #endif
 static uint32_t now(void) { return (uint32_t)(esp_timer_get_time()/1000); }
-typedef struct { enum codol_mood mood; int takes; unsigned energy; } view_t;
+typedef struct { enum codol_mood mood; int takes; unsigned energy; bool active; } view_t;
 static QueueHandle_t views;
 static enum codol_mood mood;
 static uint32_t since;
 static void publish(void) {
-    view_t v={mood,codol_kws_count(),vad.energy};
+    view_t v={mood,codol_kws_count(),vad.energy,vad.active && !vad.quiet};
     xQueueOverwrite(views,&v);
 }
 static void animate(void *unused) {
@@ -45,19 +45,20 @@ static void animate(void *unused) {
     view_t v;
     for(;;) {
         xQueuePeek(views,&v,portMAX_DELAY);
-        TickType_t start=xTaskGetTickCount();
         unsigned level=v.mood==SPEAKING ? box_volume() : v.energy;
         int64_t begin=esp_timer_get_time();
-        frame_render(&stats,pixels,v.mood,begin,level,v.takes);
+        bool partial=frame_render(&stats,pixels,v.mood,begin,level,v.takes);
 #if CONFIG_CODOL_VOICE
         caption(pixels,v.mood,true);
 #else
         caption(pixels,v.mood,false);
 #endif
         int64_t drawn=esp_timer_get_time();
-        ESP_ERROR_CHECK(box_draw(pixels,v.mood==REST));
+        ESP_ERROR_CHECK(box_draw(pixels,v.mood==REST,partial));
         frame_sample(&stats,begin,drawn,esp_timer_get_time());
-        if(!xTaskDelayUntil(&start,pdMS_TO_TICKS(v.mood==REST?150:60))) vTaskDelay(1);
+        frame_schedule(&stats,v.mood==SPEAKING?level>1:v.active);
+        TickType_t ticks=pdMS_TO_TICKS(frame_wait_ms(&stats,esp_timer_get_time()));
+        vTaskDelay(ticks?ticks:1);
     }
 }
 static void change(enum codol_mood next) {

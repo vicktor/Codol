@@ -1,4 +1,5 @@
 #pragma once
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "panel_data.h"
@@ -11,13 +12,45 @@ static inline const uint8_t *panel_lookup(const uint8_t id[4],size_t *len) {
     if(id[1]==0x7f) { *len=sizeof panel_7f; return panel_7f; }
     return NULL;
 }
-/* Pixel centres, 4:3 reduction in both axes. Swap to high byte first on QSPI. */
-static inline void stripe(uint16_t *dst,const uint16_t *src,unsigned y) {
-    for(unsigned row=y;row<y+LINES;++row) {
-        const uint16_t *line=src+480*((4*row+2)/3);
-        for(unsigned x=0;x<SIDE;++x) {
-            uint16_t c=line[(4*x+2)/3];
-            *dst++=(uint16_t)((c>>8)|(c<<8));
+
+typedef struct { uint16_t x,y,w,h; } panel_window_t;
+
+/* Upper half of the 172 < r <= 240 source annulus after 4:3 reduction.
+ * Mirror vertically. The wide caps also include the BOX caption. Each
+ * window fits the existing DMA buffer. Align x and width to six pixels
+ * for both whole 4:3 groups and four-byte DMA transfers. The panel test
+ * checks every projected pixel, even those dark at the current volume. */
+static const panel_window_t halo_top[]={
+    {90,  0,180,24},
+    {66, 24,228,16},
+    {48, 40,264,16},
+    {36, 56,108,14}, {216, 56,108,14},
+    {18, 70, 96,24}, {246, 70, 96,24},
+    { 6, 94, 78,40}, {276, 94, 78,40},
+    { 0,134, 60,46}, {300,134, 60,46}
+};
+enum { HALO_WINDOWS=2*sizeof halo_top/sizeof halo_top[0], FULL_WINDOWS=SIDE/LINES };
+static inline panel_window_t panel_window(unsigned i,bool halo_only) {
+    if(!halo_only) return (panel_window_t){0,i*LINES,SIDE,LINES};
+    if(i<HALO_WINDOWS/2) return halo_top[i];
+    panel_window_t r=halo_top[HALO_WINDOWS-1-i];
+    r.y=SIDE-r.y-r.h;
+    return r;
+}
+
+static inline uint16_t panel_wire(uint16_t c) {
+    return (uint16_t)((c>>8)|(c<<8));
+}
+/* Pixel centres map each triplet to source offsets 0, 2 and 3.
+ * Pack only the requested rectangle, high byte first on QSPI. */
+static inline void panel_pack(uint16_t *dst,const uint16_t *src,panel_window_t r) {
+    unsigned first=4*(r.x/3);
+    for(unsigned row=r.y;row<r.y+r.h;++row) {
+        const uint16_t *p=src+480*((4*row+2)/3)+first;
+        for(unsigned x=0;x<r.w;x+=3,p+=4) {
+            *dst++=panel_wire(p[0]);
+            *dst++=panel_wire(p[2]);
+            *dst++=panel_wire(p[3]);
         }
     }
 }
