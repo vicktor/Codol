@@ -4,6 +4,10 @@ Prototipo de asistente de voz con ESP32-S3, pantalla circular táctil y un perfi
 
 ## Probar Còdol hoy
 
+[![Pelusa en ocho estados de la 1.75C](pruebas/amoled175/Pelusa-175.png)](pruebas/amoled175/)
+
+[Ver las pantallas y los resultados de activación en audio continuo](pruebas/amoled175/) · [Guía de la 1.75C](amoled175/)
+
 | Para qué | Primer paso |
 |---|---|
 | Probar en Mac, sin placa | [Simulador de macOS](prototipo/mac/). Desde la raíz, ejecuta `./prototipo/mac/Abrir.command`. Haz clic en la cara, prueba tu voz o ensaya «Hola, Còdol». |
