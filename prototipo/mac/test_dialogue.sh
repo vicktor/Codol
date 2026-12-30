@@ -5,8 +5,8 @@ cd "$(dirname "$0")"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/codol-bridge.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/voice"
-cp build/1.6.0/Codol.app/Contents/Resources/voice/{empremta.py,server.py,voices.json} "$tmp/voice"
-cp build/1.6.0/Codol.app/Contents/Resources/voice/session.py "$tmp/voice/original.py"
+cp build/1.7.1/Codol.app/Contents/Resources/voice/{empremta.py,server.py,voices.json} "$tmp/voice"
+cp build/1.7.1/Codol.app/Contents/Resources/voice/session.py "$tmp/voice/original.py"
 cat > "$tmp/voice/session.py" <<'PY'
 import os,sys,base64,json
 sys.path.insert(0,os.path.dirname(__file__))
@@ -27,10 +27,11 @@ def fake(config,payload,deadline):
         n=1
     else:
         assert n in (2,4,6,8)
-        if n>2: assert payload["messages"][-2]["content"] == str(n-2)
+        assert s.relay.CATALOG["character"] in payload["messages"][0]["content"]
+        if n>2: assert payload["messages"][-2]["content"] == "¡Enhorabuena! " + str(n-2)
     pcm=bytes([n,3])*300000
     audio=base64.b64encode(s.relay.wav_input(pcm)).decode()
-    return {"choices":[{"finish_reason":"stop","message":{"audio":{"transcript":str(n),"data":audio}}}]}
+    return {"choices":[{"finish_reason":"stop","message":{"audio":{"transcript":"¡Enhorabuena! " + str(n),"data":audio}}}]}
 s.relay.provider_json=fake
 sys.exit(s.gui_session())
 PY
@@ -49,7 +50,8 @@ func test(_ expected:UInt8, greeting:Bool = false) {
     while received == nil && Date() < deadline {
         RunLoop.main.run(until:Date().addingTimeInterval(0.01))
     }
-    guard let r = received, r.status == 200, r.audio?.count == 600000, r.audio?.first == expected, turn.reply() else {
+    guard let r = received, r.status == 200, r.audio?.count == 600000, r.audio?.first == expected,
+          r.gesture == (greeting ? nil : "celebrate"), turn.reply() else {
         print("failed response",expected,received?.status as Any)
         exit(1)
     }
@@ -68,7 +70,7 @@ session.resetDialogue()
 turn.wake(at:55)
 test(2)
 session.stop()
-print("Swift → Python → WAV simulado → Swift OK · saludo, 4 turnos, silencio, nueva conversación y audio de 600 kB. Sin red, micro ni altavoz.")
+print("Swift → Python → WAV simulado → Swift OK · saludo sin gesto, 4 turnos con gesto, silencio, nueva conversación y audio de 600 kB. Sin red, micro ni altavoz.")
 SWIFT
-xcrun swiftc -target "$(uname -m)-apple-macosx13.0" -swift-version 5 -O -module-cache-path "$PWD/build/1.6.0/Modules" VoiceSession.swift OnDeviceVoice.swift Conversation.swift "$tmp/main.swift" -o "$tmp/bridge"
+xcrun swiftc -target "$(uname -m)-apple-macosx13.0" -swift-version 5 -O -module-cache-path "$PWD/build/1.7.1/Modules" VoiceSession.swift OnDeviceVoice.swift PelusaCharacter.swift Conversation.swift "$tmp/main.swift" -o "$tmp/bridge"
 "$tmp/bridge"

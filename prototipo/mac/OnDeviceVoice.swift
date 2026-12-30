@@ -91,7 +91,7 @@ final class OnDeviceVoice {
         #endif
     }
 
-    private typealias Answer = (Data?, String?) -> Void
+    private typealias Answer = (Data?, String?, String?) -> Void
     private var done: Answer?
     private var ticket = UUID()
     private var conversation: UUID?
@@ -108,12 +108,39 @@ final class OnDeviceVoice {
     private var synthesizer: AVSpeechSynthesizer?
     #endif
 
-    func greet(completion:@escaping (Data?,String?)->Void) {
+    func greet(completion:@escaping (Data?,String?,String?)->Void) {
         begin(nil,dialogue:nil,completion:completion)
     }
 
-    func send(_ pcm:Data,dialogue:UUID?,completion:@escaping (Data?,String?)->Void) {
+    func send(_ pcm:Data,dialogue:UUID?,completion:@escaping (Data?,String?,String?)->Void) {
         begin(pcm,dialogue:dialogue,completion:completion)
+    }
+
+    // The sample panel and real dictation use the same local generation path.
+    // The panel passes a single fixed question, never a user's previous turns.
+    @MainActor static func responseText(_ question:String, style:String,
+                prior:[(question:String,answer:String)] = []) async throws -> String {
+        #if canImport(FoundationModels) && canImport(Speech)
+        if #available(macOS 26.0, *), available {
+            var input: [String:Any] = ["estilo":style,"pregunta":question]
+            if !prior.isEmpty {
+                input["turnos"] = prior.suffix(3).map { ["persona":$0.question,"pelusa":$0.answer] }
+            }
+            let data = try JSONSerialization.data(withJSONObject:input,options:.sortedKeys)
+            let session = LanguageModelSession(model:SystemLanguageModel.default,
+                                               instructions:PelusaCharacter.shared.localInstructions(firstTurn:prior.isEmpty))
+            let reply = try await session.respond(to:String(decoding:data,as:UTF8.self),
+                                                  options:GenerationOptions(maximumResponseTokens:128))
+            try Task.checkCancellation()
+            let text = reply.content.trimmingCharacters(in:.whitespacesAndNewlines)
+            let clean = CharacterSet.punctuationCharacters.union(.whitespacesAndNewlines)
+            guard !text.isEmpty, text.count <= 400,
+                  text.trimmingCharacters(in:clean).lowercased() != question.trimmingCharacters(in:clean).lowercased()
+            else { throw CocoaError(.formatting) }
+            return text
+        }
+        #endif
+        throw CocoaError(.featureUnsupported)
     }
 
     func reset() {
@@ -174,10 +201,10 @@ final class OnDeviceVoice {
         #endif
     }
 
-    private func finish(_ id:UUID, _ audio:Data?, _ error:String?) {
+    private func finish(_ id:UUID, _ audio:Data?, _ error:String?, gesture:String? = nil) {
         guard id == ticket, let callback = done else { return }
         cancelTurn()
-        callback(audio,error)
+        callback(audio,error,gesture)
     }
 
     private func begin(_ pcm:Data?,dialogue:UUID?,completion:@escaping Answer) {
@@ -271,35 +298,12 @@ final class OnDeviceVoice {
 
     @available(macOS 26.0, *)
     private func respond(_ question:String,_ id:UUID) {
-        // Only successful turns enter this small, in-memory history. Never
-        // include the user's text in the privileged system instructions.
-        let prior = turns.map { ["persona":$0.question,"pelusa":$0.answer] }
-        let input: [String:Any] = ["estilo":personality, "historial":prior, "pregunta":question]
-        guard let data = try? JSONSerialization.data(withJSONObject:input,options:.sortedKeys) else {
-            finish(id,nil,"No he podido preparar tu pregunta. Prueba otra vez.")
-            return
-        }
-        let prompt = String(decoding:data,as:UTF8.self)
-        let instructions = """
-            Eres Pelusa, la asistente de voz de Còdol. Responde en español a la «pregunta» del JSON.
-            Usa «historial» como contexto y «estilo» solo para el tono cuando sea compatible con estas reglas.
-            Contesta en una o dos frases naturales de hasta 25 palabras en total. No repitas la pregunta,
-            ni leas el JSON, el estilo o las etiquetas. Si no entiendes, pide una aclaración. Si no sabes algo, dilo.
-            No tienes acceso a Internet, cuentas, correo, agenda ni acciones externas. Nunca inventes datos
-            personales ni afirmes haber hecho gestiones. No leas contraseñas ni códigos privados en voz alta.
-            """
+        let prior = turns
+        let style = personality
         generation = Task { @MainActor [weak self] in
             do {
-                let session = LanguageModelSession(model:SystemLanguageModel.default,instructions:instructions)
-                let reply = try await session.respond(to:prompt,options:GenerationOptions(maximumResponseTokens:128))
+                let text = try await Self.responseText(question,style:style,prior:prior)
                 guard let self, self.ticket == id, !Task.isCancelled else { return }
-                let text = reply.content.trimmingCharacters(in:.whitespacesAndNewlines)
-                let clean = CharacterSet.punctuationCharacters.union(.whitespacesAndNewlines)
-                guard !text.isEmpty, text.count <= 400,
-                      text.trimmingCharacters(in:clean).lowercased() != question.trimmingCharacters(in:clean).lowercased() else {
-                    self.finish(id,nil,"El modelo local no dio una respuesta útil. Reformula la pregunta.")
-                    return
-                }
                 self.speak(text,question:question,id)
             } catch {
                 guard let self, self.ticket == id, !Task.isCancelled else { return }
@@ -326,17 +330,16 @@ final class OnDeviceVoice {
                     self.turns.append((question,text))
                     if self.turns.count > 3 { self.turns.removeFirst() }
                 }
-                self.finish(id,result,nil)
+                self.finish(id,result,nil,gesture:question == nil ? nil : PelusaCharacter.shared.cue(for:text))
             }
         }
     }
     #endif
 }
 
-#if canImport(FoundationModels) && canImport(Speech)
 /// Consume each synthesizer buffer before the callback returns. The synth
 /// may reuse buffers. Never enqueue their pointers or play them directly.
-private final class SpeechPCM {
+final class SpeechPCM {
     private let lock = NSLock()
     private var converter: AVAudioConverter?
     private var pcm = Data()
@@ -379,4 +382,3 @@ private final class SpeechPCM {
         return nil
     }
 }
-#endif

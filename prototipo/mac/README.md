@@ -10,7 +10,7 @@ Si recibiste **Codol.app**, ábrela con doble clic. Si tienes el código fuente,
 ./prototipo/mac/Abrir.command
 ```
 
-Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de comandos de Xcode con Swift. Si faltan, se instalan con `xcode-select --install`. El script compila para la arquitectura del Mac y deja una app con firma local en `prototipo/mac/build/1.6.0/Codol.app`. No requiere paquetes adicionales. Una copia compilada en Apple Silicon necesita un Mac compatible. La firma local carece de notarización de Apple.
+Para compilar hacen falta macOS 13 o posterior y las herramientas de línea de comandos de Xcode con Swift. Si faltan, se instalan con `xcode-select --install`. El script compila para la arquitectura del Mac y deja una app con firma local en `prototipo/mac/build/1.7.1/Codol.app`. No requiere paquetes adicionales. Una copia compilada en Apple Silicon necesita un Mac compatible. La firma local carece de notarización de Apple.
 
 ## Probar PWR y BOOT
 
@@ -35,7 +35,7 @@ El resumen real usa `POST /summary` con el token del puente y cuerpo vacío. No 
 
 ## Panel web y actualizaciones de prueba
 
-1. Desde la pantalla principal de Còdol 1.6.0 pulsa **Panel web** y luego **Abrir en navegador**. Introduce el PIN de seis cifras de la ventana del simulador. El servidor escucha en una dirección `127.0.0.1` con puerto temporal. Así puedes probar a la vez una placa real en `codol.local` sin conflictos de nombre.
+1. Desde la pantalla principal de Còdol 1.7.1 pulsa **Panel web** y luego **Abrir en navegador**. Introduce el PIN de seis cifras de la ventana del simulador. El servidor escucha en una dirección `127.0.0.1` con puerto temporal. Así puedes probar a la vez una placa real en `codol.local` sin conflictos de nombre.
 2. Cambia brillo, volumen, despertar al levantar o gestos y guarda los ajustes. Comprueba en la app que coinciden. El volumen del sistema no cambia. El brillo y los gestos se reflejan en la simulación. El silencio boca abajo sigue funcionando.
 3. Pulsa **Probar actualización** en la web. El Mac genera y firma una imagen de prueba. Puedes cancelar desde la web mientras está pendiente. Para instalarla en el simulador, vuelve a la ventana de Còdol y haz un solo clic corto en el botón lateral **BOOT** cuando aparezca **Pulsa BOOT para instalar**. Tras la simulación del arranque debe subir el número de versión.
 4. Prueba otra vez y pulsa **Simular fallo**. Comprueba que se recupera el número de versión anterior. Prueba también **Desconectar USB** durante el proceso. Cierra la pestaña antigua y abre de nuevo el panel desde la app después de reconectar.
@@ -59,7 +59,7 @@ Cada botón reproduce un gesto completo desde su postura inicial. El panel prueb
 
 ## Probar la AMOLED 1.75C
 
-La 1.6.0 arranca con **AMOLED 1.75C · ESP32-S3** seleccionado. Usa el [clasificador de la placa](../../amoled175/main/wake175.c), los mismos pesos y un umbral de 0,95. No necesita Whisper, entrenamiento ni una cuenta de IA. Es la escucha de fábrica en USB. El micrófono, la acústica y la conversión de entrada del Mac pueden cambiar los resultados.
+La 1.7.1 arranca con **AMOLED 1.75C · ESP32-S3** seleccionado. Usa el [clasificador de la placa](../../amoled175/main/wake175.c), los mismos pesos y un umbral de 0,95. No necesita Whisper, entrenamiento ni una cuenta de IA. Es la escucha de fábrica en USB. El micrófono, la acústica y la conversión de entrada del Mac pueden cambiar los resultados.
 
 1. Pulsa **Probar frase**, espera a que se encienda el indicador del micrófono y di «Hola, Còdol» o «Còdol». Haz una pausa. El detector procesa segmentos de hasta 2 segundos.
 2. Para una serie de intentos elige **Probar un minuto**. Alterna las dos frases, deja un segundo entre ellas y prueba palabras parecidas como «Codo» y «Todo». Puedes parar antes del minuto. Este modo cuenta detecciones locales sin iniciar una conversación.
@@ -67,7 +67,7 @@ La 1.6.0 arranca con **AMOLED 1.75C · ESP32-S3** seleccionado. Usa el [clasific
 4. Si el historial muestra un guion, el modelo no devolvió una puntuación para las frases de activación. «Por debajo del umbral» indica una candidata con una puntuación inferior a 0,95. Las pruebas sin voz detectable no se cuentan como intentos puntuados.
 5. Con **Probar nota de voz…** puedes probar hasta doce frases en un WAV o M4A local y repetir el mismo archivo en IA Mac. Los historiales son independientes. **Borrar** borra solo los resultados del detector seleccionado. La app descarta los resultados al salir.
 
-Para verificar la equivalencia con el firmware se pueden generar los [480 clips de examen](../../pruebas/amoled175/) y ejecutar desde la raíz `prototipo/mac/build/1.6.0/Codol.app/Contents/MacOS/Codol --verify-175 /tmp/codol/test`. La prueba verifica la segmentación y las dos matrices de resultados de referencia.
+Para verificar la equivalencia con el firmware se pueden generar los [480 clips de examen](../../pruebas/amoled175/) y ejecutar desde la raíz `prototipo/mac/build/1.7.1/Codol.app/Contents/MacOS/Codol --verify-175 /tmp/codol/test`. La prueba verifica la segmentación y las dos matrices de resultados de referencia.
 
 ## IA Mac
 
@@ -94,7 +94,7 @@ CODOL_WHISPER_TINY="$HOME/Downloads/model.bin" ./prototipo/mac/Abrir.command --t
 
 ## Probar el comparador de la placa
 
-1. Comprueba que la esquina inferior indica **CÒDOL / MAC 1.6.0**. Selecciona la frase que quieras probar. Cada perfil tiene sus propias tres tomas, correcciones, sensibilidad y resultados. El selector sirve para separarlos. El detector compara sonidos y no transcribe lo que dices.
+1. Comprueba que la esquina inferior indica **CÒDOL / MAC 1.7.1**. Selecciona la frase que quieras probar. Cada perfil tiene sus propias tres tomas, correcciones, sensibilidad y resultados. El selector sirve para separarlos. El detector compara sonidos y no transcribe lo que dices.
 2. Pulsa **Grabar toma 1**, espera a que se indique que el micrófono está activo y di la frase elegida a tu ritmo habitual. Deja una pausa. Repite con las dos tomas restantes, variando un poco el ritmo de forma natural. Se admite una frase de 0,3 a 2 segundos y se espera hasta cinco segundos por toma.
    Si aparece **Tomas diferentes** y se ha guardado una variante, repite la frase con el mismo ritmo sin borrar el perfil. Si las dos últimas tomas coinciden entre sí y difieren de la primera, verás **Dos tomas coinciden**. En ese caso solo falta una toma válida. Si ves **Voz muy baja**, **Audio saturado** o **Frase incompleta**, corrige la causa indicada antes de volver a grabar.
 3. Para alternar las dos formas elige el otro perfil y graba también sus tres tomas. Activa **Ambas**. Aparece disponible cuando los dos perfiles están completos. Si solo quieres probar uno, basta con dejarlo seleccionado.
@@ -114,7 +114,7 @@ CODOL_WHISPER_TINY="$HOME/Downloads/model.bin" ./prototipo/mac/Abrir.command --t
 
 ![Expresiones de Pelusa](../../firmware/graficos/expresiones.png)
 
-- **Ver demo sin micrófono** muestra cómo Pelusa saluda al despertar, escucha, piensa, responde y se duerme. Son doce segundos de animación con volumen simulado, sin grabaciones, sonido ni red. Puedes salir en cualquier momento.
+- **Ver demo** muestra cómo Pelusa saluda al despertar, escucha, piensa, responde y se duerme. Son doce segundos de animación con volumen simulado, sin grabaciones, sonido ni red. Puedes salir en cualquier momento.
 - **Elegir expresión** permite repetir el saludo, ver a Pelusa dormida en el Mac o mantenerla hablando con volumen simulado en **Voz**. Toca a Pelusa para recorrer las siete expresiones. **Simular error** permite probar nueve casos de fallo.
 - **21 gestos** y **9 bocas** aparecen debajo de los controles de audio. Elige un gesto para verlo en bucle o una boca para verla fija. Las dos flechas recorren las 30 opciones y el contador indica cuál estás viendo. Toca a Pelusa para salir. El clic derecho sobre ella conserva la galería agrupada por temas. Estos controles quedan desactivados durante la demo, la grabación, la consulta y la reproducción.
 - **Probar audio** reproduce tres notas locales. Para probar la sincronía habla con **Grabar prueba** o mira [Pelusa con sonido](../../firmware/graficos/Pelusa-voz.mp4). Durante la reproducción de tu voz o de la respuesta de IA, la app analiza 50 ms de audio alrededor de la posición del reproductor. El halo cálido sigue el volumen de salida y el azul sigue la entrada.
@@ -131,6 +131,16 @@ CODOL_WHISPER_TINY="$HOME/Downloads/model.bin" ./prototipo/mac/Abrir.command --t
 
 Las opciones de **Tareas** muestran únicamente gestos. **Conversación → Hablar** recorre las nueve formas de la boca en una secuencia de ejemplo. El audio real activa las nueve formas según el sonido. El [analizador](../../firmware/main/viseme.c) reconoce indicios de cierre, apertura, cinco vocales y fricción labial. Puede confundir sonidos rápidos o superpuestos. No transcribe lo que dices ni utiliza una llamada adicional a la IA.
 
+## Conoce a Pelusa
+
+Pulsa **Conoce a Pelusa** en la sección **Simulaciones** y usa las flechas o el menú de escenas. **El flequillo** muestra su humor, **Criterio propio** cómo discrepa y **Un mal día** cómo acompaña a quien solo quiere desahogarse. También puedes probar **Buenas noticias**, **Curiosidad** y **Cumpleaños**.
+
+- **Pelusa · Ejemplo escrito** identifica el diálogo de muestra. **Escuchar a Pelusa** usa una voz en español del sistema, con las nueve formas de la boca. Esta selección solo dura mientras esté abierto el panel. Puedes pulsar en la mascota para repetir el gesto.
+- **Improvisar en el Mac** envía únicamente la pregunta de la escena al modelo local con el estilo inicial de Pelusa y sin turnos anteriores. La respuesta se identifica como **Pelusa · Apple Intelligence**. Pulsa **Volver al ejemplo** para comparar. Si el modelo no está disponible o falla, se mantiene el ejemplo escrito.
+- La prueba no abre el micrófono ni accede a proveedores en la nube o a Empremta. Para usar tu propia voz o un estilo personalizado, cierra el panel e inicia **Manos libres…**.
+
+Durante una conversación, Pelusa puede hacer un gesto de hasta 1,4 segundos al terminar de hablar. Las palabras de su respuesta pueden sugerir un abrazo, una felicitación, un cumpleaños, una duda, una pregunta, un correo o el calendario. La selección usa frases breves, puede equivocarse y deja la cara en reposo o escucha cuando no hay pista. No retrasa la siguiente pregunta. El panel web del simulador permite desactivar estas reacciones mediante el ajuste de gestos.
+
 ## Voz y personalidad
 
 Abre **Manos libres…** o **Conectar IA…** para elegir la voz y cómo responde Pelusa. Si ya hay una sesión, pulsa **Parar** si está escuchando y **Desconectar IA** antes de cambiarla.
@@ -141,7 +151,7 @@ Abre **Manos libres…** o **Conectar IA…** para elegir la voz y cómo respond
 4. Si marcas **Guardar voz y personalidad en este Mac**, la app guarda ambos ajustes por proveedor al iniciar una sesión. El texto se guarda en las preferencias locales. Para retirarlo, desmarca la casilla e inicia una sesión de ese proveedor. Las claves y los permisos de manos libres nunca se guardan en este perfil.
 5. Prueba la personalidad en una conversación. Por ejemplo, di «Me ha salido bien la primera prueba de la placa» y después «Ahora me preocupa que la batería dure poco». Comprueba si celebra el avance, adapta el tono y propone un paso útil sin prometer cifras de autonomía.
 
-La [personalidad inicial](../../relay/voices.json) propone hablar de tú, responder con calidez y curiosidad, usar humor suave y hacer una sola pregunta corta si falta información. En los servicios de nube el proveedor recibe el texto de personalidad con cada pregunta. Evita introducir información privada o credenciales.
+El [carácter común](../../relay/voices.json) distingue a Pelusa, la asistente, de Còdol, el dispositivo. Puede expresar desacuerdo, explicar sus motivos y sugerir una alternativa. Las bromas sobre su flequillo se reservan para ocasiones ligeras. Los estilos editables ajustan el tono. Si tenías el estilo anterior guardado y quieres la nueva propuesta, pulsa **Restaurar Pelusa**. En los servicios de nube el proveedor recibe el texto de personalidad con cada pregunta. Evita introducir información privada o credenciales.
 
 ## Hablar con OpenAI o Gemini
 
@@ -159,7 +169,7 @@ La [personalidad inicial](../../relay/voices.json) propone hablar de tú, respon
 
 La app gráfica pasa las credenciales al proceso auxiliar por un canal privado en memoria. No las guarda en archivos ni las pasa como argumentos o variables de entorno. Al cerrar la app se detiene el servicio. El modo gráfico de voz no abre un puerto de escucha.
 
-Desde esta carpeta ejecuta `./Abrir.command --test-ia` y luego `bash test_dialogue.sh` para comprobar el saludo, cuatro preguntas, el reinicio del contexto y otra pregunta con respuestas simuladas, sin micrófono ni red. Con los [480 clips sintéticos](../../pruebas/amoled175/) también puedes ejecutar `build/1.6.0/Codol.app/Contents/MacOS/Codol --verify-handsfree /tmp/codol/test`. Estos ensayos no miden el acierto con tu propia voz.
+Desde esta carpeta ejecuta `./Abrir.command --test-ia` y luego `bash test_dialogue.sh` para comprobar el saludo, cuatro preguntas, el reinicio del contexto y otra pregunta con respuestas simuladas, sin micrófono ni red. Con los [480 clips sintéticos](../../pruebas/amoled175/) también puedes ejecutar `build/1.7.1/Codol.app/Contents/MacOS/Codol --verify-handsfree /tmp/codol/test`. Estos ensayos no miden el acierto con tu propia voz.
 
 ### Ajustes de inicio opcionales
 

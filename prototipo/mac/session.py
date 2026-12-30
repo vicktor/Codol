@@ -120,15 +120,19 @@ def gui_request(line, config, quota, dialogue=None):
     if not quota.allow():
         return {"status": 429}
     try:
+        hints = relay.ReplyHints()
         if hands_free or greeting:
             # The user opts in separately to a manual Empremta request. No
             # personal token, search tool or personal history in automatic mode.
             clean = replace(config, empremta_token="")
             audio, day = relay.answer(pcm, clean, dialogue.turns if hands_free else None,
-                                      greeting=greeting)
+                                      greeting=greeting, hints=hints)
         else:
-            audio, day = relay.answer(pcm, config)
-        return {"status": 200, "audio": base64.b64encode(audio).decode("ascii"), "day": day}
+            audio, day = relay.answer(pcm, config, hints=hints)
+        reply = {"status": 200, "audio": base64.b64encode(audio).decode("ascii"), "day": day}
+        if hints.gesture in relay.GESTURES:
+            reply["gesture"] = hints.gesture
+        return reply
     except relay.RelayError as exc:
         result = {"status": exc.status}
         if exc.code in ("auth", "model", "billing", "quota", "request", "certificate", "network",
@@ -182,7 +186,7 @@ def session(key, provider="openai", personal_token=None):
         try:
             personal = " · Empremta de solo lectura" if personal_token else ""
             print(f"Sesión con {PROVIDERS[provider]}{personal}. Cierra la app para finalizar.", flush=True)
-            return subprocess.call([str(HERE / "build/1.6.0/Codol.app/Contents/MacOS/Codol")],
+            return subprocess.call([str(HERE / "build/1.7.1/Codol.app/Contents/MacOS/Codol")],
                                    cwd=HERE, env=env)
         finally:
             server.shutdown()

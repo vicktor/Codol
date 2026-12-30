@@ -117,6 +117,9 @@ class VoiceTools(unittest.TestCase):
                     self.assertEqual(request["audio"]["voice"], name)
                 self.assertNotIn(style, system)
                 self.assertIn("Eres Pelusa", system)
+                self.assertTrue(s.CATALOG["character"].strip())
+                self.assertIn(s.CATALOG["character"], system)
+                self.assertNotIn(s.CATALOG["character"], str(turn))
                 self.assertIn("No tienes acceso a correo", system)
                 self.assertNotIn("tools", request)
                 self.assertIn(style, turn["content"][-1]["text"])
@@ -126,16 +129,74 @@ class VoiceTools(unittest.TestCase):
                     self.conn.getresponse.side_effect = [
                         output("audio") if provider == "gemini" else voice.ApiReply(voice.api_response())]
                     day = dict(first=None, events=0, emails=0, incomplete=False)
+                    hints = s.ReplyHints(gesture="mail")
                     with patch("server.empremta.today", return_value=day) as today:
-                        s.answer(None, self.app.config, greeting=greeting)
+                        s.answer(None, self.app.config, greeting=greeting, hints=hints)
                     self.assertEqual(today.call_count, int(not greeting))
+                    self.assertIsNone(hints.gesture)
                     body = json.loads(self.conn.request.call_args.args[2])
                     self.assertNotIn(style, str(body))
+                    self.assertNotIn(s.CATALOG["character"], str(body))
                     self.assertNotIn("tools", body)
                     if provider == "gemini":
                         self.assertEqual(body["generation_config"]["speech_config"], [{"voice": name}])
                     else:
                         self.assertEqual(body["audio"]["voice"], name)
+
+    def test_gesture_priority_word_boundaries_and_fallback(self):
+        examples = [
+            {"id":"hug\r\nX-Test: secret", "phrases":["lunes"]},
+            {"id":["mail"], "phrases":["lunes"]},
+            {"id":"hug", "phrases":["¡Lo siento!", "qué difícil"]},
+            {"id":"calendar", "phrases":[None, "", "cita"]},
+        ]
+        with patch.object(s, "REACTIONS", tuple(s._reactions(examples))):
+            for value, expected in (
+                    ("¿La cita? Lo... siento, ¿te ayudo?", "hug"),
+                    ("QUE\u0301_DÍFICIL.", "hug"),
+                    ("La CITA.", "calendar"), ("solicita un adelanto", None),
+                    ("precita, citas, cita2, 1cita", None), ("Lunes.", None),
+                    ("¿Continuamos?  \n", "question"), ("¿Continuamos? Vale.", None),
+                    ("", None), (" ?  ", None), (None, None), ([], None), ("cita"*600+"?", None)):
+                with self.subTest(text=value):
+                    self.assertEqual(s.reply_gesture(value), expected)
+        self.assertTrue(s.REACTIONS)
+        for code, phrase in s.REACTIONS:
+            self.assertIn(code, s.GESTURES)
+            self.assertTrue(phrase.strip())
+        self.upstream.assert_not_called()
+
+    def test_http_only_transmits_allowlisted_gesture_for_spoken_response(self):
+        code, phrase = s.REACTIONS[0]
+        text = f"TRANSCRIPT_MUST_NOT_LEAK {phrase}?"
+        response = json.loads(voice.api_response())
+        message = response["choices"][0]["message"]
+        message["audio"]["transcript"] = text
+        step = {"type":"model_output", "content":[{"type":"text", "text":text}]}
+        for provider, replies in (
+                ("openai", [personal.Response(response)]),
+                ("gemini", [gemini(step), output("audio")])):
+            with self.subTest(provider=provider):
+                self.configure(provider, enabled=False)
+                self.conn.request.reset_mock()
+                self.conn.getresponse.side_effect = replies
+                status, headers, pcm = self.http()
+                self.assertEqual(status, 200)
+                self.assertEqual(pcm, s.pcm_output(voice.wav()))
+                self.assertEqual(self.conn.request.call_count, len(replies))
+                self.assertNotIn(b"TRANSCRIPT_MUST_NOT_LEAK", headers)
+                self.assertEqual([line for line in headers.splitlines() if line.startswith(b"X-Codol-")],
+                                 [b"X-Codol-Gesture: " + code.encode()])
+        # A non-spoken content field cannot trigger an animation.
+        self.configure("openai", enabled=False)
+        message["content"] = text
+        for value in (None, ["cita"], "", "Sin pistas de prueba."):
+            message["audio"]["transcript"] = value
+            self.conn.getresponse.side_effect = [personal.Response(response)]
+            status, headers, pcm = self.http()
+            self.assertEqual(status, 200)
+            self.assertNotIn(b"X-Codol-Gesture", headers)
+            self.assertEqual(pcm, s.pcm_output(voice.wav()))
 
     def test_validate_voice_and_style_without_leaking_input(self):
         settings = {"CODOL_TOKEN": voice.TOKEN, "OPENAI_API_KEY": "openai-test",

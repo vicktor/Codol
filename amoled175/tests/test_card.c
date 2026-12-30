@@ -5,6 +5,25 @@
 
 static uint16_t screen[480*480];
 
+static void verify_voice_gestures(void) {
+    static const char *codes[]={"hug","celebrate","birthday","doubt","mail","calendar","question"};
+    static const enum pelusa_gesture expected[]={
+        PELUSA_ABRAZO,PELUSA_FELICITAR,PELUSA_CUMPLEANOS,PELUSA_DUDA,
+        PELUSA_CORREO,PELUSA_CALENDARIO,PELUSA_PREGUNTAR
+    };
+    for(unsigned i=0;i<sizeof codes/sizeof codes[0];i++) {
+        assert(voice_gesture_parse(codes[i])==expected[i]);
+        face_draw_gesture(screen,expected[i],360);
+        assert(screen[240*480+240]!=0);
+    }
+    static const char *bad[]={NULL,"","HUG","hug "," mail","calendar,mail","hug\n","1","sleep","talk"};
+    for(unsigned i=0;i<sizeof bad/sizeof bad[0];i++) assert(voice_gesture_parse(bad[i])==PELUSA_GESTURES);
+    enum pelusa_gesture hint=PELUSA_ABRAZO;
+    assert(voice_query_gesture(NULL,0,NULL,NULL,&hint)==ESP_ERR_NOT_SUPPORTED);
+    assert(hint==PELUSA_GESTURES);
+    assert(voice_query(NULL,0,NULL,NULL)==ESP_ERR_NOT_SUPPORTED);
+}
+
 static void verify_ota(void) {
     /* A key spanning the upload, a double tap, noise and the two long
      * gestures cannot switch the boot slot. Use the real 10 ms cadence. */
@@ -52,6 +71,7 @@ static void verify_confirm(void) {
 }
 
 int main(void) {
+    verify_voice_gestures();
     verify_confirm();
     verify_ota();
     for(int pct=-1;pct<=101;pct++) {
@@ -80,5 +100,5 @@ int main(void) {
             assert(screen[104*480+238]!=0x77b9);
         }
     }
-    puts("OK · Resumen visual y confirmaciones con caducidad y uso único");
+    puts("OK · Siete gestos de respuesta, resumen visual y confirmaciones con caducidad y uso único");
 }

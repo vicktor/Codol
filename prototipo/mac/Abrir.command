@@ -7,7 +7,7 @@ case "${1-}" in
   ""|--ia|--test|--test-ia|--test-panel|--preview|--build) ;;
   *) echo 'Ejecuta ./Abrir.command, ./Abrir.command --build, ./Abrir.command --test o ./Abrir.command --preview' >&2; exit 2 ;;
 esac
-build="$PWD/build/1.6.0"
+build="$PWD/build/1.7.1"
 app="$build/Codol.app"
 exe="$app/Contents/MacOS/Codol"
 fw="../../firmware/main"
@@ -16,7 +16,7 @@ web="../../amoled175/web"
 mkdir -p "$build"
 chmod 755 "$build"
 export MACOSX_DEPLOYMENT_TARGET=13.0
-for file in Abrir.command session.py ../../relay/server.py ../../relay/empremta.py ../../relay/voices.json Info.plist main.swift VoiceSession.swift VoiceSetup.swift Conversation.swift HandsFreeAudio.swift OnDeviceVoice.swift Capture.swift Neural.swift Detector175.swift Motion175.swift Panel175.swift Buttons175.swift "$web"/index.html "$web"/pelusa.png Acoustic*.c Acoustic.h acoustic_model.py Frases.f32 WHISPER-LICENSE.txt Bridge.* "$board"/wake175.[ch] "$board"/buttons175.h "$board"/motion175.[ch] "$board"/gravity175.[ch] "$board"/model175.inc ../../firmware/graficos/hola.png "$fw"/face.[ch] "$fw"/viseme.[ch] "$fw"/pelusa/* "$fw"/aurora.h "$fw"/letters.h "$fw"/kws.[ch] "$fw"/vad.[ch]; do
+for file in Abrir.command session.py ../../relay/server.py ../../relay/empremta.py ../../relay/voices.json Info.plist main.swift VoiceSession.swift VoiceSetup.swift PelusaCharacter.swift MeetPelusa.swift Conversation.swift HandsFreeAudio.swift OnDeviceVoice.swift Capture.swift Neural.swift Detector175.swift Motion175.swift Panel175.swift Buttons175.swift "$web"/index.html "$web"/pelusa.png Acoustic*.c Acoustic.h acoustic_model.py Frases.f32 WHISPER-LICENSE.txt Bridge.* "$board"/wake175.[ch] "$board"/buttons175.h "$board"/motion175.[ch] "$board"/gravity175.[ch] "$board"/model175.inc ../../firmware/graficos/hola.png "$fw"/face.[ch] "$fw"/viseme.[ch] "$fw"/pelusa/* "$fw"/aurora.h "$fw"/letters.h "$fw"/kws.[ch] "$fw"/vad.[ch]; do
     if [ ! -x "$exe" ] || [ "$file" -nt "$exe" ] || [ "${1-}" = '--test' ] || [ -n "${CODOL_WHISPER_TINY-}" ]; then
         echo 'Preparando Còdol para Mac…'
         temp="$(mktemp -d "$build/tmp.XXXXXXXX")"
@@ -33,7 +33,7 @@ for file in Abrir.command session.py ../../relay/server.py ../../relay/empremta.
             xcrun clang -O3 -Wall -Wextra -std=c11 -DCODOL_KWS_INTERACTIVE -c "$name.c" -o "$temp/$name.o"
         done
         xcrun swiftc -target "$(uname -m)-apple-macosx13.0" -swift-version 5 -O -module-cache-path "$build/Modules" \
-            -Xcc -DCODOL_KWS_INTERACTIVE -import-objc-header Bridge.h main.swift VoiceSession.swift VoiceSetup.swift Conversation.swift HandsFreeAudio.swift OnDeviceVoice.swift Capture.swift Neural.swift Detector175.swift Motion175.swift Panel175.swift Buttons175.swift -framework Accelerate -framework Network -framework CryptoKit "$temp"/*.o -o "$temp/Codol.app/Contents/MacOS/Codol"
+            -Xcc -DCODOL_KWS_INTERACTIVE -import-objc-header Bridge.h main.swift VoiceSession.swift VoiceSetup.swift PelusaCharacter.swift MeetPelusa.swift Conversation.swift HandsFreeAudio.swift OnDeviceVoice.swift Capture.swift Neural.swift Detector175.swift Motion175.swift Panel175.swift Buttons175.swift -framework Accelerate -framework Network -framework CryptoKit "$temp"/*.o -o "$temp/Codol.app/Contents/MacOS/Codol"
         mkdir -p "$temp/Codol.app/Contents/Resources"
         "$temp/Codol.app/Contents/MacOS/Codol" --icon ../../firmware/graficos/hola.png "$temp/Codol.app/Contents/Resources/Codol.icns"
         resources="$temp/Codol.app/Contents/Resources"

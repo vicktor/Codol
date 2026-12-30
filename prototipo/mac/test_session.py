@@ -128,6 +128,29 @@ class TestGui(unittest.TestCase):
             self.assertNotIn("emps_", str(request.args[1]))
         return results, [request.args for request in api.call_args_list]
 
+    def test_pipe_gesture_never_includes_transcript_or_history(self):
+        uid = str(uuid4())
+        commands = [{"greeting": True}, self.question(uid, 1), self.question(uid, 2),
+                    {"voice": self.question(uid, 3)["voice"]}]
+        spoken = b"\x00\x05" * 4000
+        transcripts = ["¡FELIZ CUMPLEAÑOS, TEXTO_PRIVADO!", "Una respuesta.", "¿Qué opinas?"]
+        def result(kind, **fields):
+            return {"status": "completed", "steps": [
+                {"type": "model_output", "content": [{"type": kind, **fields}]}]}
+        wav = base64.b64encode(session.relay.wav_input(spoken)).decode()
+        speech = result("audio", data=wav)
+        gemini = [speech]
+        for text in transcripts:
+            gemini.extend([result("text", text=text), speech])
+        openai = [self.openai_reply(spoken, text) for text in [transcripts[0], *transcripts]]
+        for provider, replies in (("gemini", gemini), ("openai", openai)):
+            with self.subTest(provider=provider):
+                results, calls = self.dialogue_script(provider, commands, replies)
+                self.assertEqual(len(calls), len(replies))
+                expected = {"status": 200, "audio": base64.b64encode(spoken).decode(), "day": None}
+                self.assertEqual(results, [expected, dict(expected, gesture="birthday"),
+                                           expected, dict(expected, gesture="question")])
+
     def test_followups_bounded_cleared_on_stop_or_new_wake(self):
         current, fresh = str(uuid4()).upper(), str(uuid4())
         commands = [self.question(current, x) for x in range(1, 6)]

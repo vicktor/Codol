@@ -31,7 +31,7 @@
 #include "voice.h"
 #include "wake175.h"
 
-enum { ASK=8*16000, REPLY=20*16000 };
+enum { ASK=8*16000, REPLY=20*16000, REACTION_MS=1400 };
 static const char *TAG="codol175";
 static nvs_handle_t nv;
 static prefs175_t prefs;
@@ -63,17 +63,20 @@ typedef struct {
     uint32_t card_since;
     int battery;
     bool charging;
+    enum pelusa_gesture reaction;
+    uint32_t reaction_since;
 } view_t;
 static QueueHandle_t views;
 static TaskHandle_t owner;
 static enum codol_mood mood;
 static uint32_t since,pose_since;
 static unsigned pose;
+static enum pelusa_gesture reaction=PELUSA_GESTURES;
 
 static void publish(void) {
     view_t v={mood,codol_kws_count(),vad.energy,vad.active && !vad.quiet,pose,pose_since,
               private_now(),preview,angry,angry_since,prefs.gestures?motion.tilt_x:0,prefs.gestures?motion.tilt_y:0,
-              card,card_since,now()-battery_since<8000?battery_pct:-1,battery_charging};
+              card,card_since,now()-battery_since<8000?battery_pct:-1,battery_charging,reaction,since};
     xQueueOverwrite(views,&v);
 }
 
@@ -110,6 +113,7 @@ static void animate(void *unused) {
         if(v.mood==REST) break;
         unsigned level=v.mood==SPEAKING ? audio175_volume() : v.energy;
         int64_t begin=esp_timer_get_time();
+        uint32_t age=(uint32_t)(begin/1000)-v.reaction_since;
         unsigned mouth=v.mood==SPEAKING?codol_audio_mouth():0;
         enum face_damage damage=FACE_FULL;
         if(v.card.kind!=CARD_NONE) {
@@ -124,6 +128,11 @@ static void animate(void *unused) {
             if(v.muted || (v.preview && !v.angry))
                 letters(pixels,v.muted?"MICRO APAGADO":"TOCA PARA HABLAR",386,3,18,0xcefc);
             stats=(frame_stats_t){.mood=READY,.started=begin,.origin=begin};
+        } else if(v.mood==READY && v.reaction!=PELUSA_GESTURES && age<REACTION_MS) {
+            /* The birthday clip reaches its last pose after 1410 ms.
+             * Show it at 1.5x. All seven clips stop before looping. */
+            face_draw_gesture(pixels,v.reaction,v.reaction==PELUSA_CUMPLEANOS?age*3/2:age);
+            stats=(frame_stats_t){.mood=READY,.started=begin,.origin=begin-age*1000};
         } else if(v.mood==READY && frame_continues(&stats,READY,begin) &&
                   stats.origin && begin-stats.origin>=10000000) {
             /* Avoid permanent lettering on the AMOLED during long USB sessions. */
@@ -220,6 +229,7 @@ static void standby(void) {
 }
 static void change(enum codol_mood next) {
     vad_reset(&vad);
+    reaction=PELUSA_GESTURES;
     battery_pct=-1;
     pose=0;
     card=(card175_t){0};
@@ -279,19 +289,22 @@ static void learn(size_t n) {
     if(!ok) load_profile();
     change(ok?READY:FAILURE);
 }
-static void respond(size_t n) {
-    if(n<4000 || private_now() || keypad175_busy()) { finish(); return; }
+static enum pelusa_gesture respond(size_t n) {
+    if(n<4000 || private_now() || keypad175_busy()) { finish(); return PELUSA_GESTURES; }
+    enum pelusa_gesture hint=PELUSA_GESTURES;
+    bool played=false;
     esp_err_t result=ESP_OK;
     if(online) {
         change(THINKING);
         size_t count=REPLY;
         close_audio();
-        result=voice_query(utterance,n,answer,&count);
+        result=voice_query_gesture(utterance,n,answer,&count,&hint);
         lift175_sample(&motion);
         if(result==ESP_OK && !private_now() && !keypad175_busy()) {
             open_audio();
             change(SPEAKING);
             result=codol_audio_play(answer,count);
+            played=result==ESP_OK && prefs.volume;
         }
         memset(answer,0,REPLY*sizeof *answer);
     } else {
@@ -301,6 +314,7 @@ static void respond(size_t n) {
     if(keypad175_busy() || motion.down || motion.muted) result=ESP_OK;
     if(result!=ESP_OK) ESP_LOGE(TAG,"Respuesta %s",esp_err_to_name(result));
     change(result==ESP_OK?READY:FAILURE);
+    return played && prefs.gestures && !private_now() && !keypad175_busy()?hint:PELUSA_GESTURES;
 }
 static void wake_word(size_t n) {
     float score=0;
@@ -462,6 +476,11 @@ static void run(bool usb,enum boot175 mode) {
         if(side==BTN175_OFF) shutdown_board();
         bool touch=false;
         bool touch_ok=panel175_touch(&touch)==ESP_OK;
+        if(reaction!=PELUSA_GESTURES && (t-since>=REACTION_MS || !usb || private_now() ||
+           touch || busy || side!=BTN175_NONE || (events&MOTION_SHAKE))) {
+            reaction=PELUSA_GESTURES;
+            publish();
+        }
         if(!touch_ok) controls=(controls175_t){.ignore=true,.last_active=t};
         if(controls.held && !touch) usb=usb_present();
         if(approval.what!=CONFIRM_NONE) {
@@ -567,12 +586,15 @@ static void run(bool usb,enum boot175 mode) {
                 finish();
                 continue;
             }
+            enum pelusa_gesture hint=PELUSA_GESTURES;
             if(mood==LEARNING) learn(n);
-            else if(question) respond(n);
+            else if(question) hint=respond(n);
             else wake_word(n);
             memset(utterance,0,cap*sizeof *utterance);
             usb=usb_present();
             checked=now();
+            /* READY continues listening on USB. Never defer sleep for a gesture. */
+            if(usb && hint!=PELUSA_GESTURES) reaction=hint;
         }
     }
 }

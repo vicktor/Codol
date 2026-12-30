@@ -24,8 +24,9 @@ cc -std=c11 -O2 -Wall -Wextra -Werror -I main -I "$core" tests/test_controls.c "
 "$tmp/controls"
 cc -std=c11 -O2 -Wall -Wextra -Werror -I main -I "$core" tests/test_portal.c main/portal_screen.c -lm -o "$tmp/portal"
 "$tmp/portal"
-printf 'typedef int esp_err_t;\n' > "$tmp/esp_err.h"
-cc -std=c11 -O2 -Wall -Wextra -Werror -I "$tmp" -I main -I "$core" tests/test_card.c "$core/face.c" -lm -o "$tmp/card"
+printf 'typedef int esp_err_t;\n#define ESP_ERR_NOT_SUPPORTED 1\n' > "$tmp/esp_err.h"
+printf '#define CONFIG_CODOL_VOICE 0\n' > "$tmp/sdkconfig.h"
+cc -std=c11 -O2 -Wall -Wextra -Werror -I "$tmp" -I main -I "$core" tests/test_card.c "$core/face.c" "$core/voice.c" -lm -o "$tmp/card"
 "$tmp/card"
 for py in python3 python3.14 python3.13; do
     if "$py" -B -c 'import cryptography' >/dev/null 2>&1; then

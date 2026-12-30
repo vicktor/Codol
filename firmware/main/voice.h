@@ -3,7 +3,13 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include "esp_err.h"
+#include "face.h"
 esp_err_t voice_query(const int16_t *input, size_t frames, int16_t *output, size_t *capacity_frames);
+/* Optional visual hint, never a command. PELUSA_GESTURES means no hint,
+ * including missing, duplicate or unrecognised headers and failed requests. */
+enum pelusa_gesture voice_gesture_parse(const char *header);
+esp_err_t voice_query_gesture(const int16_t *input, size_t frames, int16_t *output,
+                              size_t *capacity_frames, enum pelusa_gesture *gesture);
 typedef struct {
     bool valid, partial;
     unsigned events, emails;

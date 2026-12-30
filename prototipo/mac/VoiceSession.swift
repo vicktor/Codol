@@ -13,6 +13,7 @@ final class VoiceSession {
         let status: Int?
         let audio: Data?
         let day: String?
+        let gesture: String?
     }
     private let child = Process()
     private let input = Pipe(), output = Pipe()
@@ -98,8 +99,8 @@ final class VoiceSession {
     func send(_ pcm:Data,summary:Bool,dialogue:UUID? = nil,greeting:Bool = false,
               completion:@escaping (Reply?) -> Void) {
         if let local {
-            let receive: (Data?,String?) -> Void = { audio,error in
-                completion(Reply(ready:nil,error:error,status:audio == nil ? 502 : 200,audio:audio,day:nil))
+            let receive: (Data?,String?,String?) -> Void = { audio,error,gesture in
+                completion(Reply(ready:nil,error:error,status:audio == nil ? 502 : 200,audio:audio,day:nil,gesture:gesture))
             }
             if greeting { local.greet(completion:receive) }
             else if !summary { local.send(pcm,dialogue:dialogue,completion:receive) }

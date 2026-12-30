@@ -119,7 +119,7 @@ voz.example.org {
 }
 ```
 
-El proxy debe preservar `Authorization`, el cuerpo binario, el tipo MIME, una longitud explícita en ambos sentidos y la cabecera de respuesta `X-Codol-Day`. Si usas un prefijo de ruta, retíralo en el proxy para ambas rutas. Evitar redirecciones, compresión, transferencia por fragmentos, reintentos de POST y almacenamiento temporal en disco. En el firmware configurar `CODOL_RELAY_URL` con la URL completa, por ejemplo `https://voz.example.org/voice`, y el token propio del dispositivo. Nunca usar `localhost` como destino del ESP32. La compilación de red es opcional y debe respetar los controles eléctricos de la placa.
+El proxy debe preservar `Authorization`, el cuerpo binario, el tipo MIME, una longitud explícita en ambos sentidos y las cabeceras de respuesta opcionales `X-Codol-Day` y `X-Codol-Gesture`. Si usas un prefijo de ruta, retíralo en el proxy para ambas rutas. Evitar redirecciones, compresión, transferencia por fragmentos, reintentos de POST y almacenamiento temporal en disco. En el firmware configurar `CODOL_RELAY_URL` con la URL completa, por ejemplo `https://voz.example.org/voice`, y el token propio del dispositivo. Nunca usar `localhost` como destino del ESP32. La compilación de red es opcional y debe respetar los controles eléctricos de la placa.
 
 ## Contrato de la petición
 
@@ -132,6 +132,10 @@ El proxy debe preservar `Authorization`, el cuerpo binario, el tipo MIME, una lo
 | Entrada del resumen | Cuerpo vacío y `Content-Length: 0` |
 | Salida correcta | HTTP 200 con el mismo formato y MIME, longitud par explícita y hasta 640000 bytes, 20 s |
 | Fallos | Cuerpo vacío. 400 por formato, 401 por token, 403 por modo personal desactivado al pedir resumen, 404 por ruta, 405 por método, 408 por espera de lectura, 411 por falta de longitud, 413 por exceso, 415 por MIME, 417 por `Expect`, 429 por cuota, 502 por respuesta externa inválida, 503 por saturación y 504 por espera del proveedor |
+
+En `/voice`, `X-Codol-Gesture` sugiere un único gesto al terminar el audio. Admite `hug`, `celebrate`, `birthday`, `doubt`, `mail`, `calendar` y `question`. El canal privado de la app utiliza el campo opcional `gesture`. Se compara la transcripción de salida de OpenAI o el texto previo a la síntesis Gemini con la tabla de [voices.json](voices.json). Gana la primera expresión que coincide por palabras completas, ignorando mayúsculas y tildes. Una interrogación final sirve como última pista. Si no hay texto o coincidencia se omite la indicación. Nunca contiene texto libre, no inicia acciones y no requiere una petición adicional. Evita registrar las cabeceras de contexto en el proxy.
+
+El campo `character` define la identidad de Pelusa en las consultas de conversación. El texto editable `personality` se aplica como preferencia de tono. Las escenas son ejemplos de la interfaz y quedan fuera de la conversación, el saludo y el resumen.
 
 Solo el resumen correcto devuelve `X-Codol-Day`. Por ejemplo, `02,05,1430,0` indica dos citas pendientes, cinco correos, primera cita a las 14:30 y lista completa. Cada recuento va de `00` a `20`. Sin citas, la hora es `----`. El último campo es `1` si la lista es parcial. El dispositivo puede reproducir el audio aunque falte la cabecera o no sea válida. Evita registrar esta cabecera en el proxy.
 

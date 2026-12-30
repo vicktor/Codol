@@ -32,6 +32,12 @@ El resumen requiere la opción 2 del instalador, el [puente actualizado con Empr
 
 Puedes probar las pulsaciones con el ratón o con **Botones ▾** en el [simulador del Mac](https://github.com/vicktor/Codol/tree/main/prototipo/mac#probar-pwr-y-boot). En **Simular movimientos** se usan ejemplos locales.
 
+## Gestos al responder
+
+Con alimentación USB, gestos activos y volumen audible, el [servidor de voz](../relay/) puede indicar una reacción al terminar la respuesta. Pelusa conserva la sincronización de la boca mientras habla y después muestra un gesto breve de abrazo, felicitación, cumpleaños, duda, pregunta, correo o calendario. Dura hasta 1,4 segundos y permite seguir escuchando la activación. En batería se mantiene el reposo al acabar el audio. El resumen del día conserva su propia pantalla.
+
+Para probarlo en la placa, habilita **Gestos** y pregunta por una celebración. Verifica que la boca se mueva mientras habla, que el toque y los botones interrumpan la reacción, y que al quitar USB se respete el reposo. La elección del gesto depende de las palabras de la respuesta. El firmware admite también servidores que devuelvan solo audio. Queda por medir el comportamiento y el consumo en la 1.75C real.
+
 ## Levantar Còdol y los gestos de Pelusa
 
 En batería, deja primero Còdol horizontal en una mesa con la pantalla hacia arriba. Levántalo e inclínalo hacia ti. El movimiento despierta al procesador y se comprueba la postura antes de encender el panel. El acelerómetro mide aceleración y orientación. Al subirlo completamente horizontal no puede distinguir de forma fiable la altura.

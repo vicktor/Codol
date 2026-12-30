@@ -2,6 +2,22 @@
 #include "voice.h"
 #include <string.h>
 
+enum pelusa_gesture voice_gesture_parse(const char *header) {
+    static const struct { const char *code; enum pelusa_gesture gesture; } allowed[]={
+        {"hug",PELUSA_ABRAZO}, {"celebrate",PELUSA_FELICITAR},
+        {"birthday",PELUSA_CUMPLEANOS}, {"doubt",PELUSA_DUDA},
+        {"mail",PELUSA_CORREO}, {"calendar",PELUSA_CALENDARIO},
+        {"question",PELUSA_PREGUNTAR}
+    };
+    if(header) for(size_t i=0;i<sizeof allowed/sizeof allowed[0];i++)
+        if(!strcmp(header,allowed[i].code)) return allowed[i].gesture;
+    return PELUSA_GESTURES;
+}
+
+esp_err_t voice_query(const int16_t *in,size_t n,int16_t *out,size_t *max) {
+    return voice_query_gesture(in,n,out,max,NULL);
+}
+
 static unsigned pair_value(const char *s) {
     if(s[0]<'0' || s[0]>'9' || s[1]<'0' || s[1]>'9') return 100;
     return (unsigned)((s[0]-'0')*10+s[1]-'0');
@@ -77,22 +93,28 @@ static esp_err_t init_network(void) {
     return ESP_OK;
 }
 typedef struct {
-    bool pcm, day_seen;
+    bool pcm, day_seen, gesture_seen;
     voice_day_t day;
+    enum pelusa_gesture gesture;
 } voice_headers_t;
 static esp_err_t http_event(esp_http_client_event_t *e) {
-    if(e->event_id!=HTTP_EVENT_ON_HEADER || !e->header_key || !e->header_value) return ESP_OK;
+    if(e->event_id!=HTTP_EVENT_ON_HEADER || !e->header_key) return ESP_OK;
     voice_headers_t *h=e->user_data;
     if(!strcasecmp(e->header_key,"Content-Type"))
-        h->pcm=!strcasecmp(e->header_value,"application/octet-stream");
+        h->pcm=e->header_value && !strcasecmp(e->header_value,"application/octet-stream");
     if(!strcasecmp(e->header_key,"X-Codol-Day")) {
         voice_day_parse(h->day_seen?NULL:e->header_value,&h->day);
         h->day_seen=true;
     }
+    if(!strcasecmp(e->header_key,"X-Codol-Gesture")) {
+        h->gesture=voice_gesture_parse(h->gesture_seen?NULL:e->header_value);
+        h->gesture_seen=true;
+    }
     return ESP_OK;
 }
-static esp_err_t post_audio(const char *url,const int16_t *in,size_t samples,int16_t *out,size_t *max,voice_day_t *day) {
-    voice_headers_t headers={0};
+static esp_err_t post_audio(const char *url,const int16_t *in,size_t samples,int16_t *out,
+                            size_t *max,voice_day_t *day,enum pelusa_gesture *gesture) {
+    voice_headers_t headers={.gesture=PELUSA_GESTURES,.gesture_seen=gesture==NULL};
     esp_http_client_config_t cfg={.event_handler=http_event,.user_data=&headers,
         .url=url,.method=HTTP_METHOD_POST,.timeout_ms=30000,
         .crt_bundle_attach=esp_crt_bundle_attach,.disable_auto_redirect=true
@@ -131,13 +153,15 @@ static esp_err_t post_audio(const char *url,const int16_t *in,size_t samples,int
     }
     *max=(size_t)len/2;
     if(day && headers.day.valid) *day=headers.day;
+    if(gesture) *gesture=headers.gesture;
     err=ESP_OK;
 done:
     esp_http_client_close(c);
     esp_http_client_cleanup(c);
     return err;
 }
-static esp_err_t request(const char *url,const int16_t *in,size_t n,int16_t *out,size_t *max,voice_day_t *day) {
+static esp_err_t request(const char *url,const int16_t *in,size_t n,int16_t *out,
+                         size_t *max,voice_day_t *day,enum pelusa_gesture *gesture) {
     if(!out||!max||!*max || strncmp(url,"https://",8) ||
        strlen(CONFIG_CODOL_RELAY_TOKEN)<32 || strpbrk(CONFIG_CODOL_RELAY_TOKEN,"\r\n"))
         return ESP_ERR_INVALID_ARG;
@@ -156,13 +180,14 @@ static esp_err_t request(const char *url,const int16_t *in,size_t n,int16_t *out
             esp_netif_sntp_deinit();
         }
     }
-    if(err==ESP_OK) err=post_audio(url,in,n,out,max,day);
+    if(err==ESP_OK) err=post_audio(url,in,n,out,max,day,gesture);
     esp_wifi_stop();
     return err;
 }
-esp_err_t voice_query(const int16_t *in,size_t n,int16_t *out,size_t *max) {
+esp_err_t voice_query_gesture(const int16_t *in,size_t n,int16_t *out,size_t *max,enum pelusa_gesture *gesture) {
+    if(gesture) *gesture=PELUSA_GESTURES;
     if(!in || n<4000 || n>128000) return ESP_ERR_INVALID_ARG;
-    return request(CONFIG_CODOL_RELAY_URL,in,n,out,max,NULL);
+    return request(CONFIG_CODOL_RELAY_URL,in,n,out,max,NULL,gesture);
 }
 esp_err_t voice_summary(int16_t *out,size_t *max,voice_day_t *day) {
     if(day) *day=(voice_day_t){.first="----"};
@@ -174,10 +199,11 @@ esp_err_t voice_summary(int16_t *out,size_t *max,voice_day_t *day) {
        (size_t)(tail-base)>sizeof url-sizeof "/summary") return ESP_ERR_INVALID_ARG;
     memcpy(url,base,(size_t)(tail-base));
     memcpy(url+(tail-base),"/summary",sizeof "/summary");
-    return request(url,NULL,0,out,max,day);
+    return request(url,NULL,0,out,max,day,NULL);
 }
 #else
-esp_err_t voice_query(const int16_t *in,size_t n,int16_t *out,size_t *max) {
+esp_err_t voice_query_gesture(const int16_t *in,size_t n,int16_t *out,size_t *max,enum pelusa_gesture *gesture) {
+    if(gesture) *gesture=PELUSA_GESTURES;
     (void)in;(void)n;(void)out;(void)max;
     return ESP_ERR_NOT_SUPPORTED;
 }

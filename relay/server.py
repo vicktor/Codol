@@ -50,6 +50,48 @@ PROMPT = (
 )
 VOICE_TURN = "Responde a lo que te digo en este audio. No lo transcribas ni lo repitas."
 GREETING = "Hola, soy Pelusa. Di hola Còdol para empezar."
+GESTURES = frozenset({"hug", "celebrate", "birthday", "doubt", "mail", "calendar", "question"})
+
+
+def _words(text):
+    plain = "".join(c for c in unicodedata.normalize("NFD", text.lower())
+                    if not unicodedata.category(c).startswith("M"))
+    return " ".join(re.findall(r"[^\W_]+", plain))
+
+
+def _reactions(entries):
+    # Keep only known animation IDs. Neither the catalogue's free text nor
+    # provider output is ever copied to an HTTP header or the app's metadata.
+    if not isinstance(entries, list):
+        return
+    for row in entries:
+        if not isinstance(row, dict):
+            continue
+        code, phrases = row.get("id"), row.get("phrases")
+        if not isinstance(code, str) or code not in GESTURES or not isinstance(phrases, list):
+            continue
+        for phrase in phrases:
+            if isinstance(phrase, str) and (words := _words(phrase)):
+                yield code, f" {words} "
+
+
+REACTIONS = tuple(_reactions(CATALOG["reactions"]))
+
+
+def reply_gesture(text):
+    """Derive a single optional hint from the assistant's spoken words."""
+    if not isinstance(text, str) or len(text) > 2048 or not (words := _words(text)):
+        return None
+    padded = f" {words} "
+    for code, phrase in REACTIONS:
+        if phrase in padded:
+            return code
+    return "question" if text.rstrip().endswith("?") else None
+
+
+@dataclasses.dataclass
+class ReplyHints:
+    gesture: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -259,7 +301,7 @@ SEARCH = {
 
 def instructions(config):
     now = dt.datetime.now(ZoneInfo("Europe/Madrid"))
-    prompt = PROMPT + f" Fecha y hora en Madrid {now.isoformat(timespec='minutes')}. "
+    prompt = f"{PROMPT}\n{CATALOG['character']}\nFecha y hora en Madrid {now.isoformat(timespec='minutes')}. "
     if not config.empremta_token:
         return prompt + "No tienes acceso a correo ni calendario en esta sesión."
     return prompt + (
@@ -407,7 +449,7 @@ def ask_openai(pcm, config, deadline, history):
     # keep a dangling user question if the API omitted the assistant text.
     turn = [question, {"role": "assistant", "content": text}] if (
         isinstance(text, str) and text.strip() and len(text) <= 2048) else None
-    return audio, turn
+    return audio, turn, reply_gesture(message["audio"].get("transcript"))
 
 
 def gemini_steps(config, payload, deadline):
@@ -458,7 +500,7 @@ def ask_gemini(pcm, config, deadline, history):
     turn = [question, *steps] if (
         all(step["type"] in ("thought", "model_output") for step in steps)
         and len(json.dumps(steps)) <= 65536) else None
-    return audio, turn
+    return audio, turn, reply_gesture(text)
 
 
 def gemini_speech(text, config, deadline):
@@ -522,7 +564,10 @@ def spoken_summary(config, deadline):
     return openai_audio(provider_json(config, payload, deadline)["choices"][0]), header
 
 
-def answer(pcm, config, turns=None, *, greeting=False):
+def answer(pcm, config, turns=None, *, greeting=False, hints=None):
+    # Keep (audio, day) unchanged for clients that do not display a reaction.
+    if hints is not None:
+        hints.gesture = None
     deadline = time.monotonic() + config.timeout
     try:
         if greeting:
@@ -543,11 +588,13 @@ def answer(pcm, config, turns=None, *, greeting=False):
         if pcm is None:
             return spoken_summary(config, deadline)
         ask = ask_gemini if config.provider == "gemini" else ask_openai
-        audio, pair = ask(pcm, config, deadline, history)
+        audio, pair, gesture = ask(pcm, config, deadline, history)
         if audio == pcm:
             raise RelayError(502, "echo")
         if turns is not None and pair is not None:
             turns.append(pair)
+        if hints is not None:
+            hints.gesture = gesture
         return audio, None
     except TimeoutError:
         raise RelayError(504, "timeout") from None
@@ -584,7 +631,7 @@ class VoiceHandler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass  # No request lines, auth headers, transcripts or payloads in logs.
 
-    def reply(self, status, pcm=b"", day=None):
+    def reply(self, status, pcm=b"", day=None, gesture=None):
         self.close_connection = True
         self.send_response_only(status)
         self.send_header("Content-Length", str(len(pcm)))
@@ -594,6 +641,8 @@ class VoiceHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", MIME)
             if day is not None:
                 self.send_header("X-Codol-Day", day)
+            elif gesture in GESTURES:
+                self.send_header("X-Codol-Gesture", gesture)
         if status == 401:
             self.send_header("WWW-Authenticate", "Bearer")
         if status == 405:
@@ -649,7 +698,9 @@ class VoiceHandler(BaseHTTPRequestHandler):
                 raise RelayError(400)
         if not self.server.quota.allow():
             raise RelayError(429)
-        return answer(pcm, config)
+        hints = ReplyHints()
+        audio, day = answer(pcm, config, hints=hints)
+        return audio, day, hints.gesture
 
     def do_POST(self):
         try:

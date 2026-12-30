@@ -37,6 +37,41 @@ let gestureGroups: [(name: String, choices: [Gesture])] = [
 ]
 let gestures = gestureGroups.flatMap { $0.choices }
 let mouthLabels = ["Silencio · M, B, P", "Apertura leve", "Apertura media", "A", "E", "I", "O", "U", "F"]
+extension PelusaCharacter {
+    static func gesture(_ code:String?) -> pelusa_gesture? {
+        switch code {
+        case "hug": return PELUSA_ABRAZO
+        case "celebrate": return PELUSA_FELICITAR
+        case "birthday": return PELUSA_CUMPLEANOS
+        case "doubt": return PELUSA_DUDA
+        case "mail": return PELUSA_CORREO
+        case "calendar": return PELUSA_CALENDARIO
+        case "question": return PELUSA_PREGUNTAR
+        default: return nil
+        }
+    }
+}
+
+// One brief reaction after the last audio frame. It never occupies the mouth
+// while speaking, holds up microphone restart or delays the next question.
+struct ReplyReaction {
+    let pose: pelusa_gesture
+    let began: TimeInterval
+    func frame(at time:TimeInterval) -> UInt32? {
+        let age = time - began
+        guard age >= 0, age < 1.4 else { return nil }
+        return UInt32(age * (pose == PELUSA_CUMPLEANOS ? 1500 : 1000))
+    }
+    static func verify() {
+        let names = ["hug","celebrate","birthday","doubt","mail","calendar","question"]
+        let mapped = names.compactMap { PelusaCharacter.gesture($0)?.rawValue }
+        precondition(Set(mapped).count == 7)
+        precondition(PelusaCharacter.gesture("mail,calendar") == nil && PelusaCharacter.gesture(nil) == nil)
+        let flash = ReplyReaction(pose:PELUSA_CUMPLEANOS,began:1)
+        precondition(flash.frame(at:1) == 0 && flash.frame(at:2) == 1500 && flash.frame(at:2.41) == nil)
+    }
+}
+
 enum PelusaSample {
     case gesture(pelusa_gesture)
     case mouth(UInt32)
@@ -354,12 +389,14 @@ final class FaceView: NSView {
     var simulate = false
     var sample: PelusaSample?
     var viseme: UInt32?
+    var reaction: ReplyReaction?
     private var level: Float = 0
     func begin(_ state: Int, simulated: Bool) {
         self.state = state
         started = ProcessInfo.processInfo.systemUptime
         simulate = simulated
         sample = nil
+        reaction = nil
         viseme = nil
         level = 0
         energy = 0
@@ -387,7 +424,13 @@ final class FaceView: NSView {
         let voice = [LISTENING, SPEAKING, LEARNING].contains(states[state])
         let target = voice ? (simulate ? PelusaDemo.volume(ms) : Float(energy)) : 0
         level += (target - level) * (target > level ? 0.65 : 0.25)
-        let image = frameSource.draw(state, ms, UInt32(level), sample: sample, viseme: viseme, tilt: tilt, motionCaption: motionCaption)
+        let image: CGImage
+        if let reaction, let instant = reaction.frame(at:ProcessInfo.processInfo.systemUptime) {
+            image = frameSource.draw(state,instant,0,sample:.gesture(reaction.pose))
+        } else {
+            reaction = nil
+            image = frameSource.draw(state, ms, UInt32(level), sample: sample, viseme: viseme, tilt: tilt, motionCaption: motionCaption)
+        }
         let circle = bounds.insetBy(dx: 25, dy: 25)
         let ctx = NSGraphicsContext.current!.cgContext
         let strength = voice ? 0.09 + 0.14 * Double(level) / 100 : 0.10
@@ -460,7 +503,9 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let learn = Pill(), match = Pill(), reset = Pill()
     private let live = Pill(), correct = Pill(), demo = Pill(), movements = Pill()
     private var motionPanel: MotionPanel175?
-    private let maintenance = Pill()
+    private let maintenance = Pill(), meet = Pill()
+    private var examples: MeetPelusa?
+    private var replyPose: pelusa_gesture?
     private let simulatedBoard = SimBoard175()
     private var webPanel: Maintenance175?
     private var previousPage: NSView?
@@ -730,13 +775,13 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                              personal:ProcessInfo.processInfo.environment["CODOL_PERSONAL"])
     private let token = ProcessInfo.processInfo.environment["CODOL_TOKEN"] ?? ""
     private let port = Int(ProcessInfo.processInfo.environment["CODOL_PORT"] ?? "8787") ?? 0
-    private var idle: Bool { powered && voiceSetup == nil && !handsFree && !voiceStarting && pending == nil && webPanel == nil && motionPanel == nil && demoStart == nil && engine == nil && player == nil && !waiting && request == nil }
+    private var idle: Bool { powered && voiceSetup == nil && examples == nil && !handsFree && !voiceStarting && pending == nil && webPanel == nil && motionPanel == nil && demoStart == nil && engine == nil && player == nil && !waiting && request == nil }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 810, height: 694),
                           styleMask: [.titled,.closable,.miniaturizable,.fullSizeContentView],
                           backing: .buffered, defer: false)
-        window.title = "Còdol 1.6.0"
+        window.title = "Còdol 1.7.1"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
@@ -837,7 +882,10 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let separator = NSBox(frame:NSRect(x:485,y:296,width:300,height:1))
         separator.boxType = .separator; page.addSubview(separator)
         caption("Simulaciones",y:258,heading:true)
-        control(demo,"Ver demo sin micrófono",485,209,300,#selector(showDemo))
+        control(meet,"Conoce a Pelusa",485,209,164,#selector(showExamples))
+        meet.toolTip = "Seis conversaciones de ejemplo con sus gestos. Sin micrófono."
+        control(demo,"Ver demo",658,209,127,#selector(showDemo))
+        demo.toolTip = "Doce segundos de animación sin micrófono ni sonido."
         for (box, y, options, action) in [
             (mood, 168, ["Elegir expresión"] + titles, #selector(pickMood)),
             (fault, 131, ["Simular error"] + failures.map { $0.0 }, #selector(pickFault))] {
@@ -858,7 +906,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         disconnect.target = self
         disconnect.action = #selector(endVoice)
         page.addSubview(disconnect)
-        label(NSTextField(labelWithString:"CÒDOL    /    MAC  1.6.0"),NSRect(x:485,y:7,width:170,height:22),
+        label(NSTextField(labelWithString:"CÒDOL    /    MAC  1.7.1"),NSRect(x:485,y:7,width:170,height:22),
               11,.semibold,0x92abc5,.left)
         buttons.perform = { [weak self] event in self?.physical(event) }
         buttons.rehearse = { [weak self] sample in self?.beginConfirmation(.rehearse(sample)) }
@@ -1121,6 +1169,17 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    @objc private func showExamples() {
+        guard idle, !isPreview, window.attachedSheet == nil else { return }
+        guard !PelusaCharacter.shared.scenes.isEmpty else {
+            update(6,"Faltan los ejemplos","Vuelve a compilar Còdol con Abrir.command.")
+            return
+        }
+        let panel = MeetPelusa()
+        examples = panel
+        panel.show(in:window) { [weak self] in self?.examples = nil }
+    }
+
     private func connectVoice() {
         guard idle, !hasVoice, !isPreview, window.attachedSheet == nil else { return }
         guard let setup = VoiceSetup.make() else {
@@ -1223,11 +1282,13 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         player?.stop()
         player = nil
         playbackMouth = nil
+        replyPose = nil
         clip = Data()
         voice?.resetDialogue()
     }
 
     @objc private func sleepOrLock(_ note:Notification) {
+        examples?.cancel()
         voiceSetup?.cancel()
         guard handsFree else { return }
         stopConversation()
@@ -1235,7 +1296,9 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func awaitQuestion() {
+        let continuing = face.reaction
         update(2,"Te escucho","Haz tu pregunta y deja una pausa al terminar.\nNo hace falta repetir «Hola Còdol».")
+        face.reaction = continuing
     }
     private func awaitWake() {
         update(1,"Di «Hola Còdol»","Espera a ver «Te escucho» y haz tu pregunta.\nActivación local · \(neural == nil ? "Detector 1.75C" : "IA del Mac")")
@@ -1263,7 +1326,9 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         face.energy = level
-        for event in gate.feed(bytes) {
+        let events = gate.feed(bytes)
+        if gate.isSpeaking { face.reaction = nil }
+        for event in events {
             switch event {
             case .woke:
                 conversation.wake(at:now)
@@ -1315,6 +1380,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         player?.stop()
         player = nil
         playbackMouth = nil
+        replyPose = nil
         clip = Data()
         buttons.configure(.off)
         update(0,"Còdol apagado","Pulsa PWR para encenderlo.")
@@ -1569,7 +1635,9 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         movements.isEnabled = idle
         movements.accent = idle ? 0x9fe0ff : nil
         demo.isEnabled = idle || demoStart != nil
-        demo.title = demoStart != nil ? "Salir de la demo" : "Ver demo sin micrófono"
+        demo.title = demoStart != nil ? "Salir" : "Ver demo"
+        meet.isEnabled = idle
+        meet.accent = idle ? 0xffd69f : nil
         correct.isEnabled = idle && canReview
         correct.title = correct.isEnabled ? (twoPhrases ? "Indicar qué dije…" :
             (lastHit ? "Era otra frase" : "Sí, dije «\(phrase)»")) : "Corregir último intento"
@@ -1899,6 +1967,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     private func tick() {
+        if examples != nil || voiceSetup != nil { return }
         if let pending, Date() >= pending.deadline { resolveConfirmation(false) }
         if !powered { return }
         if let webPanel { webPanel.tick(); return }
@@ -1945,7 +2014,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             detail.stringValue = String(format: direct ? "%.1f / 8 s  ·  Haz una pausa o pulsa BOOT para terminar." :
                                            "%.1f / 8 s  ·  Pulsa Detener para guardar la prueba.",Double(data.count)/32000)
         } else if let p = player {
-            if !p.isPlaying { endPlayback(); return }
+            if !p.isPlaying { endPlayback(completed:true); return }
             face.viseme = playbackMouth?.at(p.currentTime)
             p.updateMeters()
             face.energy = UInt32(max(0,min(100, (p.averagePower(forChannel: 0) + 60)*2)))
@@ -2093,19 +2162,27 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func testSound() {
         if idle { play(chime(), name:"Prueba de sonido", line:"Tres notas generadas en este Mac.") }
     }
-    private func play(_ pcm: Data, name: String, line: String) {
+    private func play(_ pcm: Data, name: String, line: String, gesture:String? = nil) {
         do {
             let p = try AVAudioPlayer(data:wav(pcm), fileTypeHint: AVFileType.wav.rawValue)
             p.isMeteringEnabled = true
             guard p.prepareToPlay(), p.play() else { throw Problem.output }
             player = p
+            replyPose = PelusaCharacter.gesture(gesture)
             playbackMouth = PlaybackMouth(pcm:pcm)
             update(4,name,line)
             face.viseme = playbackMouth?.at(p.currentTime)
         } catch { stopConversation(); update(6,"Salida de audio no disponible","Comprueba el dispositivo de salida del Mac.") }
     }
-    private func endPlayback() {
+    private func endPlayback(completed:Bool = false) {
+        let pose = replyPose
+        replyPose = nil
         player?.stop(); player = nil; playbackMouth = nil
+        defer {
+            if completed, let pose, simulatedBoard.settings.gestures, !manualMute {
+                face.reaction = ReplyReaction(pose:pose,began:uptime)
+            }
+        }
         if handsFree {
             conversation.played(at:uptime)
             update(1,"Un momento…","Preparando el micrófono.")
@@ -2170,7 +2247,8 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if self.handsFree && !self.conversation.reply() { return }
             let message = summary ? summaryText175(reply.day) : nil
             self.play(pcm,name:greeting ? "Hola, soy Pelusa" : summary ? "Resumen de Empremta" : "Pelusa · \(self.disclosure.recipient)",
-                      line:message ?? (self.handsFree ? "El micrófono se activará cuando termine de hablar." : "Voz generada por inteligencia artificial."))
+                      line:message ?? (self.handsFree ? "El micrófono se activará cuando termine de hablar." : "Voz generada por inteligencia artificial."),
+                      gesture:greeting || summary ? nil : reply.gesture)
         }
     }
     private func sendToRelay(_ req:URLRequest,summary:Bool) {
@@ -2199,7 +2277,8 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
                 let message = summary ? summaryText175(http.value(forHTTPHeaderField:"X-Codol-Day")) : nil
                 self.play(bytes, name:summary ? "Resumen de Empremta" : "Respuesta de \(self.disclosure.name ?? "IA")",
-                          line:message ?? "Voz generada por inteligencia artificial.")
+                          line:message ?? "Voz generada por inteligencia artificial.",
+                          gesture:summary ? nil : http.value(forHTTPHeaderField:"X-Codol-Gesture"))
             }
         }
         request = { task.cancel() }
@@ -2211,6 +2290,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationWillTerminate(_ note: Notification) {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         stopConversation()
+        examples?.cancel()
         voiceSetup?.cancel()
         voiceStarting = false; voice?.stop(); voice = nil
         buttons.reset(); webPanel?.stop(); timer?.invalidate(); waiting = false; request?(); request = nil
@@ -2263,6 +2343,8 @@ if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--icon" {
     try LocalDetector.verify()
     try Detector175.verify()
     Conversation.verify()
+    PelusaCharacter.verify()
+    ReplyReaction.verify()
     try HandsFreeAudio.verify()
     OnDeviceVoice.verify()
 } else if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--verify-handsfree" {
