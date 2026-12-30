@@ -151,6 +151,9 @@ private typealias WeatherState = SwiftUI.State
 struct WeatherPage: View {
     @ObservedObject var model: WeatherStore
     @Environment(\.scenePhase) private var phase
+    @WeatherState private var preview = WeatherPreview.live
+    @WeatherState private var moving = true
+    @Environment(\.accessibilityReduceMotion) private var reduced
     @WeatherState private var finder = false
     @WeatherState private var query = ""
 
@@ -175,6 +178,7 @@ struct WeatherPage: View {
             if !model.error.isEmpty {
                 Label(model.error,systemImage:"exclamationmark.triangle").font(.system(size:14)).foregroundStyle(Ink.amber).fixedSize(horizontal:false,vertical:true)
             }
+            skyScene
             if let report = model.report {
                 reportView(report)
             }
@@ -210,6 +214,7 @@ struct WeatherPage: View {
             ForEach(model.matches) { city in
                 Button {
                     finder = false
+                    preview = .live
                     model.choose(city)
                 } label: {
                     VStack(alignment:.leading,spacing:3) {
@@ -222,8 +227,83 @@ struct WeatherPage: View {
         }.padding(14).background(Ink.panel,in:RoundedRectangle(cornerRadius:20))
     }
 
+    private var skyScene: some View {
+        let c = model.report
+        let live = preview == .live
+        let conditions = WeatherAppearance(c,preview)
+        return VStack(spacing:12) {
+            if live && c == nil {
+                if !model.loading { Text("Puedes probar los efectos sin conexión.").foregroundStyle(Ink.soft) }
+            } else {
+                Circle().fill(Ink.panel)
+                    .overlay { WeatherScene(appearance:conditions,animate:moving) }
+                    .overlay {
+                        LinearGradient(stops:[
+                            .init(color:.clear,location:0.23),
+                            .init(color:Ink.base.opacity(live ? 0.37 : 0.03),location:0.52),
+                            .init(color:Ink.base.opacity(0.75),location:0.88)
+                        ],startPoint:.top,endPoint:.bottom)
+                    }
+                    .overlay {
+                        VStack(spacing:3) {
+                            if live, let c {
+                                Text("\(Int(c.temperature.rounded()))°")
+                                    .font(.system(size:61,weight:.semibold,design:.rounded)).tracking(-2)
+                                Text(Sky(c.code,c.day).label).font(.system(size:18,weight:.bold))
+                                Text("\(c.thermal) · Sensación \(Int(c.feels.rounded()))°")
+                                    .font(.system(size:15,weight:.medium))
+                            } else {
+                                Text("VISTA DE PRUEBA").font(.system(size:11,weight:.bold)).tracking(1.3)
+                                Text(preview.rawValue).font(.system(size:25,weight:.bold))
+                            }
+                        }.lineLimit(1).minimumScaleFactor(0.73)
+                            .foregroundStyle(.white).shadow(color:.black.opacity(0.52),radius:5,y:2)
+                            .padding(.horizontal,39).padding(.top,live ? 61 : 118)
+                    }
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(.white.opacity(0.22),lineWidth:1))
+                    .shadow(color:Ink.blue.opacity(0.11),radius:19)
+                    .frame(maxWidth:312).frame(maxWidth:.infinity)
+                    .accessibilityElement(children:.combine)
+            }
+            HStack(spacing:10) {
+                if !live {
+                    Button { preview = .live } label: {
+                        Label("Volver al tiempo real",systemImage:"arrow.uturn.backward")
+                    }.foregroundStyle(Ink.mint)
+                } else {
+                    Text("Probar el cielo").foregroundStyle(Ink.soft)
+                }
+                Spacer()
+                if !reduced {
+                    Button { moving.toggle() } label: {
+                        Label(moving ? "Pausar" : "Animar",systemImage:moving ? "pause.fill" : "play.fill")
+                            .foregroundStyle(Ink.mint).frame(minHeight:33).contentShape(Rectangle())
+                    }
+                } else { Text("Movimiento reducido").foregroundStyle(Ink.soft) }
+            }.font(.system(size:14,weight:.semibold)).buttonStyle(.plain)
+            LazyVGrid(columns:Array(repeating:GridItem(.flexible(minimum:20),spacing:6),count:4),spacing:7) {
+                ForEach(WeatherPreview.allCases,id:\.self) { item in
+                    Button { preview = item } label: {
+                        HStack(spacing:4) {
+                            Image(systemName:item.symbol).accessibilityHidden(true)
+                            Text(item.rawValue)
+                        }.font(.system(size:13,weight:.semibold)).lineLimit(1).minimumScaleFactor(0.73)
+                            .foregroundStyle(preview == item ? Ink.base : .white)
+                            .padding(.horizontal,4).frame(maxWidth:.infinity,minHeight:42)
+                            .background(preview == item ? Ink.mint : Ink.panel,in:Capsule())
+                            .contentShape(Capsule())
+                    }.buttonStyle(.plain).accessibilityAddTraits(preview == item ? .isSelected : [])
+                }
+            }
+            if !live, let c {
+                Text("\(model.city.name) · \(Sky(c.code,c.day).label) · \(Int(c.temperature.rounded())) °C")
+                    .font(.system(size:17,weight:.bold)).lineLimit(1).minimumScaleFactor(0.75).padding(.top,6)
+            }
+        }
+    }
+
     @ViewBuilder private func reportView(_ c: Conditions) -> some View {
-        let sky = Sky(c.code,c.day)
         let mm = c.rain.formatted(.number.locale(Locale(identifier:"es_ES")).precision(.fractionLength(0...2)))
         let humidity = "\(c.humidity) %"
         let wind = "\(Int(c.wind.rounded())) km/h"
@@ -236,22 +316,6 @@ struct WeatherPage: View {
                 .font(.system(size:13,weight:.medium)).foregroundStyle(old ? Ink.amber : Ink.soft)
                 .frame(maxWidth:.infinity)
         }
-        ZStack {
-            Circle().fill(RadialGradient(colors:[c.tone.opacity(0.14),Ink.base,.black], center:.topLeading, startRadius:1, endRadius:330))
-            Circle().inset(by:9).stroke(AngularGradient(colors:[c.tone,Ink.blue,Ink.lilac,c.tone],center:.center),lineWidth:14).blur(radius:12).opacity(0.75).clipShape(Circle())
-            VStack(spacing:6) {
-                HStack(spacing:8) {
-                    Image(systemName:sky.icon).symbolRenderingMode(.multicolor).font(.system(size:25))
-                    Text(sky.label).font(.system(size:17,weight:.semibold))
-                }
-                Text("\(Int(c.temperature.rounded()))°").font(.system(size:63,weight:.semibold,design:.rounded)).tracking(-2)
-                Text("\(c.thermal) · Sensación \(Int(c.feels.rounded()))°").font(.system(size:15, weight:.semibold)).foregroundStyle(c.tone)
-                HStack(spacing:14) {
-                    Label(humidity,systemImage:"humidity.fill")
-                    Label("\(mm) mm",systemImage:"drop.fill")
-                }.font(.system(size:14, weight:.medium)).foregroundStyle(Ink.soft).padding(.top,5)
-            }.padding(.horizontal,30).lineLimit(1).minimumScaleFactor(0.7)
-        }.aspectRatio(1,contentMode:.fit).frame(maxWidth:288).frame(maxWidth:.infinity)
         HStack(spacing:8) {
             metric("Lluvia · \(mins) min", "\(mm) mm", "cloud.rain.fill", Ink.blue)
             metric("Humedad", humidity, "humidity.fill", Ink.mint)

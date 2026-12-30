@@ -1,4 +1,4 @@
-# Mi Còdol · 0.1.0
+# Mi Còdol · 0.2.0
 
 Prototipo nativo para iPhone y Mac. El círculo simula la pantalla de 466 × 466 de la Waveshare 1.75C y reutiliza los [gráficos de Pelusa](../../firmware/graficos/pelusa/). No modifica el firmware.
 
@@ -25,6 +25,14 @@ La lluvia en milímetros suma lluvia y chubascos durante el intervalo que indica
 La app conserva localmente la última ciudad consultada con éxito y su informe. Al volver a abrirla recupera el informe si se descargó hace menos de un día. Si falla la red o los datos tienen más de 30 minutos, indica «Sin actualizar» junto a la fecha. La actualización automática se hace cada 15 minutos con la pestaña activa y la app en primer plano. **Actualizar** permite repetir la consulta manualmente. El ESP32 no necesita despertarse.
 
 Datos de [Open-Meteo](https://open-meteo.com/en/docs) y topónimos de [GeoNames](https://www.geonames.org/) mediante la [API de localidades](https://open-meteo.com/en/docs/geocoding-api). [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). La app redondea valores, combina los tipos de lluvia, traduce los códigos del cielo y clasifica la sensación térmica. El servicio gratuito de este prototipo es para uso no comercial. Antes de distribuir un producto comercial o incluir suscripciones hay que adaptar el servicio a los [términos del proveedor](https://open-meteo.com/en/terms).
+
+### Cielo animado
+
+En **Tiempo → Ahora**, el círculo sigue la condición del informe de la ciudad y distingue día y noche. La luz, la dirección visual de los elementos, el relieve, el tamaño de las gotas y la fase de la luna son ilustrativos. La velocidad del viento y la precipitación modulan la animación.
+
+- **Lluvia**, **Niebla**, **Sol**, **Nubes**, **Noche**, **Nieve** y **Tormenta** muestran efectos de prueba. Cada escena se puede elegir sin red. La selección no cambia la ciudad ni el pronóstico que aparece debajo.
+- **Volver al tiempo real** o **Ahora** restaura el cielo de la ciudad seleccionada. **Pausar** detiene el movimiento. La interfaz respeta la opción del sistema de reducir movimiento.
+- El Mac y el iPhone usan Metal cuando está disponible. Se calcula un cielo con nubes volumétricas y después se aplica la refracción de las gotas sobre el cristal. El dibujo de reserva en Canvas simplifica la luz, la lluvia y las nubes. Esta animación pertenece a Mi Còdol y no se ejecuta en el ESP32.
 
 ## Enlace al panel
 
