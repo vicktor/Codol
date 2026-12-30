@@ -1,0 +1,52 @@
+import Foundation
+
+@main enum InboxTests {
+    static func main() {
+        var box = DemoInbox()
+        precondition(box.unread == 4 && box.concealed)
+        box.options()
+        box.confirmDemo(for: 1)
+        precondition(box.answered.isEmpty && box.screen == .hidden)
+        box.read()
+        box.options()
+        box.review("hola", for: 2)
+        precondition(box.draft.isEmpty)
+        box.compose()
+        for bad in ["   ", "hola\u{202e}", String(repeating: "a", count: 61)] {
+            box.review(bad, for: 1)
+            precondition(box.draft.isEmpty)
+        }
+        box.review("  Hola\n  Laia  ", for: 1)
+        precondition(box.draft == "Hola Laia")
+        box.confirmDemo(for: 2)
+        precondition(box.answered.isEmpty)
+        box.step(1)
+        box.confirmDemo(for: 1)
+        precondition(box.answered.isEmpty && box.draft.isEmpty && box.unread == 3)
+        box.read(page: 1)
+        box.read(page: 12)
+        precondition(box.screen == .text(1))
+        box.options()
+        box.review("Hasta mañana", for: 2)
+        box.confirmDemo(for: 2)
+        box.confirmDemo(for: 2)
+        precondition(box.answered == [2] && !box.canReply && box.screen == .done)
+        box.select(3, reveal: true)
+        box.options()
+        precondition(!box.canReply && box.screen == .text(0))
+        box.select(1, reveal: true)
+        box.options()
+        box.review("Sí", for: 1)
+        box.mute(.message, true)
+        precondition(box.draft.isEmpty && box.current?.id == 2 && box.screen == .hidden)
+        Channel.allCases.forEach { box.mute($0, true) }
+        box.step(-1)
+        precondition(box.current == nil && box.unread == 0)
+        box.mute(.delivery, false)
+        box.dismissCurrent()
+        precondition(box.current == nil)
+        box.replay()
+        precondition(box.current?.channel == .delivery && box.unread == 1)
+        print("Avisos · privacidad, filtros, consulta, páginas, respuesta, cambio de destinatario y reinicio OK")
+    }
+}

@@ -12,6 +12,7 @@ Prototipo de asistente de voz con ESP32-S3, pantalla circular táctil y un perfi
 
 | Para qué | Primer paso |
 |---|---|
+| Consultar el tiempo y probar avisos | [Mi Còdol para iPhone y Mac](prototipo/companion/). Ejecuta `./prototipo/companion/Abrir.command` en el Mac. El tiempo usa datos de Open-Meteo. Los avisos y las respuestas son de demostración. |
 | Probar en Mac, sin placa | [Simulador de macOS](prototipo/mac/). Desde la raíz, ejecuta `./prototipo/mac/Abrir.command`. Abre **Simular movimientos** para probar los ocho gestos sin usar el micrófono. También puedes probar tu voz. |
 | Probar en la **AMOLED 1.75C** | [Instalador para Mac y guía de la 1.75C](amoled175/). Con batería, levántala e inclínala para ver a Pelusa o toca para hablar. Por USB, Pelusa permanece visible y escucha «Hola Còdol» o «Còdol». Pendiente de validación física. |
 | Probar en la BOX | [Waveshare 1.85C-BOX Rev 2.0](prototipo/README.md). Comprueba la versión y usa su firmware específico. [Compara la BOX, la AMOLED 1,75″ y la A2](prototipo/Comparar.html) en una copia local. |
