@@ -6,6 +6,14 @@
 
 Primera fila de izquierda a derecha, saludo, escucha, espera de la respuesta y reproducción. Segunda fila, aprendizaje, reintento, espera en USB sin rótulos y felicitación. Se ha usado el código C del motor, el mapa de píxeles de la 1.75C y un recorte circular. Se muestra cada panel a la mitad del tamaño de píxel. El color y el brillo físicos siguen pendientes de comprobar.
 
+## Tiempo y avisos de Android
+
+![Vistas de la pantalla de la 1.75C](Codol-Android.png)
+
+Desde la raíz, ejecuta `bash pruebas/amoled175/tiempo.sh` para generar `pruebas/amoled175/build/Tiempo-Codol-175.mp4`. Requiere un compilador C11 y ffmpeg con libx264. Usa el cálculo RGB565, el escalado y las franjas de transferencia del panel de 466 × 466. Las siete escenas de muestra se codifican a 15 fps. La captura no mide la velocidad del ESP32-S3.
+
+`bash pruebas/amoled175/interop.sh` genera 1.000 partes de tiempo, 2.000 avisos sintéticos y 1.000 cancelaciones con el código Kotlin de [Mi Còdol](../../android/). Pasa los bytes directamente al receptor C de la placa con ASan y UBSan. Comprueba los campos, los límites, la ocultación de la aplicación con el teléfono bloqueado y el paso por cero del reloj. Requiere JDK 17 o posterior, kotlinc y Android SDK 36. Admite JAVA_HOME, KOTLINC y ANDROID_HOME. La prueba simula el transporte y deja pendientes el emparejamiento, las latencias de radio y el consumo reales.
+
 ## Activación en flujo continuo
 
 El ensayo toma los 480 clips sintéticos reservados de [frases_base.py](../frases_base.py). Conserva entre clips el mismo detector de actividad vocal del firmware. Cada fragmento ocupa una ventana de 4 s con 1 s inicial de silencio digital y silencio al final. El código recibe bloques de 20 ms y vuelve a localizar los límites de la frase. Cada ventana produjo un único segmento. Este ensayo usa las mismas voces que [la prueba con cortes preparados](../../amoled175/README.md#comprobación-sintética-del-detector-de-serie).
