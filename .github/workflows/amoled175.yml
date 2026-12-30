@@ -56,6 +56,9 @@ jobs:
           grep -Fx CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y sdkconfig
           grep -Fx CONFIG_SPIRAM_MODE_OCT=y sdkconfig
           grep -Fx CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y sdkconfig
+          grep -Fx CONFIG_BT_NIMBLE_ENABLED=y sdkconfig
+          grep -Fx CONFIG_BT_NIMBLE_SM_SC_ONLY=1 sdkconfig
+          grep -Fx CONFIG_BT_NIMBLE_SM_LVL=4 sdkconfig
           mkdir kit
           cp build/bootloader/bootloader.bin build/partition_table/partition-table.bin build/codol_175.bin instalar.py Instalar.command firmar.py Firmar.command kit
           if [[ -f README.md ]]; then cp README.md kit; fi

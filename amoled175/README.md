@@ -12,6 +12,19 @@ Firmware de prototipo para la **1.75C de 32 MB de flash y 8 MB de PSRAM**. Las r
 | Respuesta | Anima el halo y estima las nueve formas de la boca a partir del audio que llega al altavoz. No acepta interrupciones por voz durante el envío y la reproducción. Al terminar vuelve a escuchar en USB o se duerme en batería. |
 | Cambio de alimentación | Al quitar el cable deja la escucha de fondo y permite terminar una consulta ya iniciada. En reposo comprueba la alimentación cada 4 s. Al conectar el cable puede tardar ese intervalo más el arranque en aparecer. |
 
+## El tiempo y los avisos en la pantalla de la 1.75C
+
+![Siete escenas, PIN ficticio y correo de ejemplo dibujados por el firmware](../pruebas/amoled175/Codol-Android.png)
+
+El ESP32-S3 calcula la luz, el relieve, las nubes, la niebla y las gotas en C. Reutiliza el cuadro RGB565 de Pelusa. Android transfiere los datos del parte en 20 bytes. Las imágenes de arriba se han generado con el código de dibujo en ordenador. El PIN y el correo son ejemplos.
+
+1. Con Pelusa en espera, pulsa **PWR 1,5 s**. Toca para recorrer lluvia, niebla, sol, nubes, tormenta, nieve y noche. Con un parte reciente verás primero la ciudad abreviada y la hora local del dato. Un toque entra en la demostración. PWR corto cierra la vista.
+2. Para obtener un parte, conecta USB y mantén **PWR 2,5 s**. Suelta antes de 4 s. Abre Mi Còdol para Android, pulsa **Conectar** e introduce el PIN de la placa si Android lo pide. Comprueba el segundo código en ambas pantallas. Cancela si difieren. El plazo completo son 90 s. El micro se pausa durante el enlace.
+3. En Android busca una ciudad y envía el parte. La temperatura y la sensación térmica están en °C, la humedad en %, la lluvia de los últimos 15 minutos del modelo en mm y el viento en km/h. Conservamos ciudad abreviada y datos en memoria RTC hasta 30 minutos desde la recepción. Los avisos desaparecen a los 10 s o al tocarlos. Poner la placa boca abajo cierra el enlace.
+4. Sin USB se desactiva el enlace. La vista del tiempo dura 5,5 s por escena, sin abrir el micro ni arrancar la radio. Si la placa está dormida, despiértala primero con PWR corto. En USB la escena dura 18 s. Las pausas entre cuadros apuntan a 8 y 15 fps respectivamente. Faltan medidas reales de consumo, fluidez y coexistencia con voz y Wi-Fi.
+
+Si ya habías compilado una versión sin Bluetooth, vuelve a generar sdkconfig desde sdkconfig.defaults para activar NimBLE. Guarda antes cualquier ajuste local. Prueba emparejamiento, cancelación, pérdida de USB, reconexión y avisos ficticios antes de permitir datos privados. El enlace BLE permite mostrar datos en pantalla. El mantenimiento y la actualización firmada siguen en codol.local.
+
 ## Botones PWR y BOOT
 
 Con la pantalla de frente, PWR es el botón superior y BOOT el inferior. Espera al arranque para usar BOOT. Mantenerlo pulsado al conectar el cable o reiniciar puede activar el modo de programación. Una pulsación corta se reconoce unos 350 ms después de soltar para dar tiempo a un segundo clic.
@@ -20,6 +33,8 @@ Con la pantalla de frente, PWR es el botón superior y BOOT el inferior. Espera 
 |---|---|
 | PWR | Despierta la pantalla durante 8 s con batería, sin activar el audio ni la red. Muestra el porcentaje estimado por el AXP2101 si detecta una batería y una lectura válida. Un signo + indica carga. También cancela una consulta. |
 | Doble PWR | Silencia el micro o permite volver a usarlo. La elección se guarda y se conserva al girar la placa o reiniciarla. En USB se reanuda la escucha al quitar el silencio. |
+| PWR entre 1 y menos de 2 s | En espera, abre el último parte del tiempo. Sin datos recientes, muestra una escena marcada DEMO. |
+| PWR entre 2 y menos de 4 s | Con USB y en espera, abre o cierra la sesión de Mi Còdol para Android. Suelta hacia los 2,5 s. |
 | PWR durante 4 s | El AXP2101 puede cortar la alimentación aunque la aplicación esté ocupada. Evita pulsarlo durante la instalación. Después del apagado enciende con PWR. |
 | BOOT | Pregunta sin decir «Hola Còdol». Espera al tono. Si ya está escuchando cancela la toma. Si hay una confirmación pendiente, responde a esa petición. |
 | Doble BOOT | Pide el resumen de hoy a Empremta. Reproduce la respuesta incluso con el micro silenciado y muestra las citas pendientes, la hora de la siguiente y los correos de hoy durante 8 s. Con volumen cero solo muestra los datos. |

@@ -4,10 +4,14 @@ cd "$(dirname "$0")"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 core=../firmware/main
-for unit in motion gravity; do
+for unit in motion gravity sky; do
     cc -std=c11 -O2 -Wall -Wextra -Werror -I main "tests/test_$unit.c" "main/${unit}175.c" -lm -o "$tmp/$unit"
     "$tmp/$unit"
 done
+cc -std=c11 -O2 -Wall -Wextra -Werror -I main -DCODOL_COMPANION=1 tests/test_buttons.c -o "$tmp/physical"
+"$tmp/physical"
+cc -std=c11 -O2 -Wall -Wextra -Werror -I main -I "$core" tests/test_companion.c main/companion175.c main/sky175.c -o "$tmp/companion"
+"$tmp/companion"
 for opt in 0 1; do
     cc -std=c11 -O2 -Wall -Wextra -Werror -I main -I "$core" -DCODOL_LIFT="$opt" \
        tests/test_lift.c main/motion175.c -o "$tmp/lift"

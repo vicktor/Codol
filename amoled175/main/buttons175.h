@@ -6,7 +6,8 @@
  * wraparound after 49 days does not turn a single tap into a long press. */
 enum button175_event {
     BTN175_NONE=0, BTN175_WAKE=1, BTN175_MUTE=2, BTN175_OFF=3,
-    BTN175_TALK=4, BTN175_SUMMARY=5, BTN175_PANEL=6, BTN175_GALLERY=7
+    BTN175_TALK=4, BTN175_SUMMARY=5, BTN175_PANEL=6, BTN175_GALLERY=7,
+    BTN175_SKY=8, BTN175_PHONE=9
 };
 enum {
     BTN175_DEBOUNCE_MS=20, BTN175_DOUBLE_MS=350,
@@ -51,6 +52,13 @@ static inline enum button175_event buttons175_feed(buttons175_t *b, uint32_t ms,
         b->pending=0;
         return BTN175_OFF;
     }
+#if defined(CODOL_COMPANION) && CODOL_COMPANION
+    /* Only the physical S3 build opts into these intermediate holds.
+     * A pending double press retains priority for microphone privacy. */
+    if(released==1 && !b->pending && duration>=1000) {
+        return duration>=2000?BTN175_PHONE:BTN175_SKY;
+    }
+#endif
     if(released==2 && duration>=BTN175_GALLERY_MS) {
         b->pending=0;
         return duration>=BTN175_PANEL_MS?BTN175_PANEL:BTN175_GALLERY;

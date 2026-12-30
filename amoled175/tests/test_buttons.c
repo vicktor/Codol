@@ -20,6 +20,9 @@ static void direct(unsigned key,uint32_t t) {
         event_t expected=BTN175_NONE;
         if(duration>=20) {
             expected=single(key);
+#ifdef CODOL_COMPANION
+            if(key==PWR && duration>=1000) expected=duration>=2000?BTN175_PHONE:BTN175_SKY;
+#endif
             if(key==PWR && duration>=4000) expected=BTN175_OFF;
             if(key==BOOT && duration>=1200) expected=BTN175_GALLERY;
             if(key==BOOT && duration>=3000) expected=BTN175_PANEL;
@@ -169,7 +172,7 @@ static void raw_boundaries(unsigned key,uint32_t t) {
             assert(s.count==2 && s.events[0]==single(key) && s.events[1]==single(key));
         }
     }
-    const unsigned durations[]={1199,1200,2999,3000,3999,4000,8000};
+    const unsigned durations[]={999,1000,1199,1200,1999,2000,2999,3000,3999,4000,8000};
     for(size_t i=0;i<sizeof durations/sizeof durations[0];i++) {
         unsigned ms=durations[i];
         event_t long_event=BTN175_NONE;
@@ -180,6 +183,12 @@ static void raw_boundaries(unsigned key,uint32_t t) {
             if(second) { drive(&s,key,80); drive(&s,UP,200); }
             drive(&s,key,ms);
             assert(!s.count); /* no early talk or summary while held */
+#ifdef CODOL_COMPANION
+            if(!second && !long_event && key==PWR && ms>=1000) {
+                expect(&s,ms>=2000?BTN175_PHONE:BTN175_SKY);
+                continue;
+            }
+#endif
             expect(&s,long_event?long_event:(second?twice(key):single(key)));
         }
     }
