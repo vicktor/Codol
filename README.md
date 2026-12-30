@@ -8,17 +8,22 @@ Prototipo de asistente de voz con ESP32-S3, pantalla circular táctil y un perfi
 
 [Ver las pantallas y los resultados de activación en audio continuo](pruebas/amoled175/) · [Guía de la 1.75C](amoled175/)
 
-**Prueba rápida de los botones**. En el [simulador del Mac](prototipo/mac/#probar-pwr-y-boot), elige **Simular movimientos** y **Batería**. Pulsa **PWR** para despertar a Pelusa, **BOOT** para simular una pregunta y dos veces **BOOT** para ver el resumen de ejemplo. En esta vista el micrófono permanece apagado. El [firmware de la 1.75C](amoled175/#botones-pwr-y-boot) y el Mac comparten el código que distingue las pulsaciones.
+**Empieza por la Waveshare ESP32-S3-Touch-AMOLED-1.75C**. Instala el [firmware de la placa](amoled175/) y conecta [Mi Còdol para Android en Kotlin](android/). En espera pulsa PWR 1,5 s para ver el tiempo y toca para cambiar de escena. Con USB, PWR 2,5 s abre el enlace Bluetooth. La guía incluye un aviso de prueba que no requiere acceso a tus mensajes.
+
+[![El tiempo y los avisos en el firmware de la 1.75C](pruebas/amoled175/Codol-Android.png)](android/)
 
 | Para qué | Primer paso |
 |---|---|
-| Consultar el tiempo y probar avisos | [Mi Còdol para iPhone y Mac](prototipo/companion/). Ejecuta `./prototipo/companion/Abrir.command` en el Mac. El tiempo usa datos de Open-Meteo. Los avisos y las respuestas son de demostración. |
+| Instalar el firmware y la app Android | [Kits de la 1.75C](https://github.com/vicktor/Codol/actions/workflows/amoled175.yml) · [APK de pruebas](https://github.com/vicktor/Codol/actions/workflows/android.yml) · [Vinculación y permisos](android/) |
+| Prototipo anterior para Apple | [Mi Còdol para iPhone y Mac](prototipo/companion/). Ejecuta `./prototipo/companion/Abrir.command` en el Mac. El tiempo usa datos de Open-Meteo. Los avisos y las respuestas son de demostración. |
 | Probar en Mac, sin placa | [Simulador de macOS](prototipo/mac/). Desde la raíz, ejecuta `./prototipo/mac/Abrir.command`. Abre **Simular movimientos** para probar los ocho gestos sin usar el micrófono. También puedes probar tu voz. |
 | Probar en la **AMOLED 1.75C** | [Instalador para Mac y guía de la 1.75C](amoled175/). Con batería, levántala e inclínala para ver a Pelusa o toca para hablar. Por USB, Pelusa permanece visible y escucha «Hola Còdol» o «Còdol». Pendiente de validación física. |
 | Probar en la BOX | [Waveshare 1.85C-BOX Rev 2.0](prototipo/README.md). Comprueba la versión y usa su firmware específico. [Compara la BOX, la AMOLED 1,75″ y la A2](prototipo/Comparar.html) en una copia local. |
 | Revisar la placa propia | [Arquitectura de la A2](A2/ARQUITECTURA.md) y [colocación para JLCPCB](A2/JLCPCB/Codol_A2_JLCPCB_Placement_Review.pdf). |
 
 El simulador comparte con el ESP32 el dibujo y la detección de actividad vocal. Se puede elegir el detector de la 1.75C, los perfiles personales o el modelo neuronal opcional del Mac. El audio se procesa en el Mac de forma predeterminada. El [servidor de IA](relay/README.md) es opcional. El botón **Manos libres…** abre la configuración de voz. Para descargar el proyecto completo, usa el [ZIP de la rama principal](https://github.com/vicktor/Codol/archive/refs/heads/main.zip).
+
+**Prueba rápida de los botones**. En el [simulador del Mac](prototipo/mac/#probar-pwr-y-boot), elige **Simular movimientos** y **Batería**. Pulsa **PWR** para despertar a Pelusa, **BOOT** para simular una pregunta y dos veces **BOOT** para ver el resumen de ejemplo. En esta vista el micrófono permanece apagado. El [firmware de la 1.75C](amoled175/#botones-pwr-y-boot) y el Mac comparten el código que distingue las pulsaciones.
 
 ### Conoce a Pelusa
 

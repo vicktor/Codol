@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pelusa, adaptación vectorial del primer fotograma de amoled175/web/pelusa.png. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#EFB17C"
+        android:pathData="M41,76 C38,84 48,86 50,78 M58,78 C60,86 70,84 67,76" />
+    <path android:fillColor="#EFC59D"
+        android:pathData="M32,48 Q29,48 29,44 Q35,45 37,38 Q34,39 35,35 Q39,37 42,31 Q47,24 55,28 C60,32 68,29 62,23 C73,24 73,34 68,36 Q70,40 74,37 Q75,41 72,42 Q74,46 79,45 Q79,49 76,50 Q78,54 82,52 Q83,57 80,59 Q83,63 80,68 Q78,74 74,75 Q74,73 73,73 C66,84 42,84 35,73 Q34,73 34,75 Q27,72 27,65 Q24,62 26,57 Q27,60 29,58 Q24,54 26,51 Q29,53 32,48Z" />
+    <path android:fillColor="#FFF2DF"
+        android:pathData="M33,50 Q37,46 36,43 Q39,44 41,39 Q45,29 54,32 Q65,38 68,33 Q67,39 64,40 Q66,44 70,42 Q69,46 73,47 Q77,51 76,54 Q81,58 78,63 Q78,70 73,70 Q64,80 53,78 Q38,78 34,70 Q30,69 30,63 Q27,59 31,56 Q29,55 33,50Z" />
+    <path android:fillColor="#FFB573"
+        android:pathData="M50,42 C42,37 48,28 56,30 C61,32 68,29 62,23 C73,24 73,36 64,38 C59,39 54,34 50,42Z" />
+    <path android:fillColor="#FFE2BD"
+        android:pathData="M51,43 C41,39 47,27 56,31 C60,33 65,34 68,29 C67,36 60,36 56,35 Q50,34 51,43Z" />
+    <path android:fillColor="#FFB397"
+        android:pathData="M34,59 a5,3 0,1 0,10 0 a5,3 0,1 0,-10 0 M64,59 a5,3 0,1 0,10 0 a5,3 0,1 0,-10 0" />
+    <path android:fillColor="#512510"
+        android:pathData="M40,53 a4.5,5 0,1 0,9 0 a4.5,5 0,1 0,-9 0 M59,53 a4.5,5 0,1 0,9 0 a4.5,5 0,1 0,-9 0" />
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M44,51 a1.6,1.6 0,1 0,3.2 0 a1.6,1.6 0,1 0,-3.2 0 M63,51 a1.6,1.6 0,1 0,3.2 0 a1.6,1.6 0,1 0,-3.2 0" />
+    <path android:strokeColor="#753D21" android:strokeWidth="1.1" android:strokeLineCap="round"
+        android:pathData="M40,46 Q43,43 46,45 M62,45 Q65,43 68,46 M52,59 Q54,61.5 56,59" />
+    <path android:fillColor="#FFF9ED" android:strokeColor="#F4D6B2" android:strokeWidth="1"
+        android:pathData="M38,68 C36,63 47,58 50,62 C54,67 42,75 38,68Z M70,68 C72,63 61,58 58,62 C54,67 66,75 70,68Z" />
+</vector>
