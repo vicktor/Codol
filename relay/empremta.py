@@ -55,7 +55,7 @@ def _decode(raw):
 def _call(conn, token, deadline, number, name, args):
     # Empremta supports stateless tools/call directly, as exercised by
     # test/server.test.ts. Never accept a tool, route or identity from the model.
-    _require(name in ("review_period", "read_item"))
+    _require(name in ("review_period", "read_item", "recall"))
     request = {"jsonrpc": "2.0", "id": number, "method": "tools/call",
                "params": {"name": name, "arguments": args}}
     conn.timeout = _remaining(deadline)
@@ -295,4 +295,26 @@ def today(url, token, *, now, deadline, sources=frozenset(_KINDS)):
                 "first": min(upcoming.values(), default=None),
                 "last": max(received.values(), default=None)}
 
+    return _session(url, token, deadline, read)
+
+
+def recall(url, token, *, query, deadline, day=None):
+    """Only direct messages attributed to the owner. Never expose generated episodes."""
+    if not isinstance(query, str) or not query.isprintable() or not 1 <= len(query) <= 80 or not _words(query):
+        raise ValueError("Busca un tema de hasta 80 caracteres")
+    args = {"query": query, "limit": 4}
+    if day is not None:
+        args.update({"from": _day(day).isoformat(), "to": day})
+
+    def read(call):
+        rows = call("recall", args)["memories"]
+        _require(isinstance(rows, list) and len(rows) <= 8)
+        out = []
+        for hit in rows:
+            _require(isinstance(hit, dict))
+            if hit.get("kind") == "message" and hit.get("who") == "user":
+                snippet = _excerpt(_clean(hit.get("text")), _words(query))
+                if snippet:
+                    out.append(snippet)
+        return out[:2]
     return _session(url, token, deadline, read)

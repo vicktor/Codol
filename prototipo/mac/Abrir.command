@@ -16,7 +16,7 @@ web="../../amoled175/web"
 mkdir -p "$build"
 chmod 755 "$build"
 export MACOSX_DEPLOYMENT_TARGET=13.0
-for file in Abrir.command session.py ../../relay/server.py ../../relay/empremta.py ../../relay/voices.json Info.plist main.swift VoiceSession.swift VoiceSetup.swift PelusaCharacter.swift MeetPelusa.swift Conversation.swift HandsFreeAudio.swift OnDeviceVoice.swift Capture.swift Neural.swift Detector175.swift Motion175.swift Panel175.swift Buttons175.swift "$web"/index.html "$web"/pelusa.png Acoustic*.c Acoustic.h acoustic_model.py Frases.f32 WHISPER-LICENSE.txt Bridge.* "$board"/wake175.[ch] "$board"/buttons175.h "$board"/motion175.[ch] "$board"/gravity175.[ch] "$board"/model175.inc ../../firmware/graficos/hola.png "$fw"/face.[ch] "$fw"/viseme.[ch] "$fw"/pelusa/* "$fw"/aurora.h "$fw"/letters.h "$fw"/kws.[ch] "$fw"/vad.[ch]; do
+for file in Abrir.command session.py ../../relay/{server.py,empremta.py,voices.json,assistant03.py,home03.py,state03.py,fleet03.py} Info.plist main.swift VoiceSession.swift VoiceSetup.swift PelusaCharacter.swift MeetPelusa.swift Conversation.swift HandsFreeAudio.swift OnDeviceVoice.swift Capture.swift Neural.swift Detector175.swift Motion175.swift Panel175.swift Buttons175.swift "$web"/index.html "$web"/pelusa.png Acoustic*.c Acoustic.h acoustic_model.py Frases.f32 WHISPER-LICENSE.txt Bridge.* "$board"/wake175.[ch] "$board"/buttons175.h "$board"/motion175.[ch] "$board"/gravity175.[ch] "$board"/model175.inc ../../firmware/graficos/hola.png "$fw"/face.[ch] "$fw"/viseme.[ch] "$fw"/pelusa/* "$fw"/aurora.h "$fw"/letters.h "$fw"/kws.[ch] "$fw"/vad.[ch]; do
     if [ ! -x "$exe" ] || [ "$file" -nt "$exe" ] || [ "${1-}" = '--test' ] || [ -n "${CODOL_WHISPER_TINY-}" ]; then
         echo 'Preparando Còdol para Mac…'
         temp="$(mktemp -d "$build/tmp.XXXXXXXX")"
@@ -38,7 +38,7 @@ for file in Abrir.command session.py ../../relay/server.py ../../relay/empremta.
         "$temp/Codol.app/Contents/MacOS/Codol" --icon ../../firmware/graficos/hola.png "$temp/Codol.app/Contents/Resources/Codol.icns"
         resources="$temp/Codol.app/Contents/Resources"
         mkdir -p "$resources/voice"
-        cp session.py ../../relay/server.py ../../relay/empremta.py ../../relay/voices.json "$resources/voice/"
+        cp session.py ../../relay/{server.py,empremta.py,voices.json,assistant03.py,home03.py,state03.py,fleet03.py} "$resources/voice/"
         for asset in index.html pelusa.png; do
             if [ -f "$web/$asset" ]; then cp "$web/$asset" "$resources/"; fi
         done

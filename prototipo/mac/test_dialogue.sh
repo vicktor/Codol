@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/codol-bridge.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/voice"
-cp build/1.7.1/Codol.app/Contents/Resources/voice/{empremta.py,server.py,voices.json} "$tmp/voice"
+cp build/1.7.1/Codol.app/Contents/Resources/voice/{empremta.py,server.py,voices.json,assistant03.py,home03.py,state03.py,fleet03.py} "$tmp/voice"
 cp build/1.7.1/Codol.app/Contents/Resources/voice/session.py "$tmp/voice/original.py"
 cat > "$tmp/voice/session.py" <<'PY'
 import os,sys,base64,json

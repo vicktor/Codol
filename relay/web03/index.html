@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Instalar Còdol OS · Empremta</title>
+<link rel="stylesheet" href="style.css"><script defer src="build/app.js"></script></head>
+<body><main>
+<header><span class="badge">Empremta</span><span>ESP32-S3 · 32 MB</span></header>
+<h1>Prepara tu Còdol</h1>
+<p>Conecta por USB la Waveshare <strong>Touch AMOLED 1.75C</strong>. Necesitas un navegador de escritorio con Web Serial y acceso a archivos locales.</p>
+<article>
+<div class="steps"><strong id="stage">1 de 3 · Conexión</strong><span id="version">OS 0.3</span></div>
+<progress max="1" value="0" aria-label="Progreso"></progress>
+<p role="status" id="status">Cargando el instalador local. Si el mensaje persiste, comprueba el paquete del servidor.</p>
+<fieldset id="start" disabled><label class="row"><input type="checkbox" id="model">He comprobado que es la 1.75C de 32 MB.</label>
+<button id="connect">Elegir puerto USB</button></fieldset>
+<fieldset id="copy" hidden><p>Guarda la memoria completa antes de instalar. Puede contener datos privados. El archivo se queda en tu ordenador.</p>
+<button id="save">Guardar copia verificada</button></fieldset>
+<fieldset id="write" hidden>
+<label id="key">Clave pública de actualizaciones <input id="public" type="file" accept=".x963"></label>
+<p id="ownerHelp">Elige propietario.x963, creado por firmar.py. La clave privada se queda contigo.</p>
+<label class="row"><input type="checkbox" id="pair">Configurar la voz y conectar con Empremta</label>
+<div id="fields" hidden>
+<label>Red Wi-Fi de 2,4 GHz<input id="ssid" autocomplete="off"></label>
+<label>Contraseña Wi-Fi<input id="password" type="password" autocomplete="new-password"></label>
+<label>Invitación nueva para esta placa<input id="code" type="password" autocomplete="off" placeholder="codol://pair?…"></label>
+<p>Solo se envía el código de un uso al servidor de esta página. La contraseña Wi-Fi pasa por USB a la placa.</p></div>
+<p id="effect">Al instalar se reemplaza el firmware y se restablece el arranque por USB.</p>
+<label class="row"><input id="agree" type="checkbox">He guardado la copia y quiero sustituir el firmware.</label>
+<button id="install">Instalar Còdol OS</button></fieldset>
+<button id="reset" hidden>Volver a empezar</button>
+</article><footer>Deja el cable conectado hasta que termine la verificación.</footer>
+</main></body></html>
