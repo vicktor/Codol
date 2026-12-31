@@ -8,15 +8,66 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.media.AudioManager
+import android.media.Ringtone
+import android.media.RingtoneManager
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.KeyEvent
 
 /** Owned by the process only while a user-authorized USB session exists.
  * The service never scans, pairs, opens a socket or reconnects on its own. */
-object Desk {
+internal object Desk {
     private var link: BoardLink? = null
     var ready = false
         private set
-    var enabled = false
+    var notices = false
         private set
+    var controls = false
+        private set
+    val enabled get() = notices || controls
+    var events = false
+    var metrics: Metrics? = null
+        private set
+    var onMetrics: ((Metrics) -> Unit)? = null
+    var onDraft: ((Candidate) -> Unit)? = null
+    var onProfile: ((Profile) -> Unit)? = null
+    private var tone: Ringtone? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private var nextRing = 0L
+
+    private fun silence() {
+        handler.removeCallbacksAndMessages(null)
+        runCatching { tone?.stop() }
+        tone = null
+    }
+
+    private fun control(app: Context, event: Int) {
+        if (!controls || !ready || event == 0) return
+        if (!canNotify(app)) { close(); return }
+        runCatching {
+            if (event == 4) {
+                val now = SystemClock.elapsedRealtime()
+                if (now < nextRing) return
+                nextRing = now + 15_000
+                val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                tone = RingtoneManager.getRingtone(app,uri)
+                handler.postDelayed({ silence() },8_000)
+                tone?.play()
+                return
+            }
+            val key = when (event) {
+                1 -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                2 -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                3 -> KeyEvent.KEYCODE_MEDIA_NEXT
+                else -> return
+            }
+            val manager = app.getSystemService(AudioManager::class.java)
+            manager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+            manager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+        }
+    }
     var status = "Sin conexión"
         private set
     var onStatus: ((String) -> Unit)? = null
@@ -32,9 +83,17 @@ object Desk {
             onCheck?.invoke(code) ?: link?.disconnect()
         }, { verified ->
             ready = verified
-            if (!verified) disable(app)
+            if (!verified) {
+                metrics = null
+                events = false
+                disable(app)
+            }
             onReady?.invoke(verified)
-        }).also { link = it }
+        }, { sample ->
+            metrics = sample
+            control(app,sample.event)
+            onMetrics?.invoke(sample)
+        }, { draft -> onDraft?.invoke(draft) }, { profile -> onProfile?.invoke(profile) }).also { link = it }
     }
 
     fun canNotify(ctx: Context): Boolean {
@@ -45,17 +104,25 @@ object Desk {
             notifications.getNotificationChannel(AlertService.CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
     }
 
-    fun start(ctx: Context): Boolean {
-        if (!ready || !canNotify(ctx) || !NotificationRelay.isGranted(ctx) ||
-            NotificationRelay.allowed(ctx).isEmpty()) return false
-        enabled = runCatching { ctx.startForegroundService(Intent(ctx, AlertService::class.java)) != null }
-            .getOrDefault(false)
-        return enabled
+    fun configure(ctx: Context, alerts: Boolean = notices, media: Boolean = controls): Boolean {
+        if (!alerts && !media) { disable(ctx); return true }
+        if (!ready || !canNotify(ctx) || (alerts && (!NotificationRelay.isGranted(ctx) ||
+            NotificationRelay.allowed(ctx).isEmpty()))) return false
+        if (!enabled && runCatching {
+                ctx.startForegroundService(Intent(ctx, AlertService::class.java))
+            }.getOrNull() == null) return false
+        if (notices && !alerts) link?.send(Wire.clear())
+        if (!media) silence()
+        controls = media
+        notices = alerts
+        return true
     }
 
     fun disable(ctx: Context) {
         if (!enabled) return
-        enabled = false
+        notices = false
+        controls = false
+        silence()
         if (ready) link?.send(Wire.clear())
         ctx.stopService(Intent(ctx, AlertService::class.java))
     }
@@ -84,7 +151,7 @@ class AlertService : Service() {
             val end = PendingIntent.getService(this, 1, Intent(this, AlertService::class.java).setAction(STOP), immutable)
             val banner = Notification.Builder(this, CHANNEL)
                 .setContentTitle("Còdol conectado")
-                .setContentText("Avisos activos en la pantalla de Còdol")
+                .setContentText("Enlace USB activo con Còdol")
                 .setSmallIcon(R.drawable.ic_codol)
                 .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(show)
                 .addAction(Notification.Action.Builder(null, "Desconectar", end).build())
@@ -92,14 +159,16 @@ class AlertService : Service() {
             if (Build.VERSION.SDK_INT >= 29)
                 startForeground(175,banner,ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
             else startForeground(175,banner)
-            NotificationRelay.signal = { app ->
-                if (Desk.enabled && Desk.ready) {
+            NotificationRelay.signal = { app, email ->
+                if (Desk.notices && Desk.ready) {
                     if (!Desk.canNotify(this) || !NotificationRelay.isGranted(this)) Desk.close()
                     else if (app == null) Desk.board(this).send(Wire.clear())
                     else {
                         val locked = getSystemService(KeyguardManager::class.java)?.isDeviceLocked != false
                         // No sender, content, identifiers, times or reply tokens.
-                        Desk.board(this).send(Wire.alert(app, locked))
+                        val event = if (!locked && email && Desk.events && Desk.board(this).version==2)
+                            listOf(OsWire.event(3)) else emptyList()
+                        Desk.board(this).send(Wire.alert(app, locked)+event)
                     }
                 }
             }

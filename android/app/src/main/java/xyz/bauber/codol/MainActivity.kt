@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.app.KeyguardManager
+import android.view.inputmethod.InputMethodManager
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -29,16 +31,16 @@ import java.util.concurrent.Executors
 
 /** The S3 owns the display and input. This activity only supplies small data packets. */
 class MainActivity : Activity() {
-    private val night = Color.rgb(16, 22, 34)
-    private val surface = Color.rgb(26, 36, 52)
-    private val soft = Color.rgb(43, 58, 76)
-    private val paper = Color.rgb(245, 248, 255)
-    private val muted = Color.rgb(181, 199, 215)
-    private val mint = Color.rgb(131, 229, 205)
-    private val peach = Color.rgb(255, 202, 158)
-    private val handler = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor()
-    private lateinit var link: BoardLink
+    internal val night = Color.rgb(16, 22, 34)
+    internal val surface = Color.rgb(26, 36, 52)
+    internal val soft = Color.rgb(43, 58, 76)
+    internal val paper = Color.rgb(245, 248, 255)
+    internal val muted = Color.rgb(181, 199, 215)
+    internal val mint = Color.rgb(131, 229, 205)
+    internal val peach = Color.rgb(255, 202, 158)
+    internal val handler = Handler(Looper.getMainLooper())
+    internal val worker = Executors.newSingleThreadExecutor()
+    internal lateinit var link: BoardLink
     private lateinit var state: TextView
     private lateinit var city: EditText
     private lateinit var report: TextView
@@ -53,26 +55,35 @@ class MainActivity : Activity() {
     private lateinit var demo: Button
     private lateinit var alerts: CheckBox
     private lateinit var refresh: CheckBox
+    private lateinit var forecast: LinearLayout
+    private lateinit var dictated: Button
+    private lateinit var connection: TextView
+    private lateinit var device: DevicePanel
+    private lateinit var planner: Planner
+    private var draft: Candidate? = null
+    private var page = 0
+    private var interestedId = 0
+    internal val os2 get() = connected && link.version==2
     private var codeDialog: AlertDialog? = null
-    private var resumed = false
-    private var connected = false
+    internal var resumed = false
+    internal var connected = false
     private var syncing = false
     private var last: Conditions? = null
     private var measured = 0L
     private var binding = false
-    private var session = 0
+    internal var session = 0
     private val refreshTask = Runnable { if (connected && resumed && refresh.isChecked) loadWeather(true) }
 
-    private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
-    private fun shape(color: Int, radius: Int) = GradientDrawable().apply {
+    internal fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
+    internal fun shape(color: Int, radius: Int) = GradientDrawable().apply {
         setColor(color)
         cornerRadius = dp(radius).toFloat()
     }
-    private fun box() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-    private fun LinearLayout.put(view: View, gap: Int = 0) {
+    internal fun box() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    internal fun LinearLayout.put(view: View, gap: Int = 0) {
         addView(view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(gap) })
     }
-    private fun LinearLayout.card(): LinearLayout {
+    internal fun LinearLayout.card(): LinearLayout {
         val section = box().apply {
             background = shape(surface, 24)
             setPadding(dp(20),dp(18),dp(20),dp(20))
@@ -80,7 +91,7 @@ class MainActivity : Activity() {
         put(section, 16)
         return section
     }
-    private fun LinearLayout.label(value: String, size: Int = 15, color: Int = muted,
+    internal fun LinearLayout.label(value: String, size: Int = 15, color: Int = muted,
                                    bold: Boolean = false, gap: Int = 8): TextView =
         TextView(context).also {
             it.text = value
@@ -90,7 +101,7 @@ class MainActivity : Activity() {
             it.setLineSpacing(dp(2).toFloat(), 1f)
             put(it, gap)
         }
-    private fun LinearLayout.action(value: String, primary: Boolean = false, click: () -> Unit): Button =
+    internal fun LinearLayout.action(value: String, primary: Boolean = false, click: () -> Unit): Button =
         Button(context).also { b ->
             b.isAllCaps = false
             b.text = value
@@ -102,7 +113,7 @@ class MainActivity : Activity() {
             b.setOnClickListener { click() }
             put(b, 12)
         }
-    private fun LinearLayout.option(value: String) = CheckBox(context).also {
+    internal fun LinearLayout.option(value: String) = CheckBox(context).also {
         it.text = value
         it.setTextColor(paper)
         it.textSize = 14f
@@ -110,7 +121,7 @@ class MainActivity : Activity() {
         it.isSaveEnabled = false
         put(it, 6)
     }
-    private fun input(label: String) = EditText(this).apply {
+    internal fun input(label: String) = EditText(this).apply {
         hint = label
         setTextColor(paper)
         setHintTextColor(muted)
@@ -120,41 +131,88 @@ class MainActivity : Activity() {
         isSaveEnabled = false
         imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
     }
-    private fun View.active(yes: Boolean) {
+    internal fun View.active(yes: Boolean) {
         isEnabled = yes
         alpha = if (yes) 1f else .45f
     }
-    private fun View.visible(yes: Boolean) { visibility = if (yes) View.VISIBLE else View.GONE }
-    private fun say(value: String) = Toast.makeText(this, value, Toast.LENGTH_LONG).show()
+    internal fun View.visible(yes: Boolean) { visibility = if (yes) View.VISIBLE else View.GONE }
+    internal fun say(value: String) = Toast.makeText(this, value, Toast.LENGTH_LONG).show()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        val scroll = ScrollView(this).apply { setBackgroundColor(night) }
+        link = Desk.board(this)
+        connected = Desk.ready
+        device = DevicePanel(this)
+        planner = Planner(this)
+        val windowBox = box().apply { setBackgroundColor(night) }
+        val scroll = ScrollView(this).apply { isFillViewport = true }
+        val tabs = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val tabBar = LinearLayout(this).apply { setPadding(dp(18), dp(6), dp(18), dp(6)) }
+        tabs.addView(tabBar)
         val root = box()
         scroll.addView(root)
-        scroll.setOnApplyWindowInsetsListener { _, insets ->
+        windowBox.setOnApplyWindowInsetsListener { _, insets ->
             @Suppress("DEPRECATION")
             if (Build.VERSION.SDK_INT >= 30) {
                 val bars = insets.getInsets(WindowInsets.Type.systemBars() or
                     WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
-                scroll.setPadding(bars.left,bars.top,bars.right,bars.bottom)
-            } else scroll.setPadding(0,insets.systemWindowInsetTop,0,insets.systemWindowInsetBottom)
+                windowBox.setPadding(bars.left,bars.top,bars.right,bars.bottom)
+            } else windowBox.setPadding(0,insets.systemWindowInsetTop,0,insets.systemWindowInsetBottom)
             insets
         }
-        root.setPadding(dp(18),dp(14),dp(18),dp(30))
-        val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        root.setPadding(dp(16),0,dp(16),dp(26))
+        val top = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20),dp(10),dp(18),dp(4))
+        }
         val title = box()
-        title.label("Mi Còdol", 32, paper, true, 0)
-        title.label("AMOLED 1.75C   /   ESP32-S3", 12, mint, true, 3)
+        title.label("Mi Còdol", 29, paper, true, 0)
+        connection = title.label("ESP32-S3   /   OS 0.2", 13, mint, true, 2)
         top.addView(title, LinearLayout.LayoutParams(0,-2,1f))
         val icon = ImageView(this).apply {
             setImageResource(R.drawable.pelusa)
             background = shape(surface, 38)
         }
-        top.addView(icon, dp(76), dp(76))
-        root.put(top)
-        with(root.card()) {
+        top.addView(icon, dp(62), dp(62))
+        windowBox.put(top)
+        windowBox.put(tabs)
+        windowBox.addView(scroll, LinearLayout.LayoutParams(-1,0,1f))
+        val pages = List(6) { box().also { root.put(it) } }
+        val names = listOf("Inicio","Pelusa","Agenda","Tiempo","Avisos","Sistema")
+        fun choose(index: Int) {
+            page = index
+            pages.forEachIndexed { i, body ->
+                val selected = index==i
+                body.visible(selected)
+                val b = tabBar.getChildAt(i) as Button
+                b.isSelected = selected
+                b.setTextColor(if (selected) night else muted)
+                b.background = shape(if (selected) mint else surface, 24)
+            }
+            val b = tabBar.getChildAt(index)
+            tabs.post { tabs.smoothScrollTo(b.left - (tabs.width-b.width)/2, 0) }
+            currentFocus?.let {
+                getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(it.windowToken,0)
+                it.clearFocus()
+            }
+            scroll.scrollTo(0,0)
+        }
+        names.forEachIndexed { i, name ->
+            val b = Button(this).apply {
+                text = name
+                isAllCaps = false
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(dp(17),0,dp(17),0)
+                textSize = 15f
+                setOnClickListener { choose(i) }
+            }
+            tabBar.addView(b, LinearLayout.LayoutParams(-2,dp(48)).apply { marginEnd = dp(8) })
+        }
+        icon.contentDescription = "Volver al inicio"
+        icon.setOnClickListener { choose(0) }
+        with(pages[0].card()) {
             state = label("Sin conexión", 20, paper, true, 0)
             label("Conecta la placa por USB. Mantén PWR unos 2,5 s y suelta cuando vayas a vincularla.")
             val row = LinearLayout(context)
@@ -170,7 +228,11 @@ class MainActivity : Activity() {
                 send(Wire.notice("DEMO", "PELUSA", "El enlace funciona. Toca para cerrar."))
             }
         }
-        with(root.card()) {
+        device.home(pages[0])
+        device.pelusa(pages[1])
+        planner.render(pages[2])
+        device.system(pages[5])
+        with(pages[3].card()) {
             label("El tiempo", 22, paper, true, 0)
             city = input("Ciudad, país").apply {
                 setSingleLine()
@@ -199,7 +261,8 @@ class MainActivity : Activity() {
             }
             label("Datos de Open-Meteo y GeoNames · open-meteo.com", 12, mint)
         }
-        with(root.card()) {
+        forecast = pages[3]
+        with(pages[4].card()) {
             label("Avisos y correo", 22, paper, true, 0)
             apps = label("")
             action("Elegir aplicaciones") { selectApps() }
@@ -217,7 +280,7 @@ class MainActivity : Activity() {
             label("Mientras dure el enlace, Android mantendrá una notificación activa. En la placa aparecerá el nombre de la app. Si el móvil está bloqueado, solo verás «Nuevo aviso».", 13)
             alerts.setOnCheckedChangeListener { _, on ->
                 if (!binding) {
-                    if (!on) Desk.disable(this@MainActivity)
+                    if (!on) Desk.configure(this@MainActivity, alerts=false)
                     else if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                         requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 176)
                     } else startAlerts()
@@ -225,6 +288,7 @@ class MainActivity : Activity() {
             }
             inbox = label("", 16, paper)
             share = action("Revisar para mostrar en Còdol", true) { reviewNotice() }
+            dictated = action("Revisar respuesta dictada en Còdol") { compose(draft?.text.orEmpty()) }
             reply = action("Responder desde Android") { compose() }
             action("Descartar aviso") {
                 NotificationRelay.clear()
@@ -232,16 +296,31 @@ class MainActivity : Activity() {
             }
             label("El contenido solo se muestra en la placa después de revisarlo. Las respuestas se confirman aquí.", 13, peach)
         }
-        setContentView(scroll)
-        link = Desk.board(this)
-        connected = Desk.ready
+        setContentView(windowBox)
+        choose(savedInstanceState?.getInt("page",0)?.coerceIn(0,5) ?: 0)
         state.text = Desk.status
         Desk.onStatus = { state.text = it }
         Desk.onCheck = { checkCode(it) }
+        Desk.onMetrics = { sample ->
+            device.onMetrics(sample)
+            planner.tick()
+        }
+        Desk.onProfile = { if (resumed) device.received(it) }
+        Desk.onDraft = { candidate ->
+            if (resumed && interestedId==candidate.id &&
+                NotificationRelay.latest(this)?.let { it.id==candidate.id && it.canReply }==true) {
+                draft = candidate
+                updateUi()
+                say("Respuesta dictada disponible en Avisos. Revísala antes de enviar.")
+            }
+        }
         Desk.onReady = { ready ->
             connected = ready
             if (!ready) {
                 ++session
+                draft=null
+                interestedId=0
+                device.disconnected()
                 codeDialog?.dismiss()
                 codeDialog = null
                 alerts.isChecked = false
@@ -253,7 +332,7 @@ class MainActivity : Activity() {
     }
 
     private fun startAlerts() {
-        if (!Desk.start(this)) say("Activa las notificaciones de Mi Còdol y el acceso a avisos en Ajustes.")
+        if (!Desk.configure(this, alerts=true)) say("Activa las notificaciones de Mi Còdol y el acceso a avisos en Ajustes.")
         updateUi()
     }
 
@@ -267,6 +346,17 @@ class MainActivity : Activity() {
     }
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
+        if (code == 177) {
+            if (results.firstOrNull()==PackageManager.PERMISSION_GRANTED && os2)
+                device.enableMedia()
+            else updateUi()
+            return
+        }
+        if (code == 178) {
+            if (results.firstOrNull()==PackageManager.PERMISSION_GRANTED) planner.calendar()
+            else say("Se mantuvo privado el calendario.")
+            return
+        }
         if (code == 176) {
             if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED && connected) startAlerts()
             else updateUi()
@@ -288,8 +378,47 @@ class MainActivity : Activity() {
             .setOnCancelListener { link.disconnect() }.show()
     }
 
-    private fun send(bytes: List<ByteArray>) {
+    internal fun send(bytes: List<ByteArray>) {
         if (!resumed || !connected || !link.send(bytes)) say("Conecta la placa y vuelve a intentarlo.")
+    }
+
+    internal fun sendOs(frames: List<ByteArray>): Boolean {
+        if (!os2 || !resumed || getSystemService(KeyguardManager::class.java)?.isDeviceLocked!=false) {
+            say("Vincula la placa con Còdol OS 0.2 y desbloquea Android.")
+            return false
+        }
+        if (link.send(frames)) return true
+        say("La placa está ocupada. Inténtalo otra vez.")
+        return false
+    }
+
+    internal fun timeFrame(): ByteArray? = runCatching { OsWire.time() }.getOrElse {
+        say("Revisa la fecha y la zona horaria de Android.")
+        null
+    }
+
+    private fun forecast(w: Conditions) {
+        fun section(title: String, data: List<Outlook>, daily: Boolean) {
+            if (data.isEmpty()) return
+            with(forecast.card()) {
+                label(title,20,paper,true,0)
+                data.forEach { d ->
+                    val temp = if (daily) "${d.low}° a ${d.high}°" else "${d.high}°"
+                    label("${d.time}   ·   $temp   ·   ${d.rain} %", 16, mint, true, 13)
+                    label(d.description, 14, muted, false, 1)
+                }
+                action("Pasar los tres primeros a Còdol") {
+                    if (last!==w || SystemClock.elapsedRealtime()-measured >= 15*60_000L)
+                        say("Actualiza primero el tiempo.")
+                    else sendOs(OsWire.lines(4,data.take(3).map {
+                        val whenText = if (daily) it.time.take(3) else it.time
+                        "$whenText ${it.high}C P${it.rain}"
+                    }))
+                }
+            }
+        }
+        section("Por horas · lluvia",w.hours,false)
+        section("Próximos días · lluvia",w.days,true)
     }
 
     private fun loadWeather(automatic: Boolean = false) {
@@ -302,6 +431,7 @@ class MainActivity : Activity() {
         update.active(false)
         place.text = "Consultando Open-Meteo…"
         last = null
+        if (forecast.childCount>1) forecast.removeViews(1,forecast.childCount-1)
         report.text = ""
         stats.text = ""
         updateUi()
@@ -319,8 +449,14 @@ class MainActivity : Activity() {
                     report.text = "${w.temp}°  ${w.description}"
                     stats.text = "Sensación de ${w.feels} °C   ·   ${w.humidity} % de humedad\n" +
                         "%.1f mm en 15 min   ·   %d km/h".format(Locale.getDefault(), w.rain10/10.0, w.wind)
-                    if ((sync || !automatic) && epoch == session && resumed && connected && refresh.isChecked)
-                        send(listOf(Wire.sky(w,false)))
+                    forecast(w)
+                    if ((sync || !automatic) && epoch == session && resumed && connected && refresh.isChecked) {
+                        val outlook = if (os2 && w.hours.isNotEmpty())
+                            OsWire.lines(4,w.hours.take(3).map { "${it.time} ${it.high}C P${it.rain}" }) else emptyList()
+                        val rain = if (os2 && Desk.events && w.hours.take(3).any { it.rain>=70 })
+                            listOf(OsWire.event(5)) else emptyList()
+                        send(listOf(Wire.sky(w,false))+outlook+rain)
+                    }
                 }.onFailure { place.text = "No se pudo consultar la ciudad. Revisa la conexión, el nombre y la hora." }
                 updateUi()
                 handler.removeCallbacks(refreshTask)
@@ -359,9 +495,18 @@ class MainActivity : Activity() {
         share.visible(notice != null)
         share.active(connected)
         reply.visible(notice?.canReply == true)
-        if (Desk.enabled && (!granted || count == 0 || !Desk.canNotify(this))) Desk.disable(this)
+        if (Desk.enabled && !Desk.canNotify(this)) Desk.disable(this)
+        else if (Desk.notices && (!granted || count==0)) Desk.configure(this,alerts=false)
+        if (resumed && notice?.id!=interestedId) { draft=null; interestedId=0 }
+        dictated.visible(connected && draft!=null && draft?.id==notice?.id && notice?.canReply==true)
+        connection.text = when {
+            os2 -> "OS 0.2   ·   Conectado por Bluetooth"
+            connected -> "OS 0.1   ·   Funciones básicas"
+            else -> "ESP32-S3   ·   Sin conexión"
+        }
+        device.update()
         binding = true
-        alerts.isChecked = Desk.enabled
+        alerts.isChecked = Desk.notices
         binding = false
         alerts.active(connected && granted && count > 0)
         demo.visible(connected)
@@ -376,21 +521,36 @@ class MainActivity : Activity() {
         val n = NotificationRelay.latest(this) ?: return
         val epoch = session
         val preview = Wire.preview(n.app,n.title,n.text).joinToString("\n") { it.trimEnd() }
-        AlertDialog.Builder(this).setTitle("Visible durante 10 s").setMessage(preview)
+        fun present(dictate: Boolean) {
+            if (epoch != session || n.id != NotificationRelay.latest(this)?.id || !connected || !resumed) {
+                say("Ha cambiado el aviso o el enlace. Vuelve a revisarlo.")
+                return
+            }
+            val prefix = if (dictate) listOf(OsWire.reply(n.id)) else emptyList()
+            interestedId = 0
+            draft = null
+            if (link.send(prefix + Wire.notice(n.app,n.title,n.text))) {
+                if (dictate) interestedId=n.id
+            } else say("La placa está ocupada.")
+            updateUi()
+        }
+        val withReply = os2 && n.canReply
+        val tip = if (withReply) "\n\nCon dictado, el audio irá al servidor de voz configurado. Tendrás que revisar y confirmar la respuesta en Android." else ""
+        val dialog = AlertDialog.Builder(this).setTitle("Visible durante 10 s").setMessage(preview + tip)
             .setNegativeButton("Cancelar", null)
-            .setPositiveButton("Mostrar") { _, _ ->
-                if (epoch == session && n.id == NotificationRelay.latest(this)?.id)
-                    send(Wire.notice(n.app,n.title,n.text))
-                else say("Ha cambiado el aviso o el enlace. Vuelve a revisarlo.")
-            }.secure()
+            .setPositiveButton("Mostrar") { _, _ -> present(false) }
+        if (withReply) dialog.setNeutralButton("Con dictado") { _, _ -> present(true) }
+        dialog.secure()
     }
 
-    private fun compose() {
+    private fun compose(initial: String = "") {
         val n = NotificationRelay.latest(this)?.takeIf { it.canReply } ?: return
         val edit = input("Escribe tu respuesta").apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
                 InputType.TYPE_TEXT_FLAG_MULTI_LINE
             filters = arrayOf(InputFilter.LengthFilter(500))
+            setText(initial)
+            setSelection(initial.length)
         }
         AlertDialog.Builder(this).setTitle(n.title).setMessage(n.app + "\n" + n.text)
             .setView(edit).setNegativeButton("Cancelar",null)
@@ -407,10 +567,25 @@ class MainActivity : Activity() {
     }
 
     private var sensitive: AlertDialog? = null
-    private fun AlertDialog.Builder.secure() {
+    internal fun AlertDialog.Builder.secure() {
         sensitive = create().also {
             it.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             it.show()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt("page",page)
+        super.onSaveInstanceState(outState)
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION","DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode,resultCode,data)
+        if (resultCode != RESULT_OK || data==null) return
+        when (requestCode) {
+            180,181 -> data.data?.let { device.document(requestCode,it) }
+            182 -> planner.transcribed(data)
         }
     }
 
@@ -438,6 +613,10 @@ class MainActivity : Activity() {
         refresh.isChecked = false
         if ((connected && !Desk.enabled) || codeDialog?.isShowing == true) link.disconnect()
         inbox.text = ""
+        draft=null
+        interestedId=0
+        device.stopped()
+        planner.stopped()
         super.onStop()
     }
 
@@ -448,6 +627,9 @@ class MainActivity : Activity() {
         Desk.onStatus = null
         Desk.onCheck = null
         Desk.onReady = null
+        Desk.onMetrics = null
+        Desk.onDraft = null
+        Desk.onProfile = null
         if (!Desk.enabled) link.disconnect()
         super.onDestroy()
     }

@@ -48,8 +48,8 @@ fi
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/codol-android.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 src="$root/app/src/main/java/xyz/bauber/codol"
-sources=("$src/Weather.kt" "$src/NotificationRelay.kt" "$src/Wire.kt")
-tests=(WeatherTest NotificationPolicyTest WireTest)
+sources=("$src/Weather.kt" "$src/NotificationRelay.kt" "$src/Wire.kt" "$src/OsWire.kt")
+tests=(WeatherTest NotificationPolicyTest WireTest OsWireTest)
 for test in "${tests[@]}"; do
     sources+=("$root/tests/$test.kt")
 done

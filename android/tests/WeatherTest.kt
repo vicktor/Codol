@@ -55,5 +55,18 @@ fun checkWeather() {
     )) check(runCatching {
         read(geo = geocoding.replace(field, invalid), response = forecast.replace(field, invalid))
     }.isFailure) { field }
+    val extended = JSONObject(forecast)
+    extended.put("hourly_units",JSONObject("""{"temperature_2m":"°C","precipitation_probability":"%"}"""))
+    extended.put("hourly",JSONObject("""{"time":[1704149000,1704153600,1704157200,1704160800],
+        "weather_code":[61,63,0,2],"temperature_2m":[0,11,12,13],"precipitation_probability":[55,80,101,25]}"""))
+    extended.put("daily_units",JSONObject("""{"temperature_2m_min":"°C","temperature_2m_max":"°C",
+        "precipitation_probability_max":"%"}"""))
+    extended.put("daily",JSONObject("""{"time":[1704150000,1704236400],"weather_code":[0,1],
+        "temperature_2m_min":[5,8],"temperature_2m_max":[10,7],"precipitation_probability_max":[10,30]}"""))
+    val horizon = read(response=extended.toString())
+    check(horizon.hours.size==2 && horizon.hours.first().time=="01:00" && horizon.hours.first().rain==80)
+    check(horizon.days.size==1 && horizon.days.single().low==5 && horizon.days.single().high==10)
+    extended.getJSONObject("hourly_units").put("temperature_2m","°F")
+    check(read(response=extended.toString()).hours.isEmpty())
     println("Weather OK")
 }

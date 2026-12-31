@@ -72,7 +72,7 @@ class NotificationRelay : NotificationListenerService() {
             return
         }
         current = entry
-        signal?.invoke(entry.notice.app)
+        signal?.invoke(entry.notice.app,sbn.notification.category==Notification.CATEGORY_EMAIL)
         main.removeCallbacks(expire)
         main.postDelayed(expire, (entry.notice.expiresAt - SystemClock.elapsedRealtime()).coerceAtLeast(0))
         changed?.invoke()
@@ -145,7 +145,7 @@ class NotificationRelay : NotificationListenerService() {
         private val random = SecureRandom()
         private val main = Handler(Looper.getMainLooper())
         private val expire = Runnable { clear() }
-        internal var signal: ((String?) -> Unit)? = null
+        internal var signal: ((String?,Boolean) -> Unit)? = null
         private var changed: (() -> Unit)? = null
         private var current: Entry? = null
         private var service: NotificationRelay? = null
@@ -180,7 +180,7 @@ class NotificationRelay : NotificationListenerService() {
         fun clear() {
             if (current == null) return
             current = null
-            signal?.invoke(null)
+            signal?.invoke(null,false)
             main.removeCallbacks(expire)
             changed?.invoke()
         }

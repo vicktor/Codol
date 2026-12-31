@@ -5,7 +5,7 @@ import java.text.Normalizer
 /** Version 1. One acknowledged ATT write per frame, even at MTU 23. */
 object Wire {
     private const val alphabet = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,-:?!/@+"
-    private fun plain(input: String): String =
+    internal fun plain(input: String): String =
         Normalizer.normalize(input.uppercase(), Normalizer.Form.NFD)
             .replace(Regex("\\p{M}+"), "")
             .map { if (it in alphabet) it else ' ' }.joinToString("")

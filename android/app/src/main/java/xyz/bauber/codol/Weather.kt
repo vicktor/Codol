@@ -6,14 +6,23 @@ import java.io.IOException
 import java.net.URL
 import java.net.URLEncoder
 import java.text.Normalizer
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import javax.net.ssl.HttpsURLConnection
 import kotlin.math.roundToInt
+
+data class Outlook(val time: String, val code: Int, val low: Int, val high: Int, val rain: Int, val description: String)
 
 /** Current model interval at the named place. rain10 is rain + showers in tenths of mm / 15 min. */
 data class Conditions(
     val place: String, val code: Int, val day: Boolean, val temp: Int, val feels: Int,
     val humidity: Int, val rain10: Int, val wind: Int, val hour: Int, val minute: Int,
-    val description: String
+    val description: String,
+    val hours: List<Outlook> = emptyList(),
+    val days: List<Outlook> = emptyList()
 )
 
 /** Open-Meteo and GeoNames. On-demand worker call, never asks Android for location. */
@@ -70,7 +79,9 @@ object Weather {
         val variables = "weather_code,is_day," + units.keys.joinToString(",")
         val data = request("https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
             "&timezone=auto&timeformat=unixtime&temperature_unit=celsius&wind_speed_unit=kmh" +
-            "&precipitation_unit=mm&current=$variables")
+            "&precipitation_unit=mm&current=$variables&forecast_days=5" +
+            "&hourly=weather_code,temperature_2m,precipitation_probability" +
+            "&daily=weather_code,temperature_2m_min,temperature_2m_max,precipitation_probability_max")
         val current = data.optJSONObject("current") ?: error(INVALID)
         val actualUnits = data.optJSONObject("current_units") ?: error(INVALID)
         require(units.all { (key, unit) -> actualUnits.opt(key) == unit }) { INVALID }
@@ -81,7 +92,9 @@ object Weather {
         require(age in -60L..1_800L) { "Datos caducados o reloj incorrecto. Actualiza el tiempo." }
         val offset = data.number("utc_offset_seconds", -43_200, 50_400)
         require(offset % 60 == 0.0) { INVALID }
-        val localMinute = ((time.toLong() + offset.toLong()) / 60 % 1440).toInt()
+        val fixed = ZoneOffset.ofTotalSeconds(offset.toInt())
+        val zone = runCatching { ZoneId.of(data.optString("timezone")) }.getOrNull() ?: fixed
+        val currentTime = Instant.ofEpochSecond(time.toLong()).atZone(zone).toLocalTime()
         val code = current.number("weather_code", 0, 99)
         val day = current.number("is_day", 0, 1)
         require(day % 1 == 0.0 && code % 1 == 0.0) { INVALID }
@@ -94,8 +107,43 @@ object Weather {
             current.number("apparent_temperature", -100, 100).roundToInt(),
             current.number("relative_humidity_2m", 0, 100).roundToInt(),
             (rain * 10).roundToInt(), current.number("wind_speed_10m", 0, 500).roundToInt(),
-            localMinute / 60, localMinute % 60, description
+            currentTime.hour, currentTime.minute, description,
+            outlook(data, false, time.toLong(), zone), outlook(data, true, time.toLong(), fixed)
         )
+    }
+
+    /** Bad or missing forecast points never become synthetic zeros. */
+    private fun outlook(data: JSONObject, daily: Boolean, now: Long, zone: ZoneId): List<Outlook> {
+        val key = if (daily) "daily" else "hourly"
+        val section = data.optJSONObject(key) ?: return emptyList()
+        val units = data.optJSONObject("${key}_units") ?: return emptyList()
+        val time = section.optJSONArray("time") ?: return emptyList()
+        val low = if (daily) "temperature_2m_min" else "temperature_2m"
+        val high = if (daily) "temperature_2m_max" else "temperature_2m"
+        val rain = if (daily) "precipitation_probability_max" else "precipitation_probability"
+        if (units.opt(low) != "°C" || units.opt(high) != "°C" || units.opt(rain) != "%") return emptyList()
+        val fmt = DateTimeFormatter.ofPattern(if (daily) "EEE d" else "HH:mm", Locale.forLanguageTag("es-ES"))
+        val result = mutableListOf<Outlook>()
+        var previous = 0L
+        for (i in 0 until minOf(time.length(), 144)) {
+            val ts = (time.opt(i) as? Number)?.toLong() ?: continue
+            if (ts <= previous || ts > now + 5 * 86400 || ts <= now - (if (daily) 86400 else 0)) continue
+            fun sample(field: String, min: Int, max: Int): Int? {
+                val n = (section.optJSONArray(field)?.opt(i) as? Number)?.toDouble() ?: return null
+                return n.takeIf { it.isFinite() && it >= min && it <= max }?.roundToInt()
+            }
+            val code = sample("weather_code", 0, 99) ?: continue
+            val label = codes[code] ?: continue
+            val lo = sample(low, -100, 100) ?: continue
+            val hi = sample(high, -100, 100) ?: continue
+            val pct = sample(rain, 0, 100) ?: continue
+            if (lo > hi) continue
+            previous = ts
+            val local = Instant.ofEpochSecond(ts).atZone(zone)
+            result += Outlook(local.format(fmt), code, lo, hi, pct, label)
+            if (result.size >= (if (daily) 5 else 8)) break
+        }
+        return result
     }
 
     private fun normalized(s: String) =

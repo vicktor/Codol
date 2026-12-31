@@ -14,11 +14,14 @@ import java.util.UUID
 /** One user-initiated session. No background scans, reconnects or saved addresses.
  * Android dispatches callbacks on binder threads. Every state change happens on main. */
 @SuppressLint("MissingPermission") // Runtime checks in MainActivity, also handle revocation here.
-class BoardLink(
+internal class BoardLink(
     context: Context,
     private val onState: (String) -> Unit,
     private val onCheck: (String) -> Unit,
-    private val onReady: (Boolean) -> Unit
+    private val onReady: (Boolean) -> Unit,
+    private val onMetrics: (Metrics) -> Unit,
+    private val onDraft: (Candidate) -> Unit,
+    private val onProfile: (Profile) -> Unit
 ) {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
@@ -32,6 +35,12 @@ class BoardLink(
     private var channel: BluetoothGattCharacteristic? = null
     private val pending = ArrayDeque<ByteArray>()
     private var writing = false
+    private var activeWrite: ByteArray? = null
+    private var reading = false
+    private val drafts = Drafts()
+    var version = 0
+        private set
+    private val request = Runnable { poll() }
     private val timeout = Runnable { stop("Tiempo agotado. Vuelve a activar el enlace con PWR.") }
 
     private fun deadline(ms: Long) {
@@ -65,7 +74,13 @@ class BoardLink(
         val old = gatt
         gatt = null
         channel = null
+        pending.forEach { it.fill(0) }
+        activeWrite?.fill(0)
+        activeWrite = null
         pending.clear()
+        reading = false
+        version = 0
+        drafts.clear()
         writing = false
         runCatching { old?.disconnect() }
         runCatching { old?.close() }
@@ -180,16 +195,33 @@ class BoardLink(
         override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
             main.post {
                 if (g !== gatt || c.uuid != exchange || !writing) return@post
+                val type = activeWrite?.firstOrNull()?.toInt()
+                activeWrite?.fill(0)
+                activeWrite = null
                 writing = false
                 deadline(0)
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     stop("La placa rechazó los datos. Vuelve a vincularla.")
                 } else if (phase == Phase.VERIFY) {
                     phase = Phase.READY
+                    onState(if (version==2) "Còdol OS 0.2 conectado" else "Còdol 0.1 · funciones básicas")
                     onReady(true)
-                    onState("Còdol conectado")
+                    if (version == 2) {
+                        runCatching { send(listOf(OsWire.time())) }
+                        main.postDelayed(request,400)
+                    }
                 } else if (phase == Phase.READY) {
-                    if (pending.isEmpty()) onState("Datos recibidos por Còdol") else pump()
+                    if (type==80) {
+                        main.removeCallbacks(request)
+                        main.postDelayed(request, 150)
+                    }
+                    if (pending.isEmpty()) {
+                        onState(when (type) {
+                            83,70 -> "Revisa Còdol y confirma con BOOT"
+                            84 -> "Còdol OS 0.2 conectado"
+                            else -> "Datos recibidos por Còdol"
+                        })
+                    } else pump()
                 }
             }
         }
@@ -197,16 +229,64 @@ class BoardLink(
 
     private fun received(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int, bytes: ByteArray) {
         main.post {
-            if (g !== gatt || phase != Phase.CHECK || c.uuid != exchange) return@post
+            if (g !== gatt || c.uuid != exchange) return@post
+            if (phase == Phase.READY && reading) {
+                deadline(0)
+                reading = false
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    stop("No se pudo leer el estado de Còdol.")
+                    return@post
+                }
+                if (bytes.size==20 && bytes[0].toInt()==83) {
+                    drafts.clear()
+                    val settings = OsWire.decodeSettings(bytes)
+                    if (settings != null) onProfile(settings)
+                    else onState("Perfil incompatible. Revisa el firmware.")
+                } else if (bytes.size==20 && bytes[0].toInt()==82) {
+                    drafts.accept(bytes, android.os.SystemClock.elapsedRealtime())?.let(onDraft)
+                } else {
+                    drafts.clear()
+                    val data = Metrics.decode(bytes)
+                    if (data==null) {
+                        stop("Comprueba la versión de Còdol.")
+                        return@post
+                    }
+                    onMetrics(data)
+                }
+                bytes.fill(0)
+                if (phase == Phase.READY) {
+                    pump()
+                    main.postDelayed(request, if (drafts.incomplete) 60L else 2_000L)
+                }
+                return@post
+            }
+            if (phase != Phase.CHECK) return@post
             if (status != BluetoothGatt.GATT_SUCCESS || bytes.size != 8 || bytes[0].toInt()!=67 ||
-                bytes[1].toInt()!=1 || bytes.drop(2).any { it.toInt() !in 48..57 }) {
+                bytes[1].toInt() !in 1..2 || bytes.drop(2).any { it.toInt() !in 48..57 }) {
                 stop("No se pudo verificar Còdol. Si cambió la placa, olvida el vínculo en Ajustes.")
                 return@post
             }
+            version = bytes[1].toInt()
             phase = Phase.HUMAN
             deadline(45_000)
             onState("Compara los dos códigos")
             onCheck(String(bytes,2,6,Charsets.US_ASCII))
+        }
+    }
+
+    private fun poll() {
+        if (phase!=Phase.READY || version!=2) return
+        if (writing || reading || pending.isNotEmpty()) {
+            main.postDelayed(request, 150)
+            return
+        }
+        val g = gatt ?: return
+        val c = channel ?: return
+        attempt {
+            reading = true
+            deadline(5000)
+            if (g.device.bondState!=BluetoothDevice.BOND_BONDED || !g.readCharacteristic(c))
+                stop("No se pudo consultar Còdol.")
         }
     }
 
@@ -227,10 +307,11 @@ class BoardLink(
 
     @Suppress("DEPRECATION")
     private fun pump() {
-        if (writing || pending.isEmpty()) return
+        if (writing || reading || pending.isEmpty()) return
         val g = gatt ?: return
         val c = channel ?: return
         val frame = pending.removeFirst()
+        activeWrite = frame
         attempt {
             if (g.device.bondState != BluetoothDevice.BOND_BONDED) {
                 stop("Se perdió el vínculo con la placa.")
