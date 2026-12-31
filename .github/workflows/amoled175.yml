@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'amoled175/**'
+      - 'relay/web03/**'
       - 'firmware/main/**'
       - '.github/workflows/amoled175.yml'
 permissions:
@@ -75,3 +76,30 @@ jobs:
           name: ${{ matrix.artifact }}
           if-no-files-found: error
           path: amoled175/kit/
+  usb-web:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v4
+        with:
+          name: Codol-AMOLED-1.75C
+          path: kit
+      - name: Validar el instalador web con las imágenes de esta compilación
+        run: |
+          sh relay/web03/build.sh "$GITHUB_WORKSPACE/kit"
+          node --check relay/web03/build/app.js
+          test -s relay/web03/build/manifest.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Codol-Instalador-USB-Web
+          if-no-files-found: error
+          path: |
+            relay/web03/index.html
+            relay/web03/style.css
+            relay/web03/build/
