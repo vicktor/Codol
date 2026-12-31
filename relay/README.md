@@ -1,8 +1,40 @@
 # Còdol · Servidor de voz opcional
 
-Para un prototipo privado. Mantén [voices.json](voices.json) junto a `server.py` y `empremta.py` en la instalación. El ESP32-S3 detecta la frase de activación en local. Cuando está habilitada la voz por red, envía la consulta al servidor. El servidor llama al proveedor elegido, OpenAI o Gemini, y devuelve audio mono para el altavoz. También puede consultar correo y calendario sincronizados en Empremta si habilitas esa opción. Cada petición HTTP de la placa es independiente. El dispositivo debe indicar al usuario cuándo se envía su voz y que la respuesta está generada por IA.
+Para un prototipo privado. Mantén [voices.json](voices.json) junto a `server.py` y `empremta.py` en la instalación. El ESP32-S3 detecta la frase de activación en local. Cuando está habilitada la voz por red, envía la consulta al servidor. El servidor llama al proveedor elegido, OpenAI o Gemini, y devuelve audio mono para el altavoz. También puede consultar correo y calendario sincronizados en Empremta si habilitas esa opción. Las consultas son independientes salvo que una 1.75C en modo privado solicite continuidad temporal. El dispositivo debe indicar al usuario cuándo se envía su voz y que la respuesta está generada por IA.
 
 Para probar con el [simulador de Mac](../prototipo/mac/#hablar-con-openai-o-gemini), abre `Con_IA.command` y elige proveedor. La interfaz gráfica usa un canal privado con el proceso auxiliar. En manos libres, tras el saludo, envía cada pregunta automáticamente con hasta tres turnos anteriores. El contexto local se borra tras 15 segundos de silencio o al parar. La opción de Apple Intelligence funciona sin este servidor. El servidor usa Python 3.11 o posterior y su biblioteca estándar, con la zona de sistema `Europe/Madrid` instalada. Solo escucha en `127.0.0.1`. Requiere un proxy HTTPS en la misma máquina para conectar el dispositivo. Este paquete no crea cuentas, no registra dominios ni abre puertos.
+
+## Còdol OS 0.2 en ESP32-S3
+
+Actualiza el servidor y el proxy antes de instalar el firmware. Instala `server.py`, `empremta.py` y `voices.json` juntos y configura los secretos por separado. El firmware usa las rutas del mismo servidor y la misma credencial del equipo. No configures claves de OpenAI, Gemini o Empremta en la placa ni en Android.
+
+1. Prueba primero con una sola clave de proveedor y sin datos personales. En un puente dedicado a la 1.75C, define `CODOL_REQUIRE_V2=1` para rechazar dispositivos con el protocolo anterior. Deja el valor inicial 0 para conservar el acceso de la A2 o la BOX. Un equipo antiguo con la misma credencial usa directamente los permisos del servidor.
+2. Para permitir que el dispositivo seleccione proveedor, configura ambas claves y define `CODOL_ALLOW_PROVIDER_SWITCH=1`. Con el valor inicial 0 solo se acepta el proveedor principal. Los nombres `CODOL_ALT_MODEL` y `CODOL_ALT_VOICE` permiten sustituir los valores iniciales del segundo proveedor. No hay reenvío automático al otro proveedor si falla una consulta.
+3. En USB y sin datos personales, prueba «¿Qué significa una docena?» y continúa con «¿Y dos?». El identificador de conversación se genera en la placa. Los tres turnos anteriores pueden incluir audio y respuestas en memoria del puente y se reenvían al mismo proveedor. El puente conserva hasta ocho conversaciones y descarta cada una tras un máximo de 60 s de inactividad. Ese margen cubre reproducción, escucha, grabación de la frase siguiente y reconexión. Cambiar de proveedor, voz o estilo inicia un historial separado. Una despedida reconocida en la respuesta borra el hilo. Al cancelar, el dispositivo descarta el identificador localmente y la copia del puente caduca sin otro envío.
+4. Si necesitas datos personales, habilita la integración como se explica más abajo. `CODOL_EMPREMTA_SOURCES=calendar` limita el servidor a la agenda. Usa `email` para el correo o `calendar,email` para ambas fuentes. Hace falta también la selección en la placa. El puente rechaza permisos superiores a los habilitados. La consulta de cabeceras a Empremta puede devolver elementos mixtos. El puente filtra localmente y excluye las fuentes deshabilitadas antes de consultar el detalle o sintetizar la respuesta. Los recuentos de las categorías ocultas se codifican a cero. Ni el dictado ni las consultas personales reciben historial.
+5. Para preparar una nota o un borrador, permite `POST /dictate` en el proxy. Solo se solicita texto al proveedor. La salida se adapta al alfabeto de la pantalla y pierde los acentos. Un texto vacío, ilegible o superior a 192 bytes produce error. Revisa cada resultado. Nunca se envía un mensaje ni se escribe en la agenda desde esta ruta.
+
+La salida progresiva comienza después de recibir y validar el WAV completo del proveedor. El puente escribe PCM en bloques de hasta 6.400 bytes y la placa puede reproducirlos mientras descarga el resto. Esto reduce la espera de transferencia. La generación del proveedor sigue siendo una operación completa. Para conservar energía en batería, deja el callback de reproducción desactivado, recibe el audio, detén la radio y comienza la reproducción. El transporte verifica cancelación durante asociación, sincronización, espera de cabeceras y transferencia. Algunas fases como la conexión TLS bloquean hasta su plazo. Una cancelación no deshace solicitudes ya enviadas ni garantiza evitar el coste.
+
+### Contrato v2
+
+La placa envía `Content-Type: application/vnd.codol.pcm-v2` y `X-Codol-OS: 2` en todas las rutas. El servidor devuelve `X-Codol-OS: 2` en cada respuesta 200. Un servidor antiguo rechazará el nuevo tipo MIME, lo que evita que ignore silenciosamente las restricciones del equipo. La aplicación conserva la URL que termina en `/voice` y sustituye ese último componente para el resumen y el dictado.
+
+| Cabecera | Valores |
+|---|---|
+| `X-Codol-Options` | Cuatro enteros separados por comas. Por ejemplo, `1,5,2,0` solicita OpenAI, coral, tono cálido y modo privado |
+| Primer entero | 0 usa el proveedor del servidor, 1 OpenAI y 2 Gemini |
+| Segundo entero | 0 conserva la voz elegida en el servidor. Con proveedor explícito se admite el índice desde 1 del [catálogo](voices.json) |
+| Tercer entero | 0 conserva el estilo del servidor, 1 conciso, 2 cálido y 3 humor suave |
+| Cuarto entero | 0 privado, 1 agenda, 2 correo y 3 ambas fuentes. El dictado exige 0 y el resumen exige un permiso de lectura |
+| `X-Codol-Context` | Opcional solo en `/voice` privado. Son 32 caracteres hexadecimales minúsculos. Evita registrarlo en el proxy |
+| `X-Codol-End` | El servidor devuelve 1 al reconocer una despedida breve en la respuesta. Es una heurística |
+
+La cabecera de modo selecciona preferencias. La autorización efectiva depende de los secretos configurados en el servidor. Utiliza un proceso y token dedicados por equipo, especialmente si das acceso a datos personales. Usa un único proceso por token para mantener el contexto en memoria. Una activación por voz no identifica al hablante.
+
+El firmware expone la fase, el último código HTTP y el tiempo hasta el primer bloque. `WIFI` indica asociación, `CLOCK` sincronización, `HTTPS` conexión y envío, `RELAY` espera de respuesta, `PLAY` reproducción, `CANCEL` cancelación y `DONE` recepción satisfactoria. Un 415 indica que debes revisar la versión del puente o la configuración del proxy.
+
+Las pruebas [test_os02.py](test_os02.py) recorren el protocolo con respuestas sintéticas. [test_transport.py](test_transport.py) compila el cliente C real contra un transporte simulado para comprobar entrega progresiva, cancelación, apagado de Wi-Fi, dictado, respuesta de agenda y compatibilidad anterior. Queda por medir el tiempo al primer sonido en la placa física con un proveedor real.
 
 ## Comprobar sin credenciales ni red
 
@@ -100,7 +132,7 @@ Ejemplo orientativo para un administrador que ya dispone de [Caddy con HTTPS](ht
 voz.example.org {
     @voice {
         method POST
-        path /voice /summary
+        path /voice /summary /dictate
     }
     handle @voice {
         request_body {
@@ -119,19 +151,19 @@ voz.example.org {
 }
 ```
 
-El proxy debe preservar `Authorization`, el cuerpo binario, el tipo MIME, una longitud explícita en ambos sentidos y las cabeceras de respuesta opcionales `X-Codol-Day` y `X-Codol-Gesture`. Si usas un prefijo de ruta, retíralo en el proxy para ambas rutas. Evitar redirecciones, compresión, transferencia por fragmentos, reintentos de POST y almacenamiento temporal en disco. En el firmware configurar `CODOL_RELAY_URL` con la URL completa, por ejemplo `https://voz.example.org/voice`, y el token propio del dispositivo. Nunca usar `localhost` como destino del ESP32. La compilación de red es opcional y debe respetar los controles eléctricos de la placa.
+El proxy debe preservar `Authorization`, el cuerpo binario, el tipo MIME, una longitud explícita en ambos sentidos y las cabeceras de respuesta opcionales `X-Codol-Day` y `X-Codol-Gesture`. Si usas un prefijo de ruta, retíralo en el proxy para las tres rutas. Evitar redirecciones, compresión, transferencia por fragmentos, reintentos de POST y almacenamiento temporal en disco. En el firmware configurar `CODOL_RELAY_URL` con la URL completa, por ejemplo `https://voz.example.org/voice`, y el token propio del dispositivo. Nunca usar `localhost` como destino del ESP32. La compilación de red es opcional y debe respetar los controles eléctricos de la placa.
 
-## Contrato de la petición
+## Formatos comunes y compatibilidad
 
 | Campo | Requisito |
 |---|---|
-| Método y ruta | `POST /voice` o `POST /summary`, sin parámetros y con la misma cuota |
+| Método y ruta | `POST /voice`, `POST /summary` o `POST /dictate` (solo v2), sin parámetros y con la misma cuota |
 | Autenticación | `Authorization: Bearer <CODOL_TOKEN>` |
-| Contenido | `Content-Type: application/octet-stream` (opcional al pedir el resumen) y una cabecera `Content-Length` explícita |
+| Contenido | El tipo MIME de v2 o `Content-Type: application/octet-stream` en clientes antiguos (opcional en el resumen antiguo) y una cabecera `Content-Length` explícita |
 | Entrada de voz | PCM con signo de 16 bits little-endian, mono a 16 kHz, sin cabecera WAV. Entre 8000 y 256000 bytes pares, 0,25–8 s |
 | Entrada del resumen | Cuerpo vacío y `Content-Length: 0` |
-| Salida correcta | HTTP 200 con el mismo formato y MIME, longitud par explícita y hasta 640000 bytes, 20 s |
-| Fallos | Cuerpo vacío. 400 por formato, 401 por token, 403 por modo personal desactivado al pedir resumen, 404 por ruta, 405 por método, 408 por espera de lectura, 411 por falta de longitud, 413 por exceso, 415 por MIME, 417 por `Expect`, 429 por cuota, 502 por respuesta externa inválida, 503 por saturación y 504 por espera del proveedor |
+| Salida correcta | HTTP 200 de tipo `application/octet-stream`, PCM con longitud par explícita y hasta 640000 bytes, 20 s. El dictado devuelve `text/plain; charset=us-ascii` de 1 a 192 bytes |
+| Fallos | Cuerpo vacío. 400 por formato, 401 por token, 403 por modo personal desactivado al pedir resumen, 404 por ruta, 405 por método, 408 por espera de lectura, 409 por una consulta simultánea con el mismo identificador, 411 por falta de longitud, 413 por exceso, 415 por MIME, 417 por `Expect`, 422 por dictado no representable, 429 por cuota, 502 por respuesta externa inválida, 503 por saturación y 504 por espera del proveedor |
 
 En `/voice`, `X-Codol-Gesture` sugiere un único gesto al terminar el audio. Admite `hug`, `celebrate`, `birthday`, `doubt`, `mail`, `calendar` y `question`. El canal privado de la app utiliza el campo opcional `gesture`. Se compara la transcripción de salida de OpenAI o el texto previo a la síntesis Gemini con la tabla de [voices.json](voices.json). Gana la primera expresión que coincide por palabras completas, ignorando mayúsculas y tildes. Una interrogación final sirve como última pista. Si no hay texto o coincidencia se omite la indicación. Nunca contiene texto libre, no inicia acciones y no requiere una petición adicional. Evita registrar las cabeceras de contexto en el proxy.
 

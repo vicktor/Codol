@@ -20,6 +20,15 @@
 #include "gravity175.h"
 #include "lift175.h"
 #include "link175.h"
+#include "os175.h"
+#include "listen02.h"
+#include "life02.h"
+#include "report02.h"
+#include "driver/temperature_sensor.h"
+#include "esp_flash.h"
+#include "qmi175.h"
+#include <sys/time.h>
+#include <stdatomic.h>
 #include "esp_attr.h"
 #include <time.h>
 #include "kws.h"
@@ -45,7 +54,39 @@ static bool online,training,audio_on,preview,angry,manual_mute;
 static confirmation175_t approval;
 static card175_t card;
 static phone175_t phone;
-/* Deep sleep retains a bounded weather snapshot only. Never retain a
+static os175_t os;
+static os175_touch_t pointer;
+static life02_t life;
+static options02_t options;
+static listen02_t detector;
+static follow02_t follow;
+static uint32_t reply_id,armed_id,armed_at,dictation_id;
+static uint8_t dictate;
+static bool personal_turn,voice_cancelled,played_stream,wait_release;
+static bool network_turn,usb_turn;
+static atomic_uint requested_light;
+static uint32_t reaction_at;
+static delivery175_t pending;
+static atomic_uint total_frames,fps10;
+static unsigned ambient_floor=80;
+static RTC_DATA_ATTR os175_saved_t suspended;
+static RTC_DATA_ATTR os175_timers_t deadlines;
+static RTC_DATA_ATTR uint32_t probes,screen_wakes,last_sleep,sleep_seconds,active_seconds;
+static uint32_t active_at;
+static uint8_t sequence[8],sequence_size,sequence_pos;
+static uint32_t sequence_at;
+static void handle_action(enum os_action175 a,bool usb);
+static void record_report(void);
+static bool usb_present(void);
+static void dismiss_link(void);
+static void stop_session(void) {
+    follow=(follow02_t){0};
+    personal_turn=false;
+    dictate=0;
+    dictation_id=0;
+    voice_forget();
+}
+/* Deep sleep retains weather, counters and timer state. Never retain a
  * notification, authentication code or radio session in RTC memory. */
 static RTC_DATA_ATTR weather175_t cached_sky;
 static RTC_DATA_ATTR time_t sky_expiry;
@@ -75,6 +116,9 @@ typedef struct {
     enum pelusa_gesture reaction;
     uint32_t reaction_since;
     phone175_t phone;
+    os175_t os;
+    bool desktop,follow;
+    enum effect02 effect;
 } view_t;
 static QueueHandle_t views;
 static TaskHandle_t owner;
@@ -84,9 +128,13 @@ static unsigned pose;
 static enum pelusa_gesture reaction=PELUSA_GESTURES;
 
 static void publish(void) {
+    bool desktop=mood==READY && !card.kind && !phone.page && !pose &&
+                 !motion.muted && !motion.down && !angry && os175_visible(&os) &&
+                 (os.page!=OS_HOME || (reaction==PELUSA_GESTURES && !preview));
     view_t v={mood,codol_kws_count(),vad.energy,vad.active && !vad.quiet,pose,pose_since,
               private_now(),preview,angry,angry_since,prefs.gestures?motion.tilt_x:0,prefs.gestures?motion.tilt_y:0,
-              card,card_since,now()-battery_since<8000?battery_pct:-1,battery_charging,reaction,since,phone};
+              card,card_since,now()-battery_since<8000?battery_pct:-1,battery_charging,reaction,reaction_at,phone,
+              os,desktop,follow.active,life.effect};
     xQueueOverwrite(views,&v);
 }
 
@@ -96,13 +144,21 @@ static bool private_now(void) { return manual_mute || motion.muted || motion.dow
  * The manual mic switch still allows a deliberately requested summary. */
 static bool stop_playback(void) {
     static uint32_t last;
-    if(keypad175_busy()) return true;
+    if(keypad175_busy() || voice_cancelled) return true;
     uint32_t t=now();
     if(t-last>=15) {
         last=t;
         lift175_sample(&motion);
+        if(network_turn && ((personal_turn || dictate) && link175_state()!=LINK_READY))
+            voice_cancelled=true;
+        if(network_turn && usb_turn && !usb_present()) voice_cancelled=true;
+        bool touch=false;
+        if(network_turn && panel175_touch(&touch)==ESP_OK && touch) {
+            voice_cancelled=true;
+            wait_release=true;
+        }
     }
-    return motion.down || motion.muted;
+    return voice_cancelled || motion.down || motion.muted;
 }
 
 static void show_card(enum card175 kind) {
@@ -126,7 +182,10 @@ static void animate(void *unused) {
         uint32_t age=(uint32_t)(begin/1000)-v.reaction_since;
         unsigned mouth=v.mood==SPEAKING?codol_audio_mouth():0;
         enum face_damage damage=FACE_FULL;
-        if(v.phone.page!=PHONE_NONE) {
+        if(v.desktop) {
+            os175_draw(pixels,&v.os,now());
+            stats=(frame_stats_t){.mood=READY,.started=begin,.origin=begin};
+        } else if(v.phone.page!=PHONE_NONE) {
             companion175_draw(pixels,&v.phone,now()-v.phone.since);
             stats=(frame_stats_t){.mood=READY,.started=begin,.origin=begin};
         } else if(v.card.kind!=CARD_NONE) {
@@ -138,6 +197,7 @@ static void animate(void *unused) {
         } else if(v.mood==READY && (v.muted || v.angry || v.preview)) {
             enum pelusa_gesture gesture=v.muted?PELUSA_DORMIR:v.angry?PELUSA_ENFADARSE:PELUSA_RESPIRAR;
             face_draw_gesture(pixels,gesture,v.angry?now()-v.angry_since:now());
+            if(v.angry) life02_draw(pixels,FX_DIZZY,now()-v.angry_since);
             if(v.muted || (v.preview && !v.angry))
                 letters(pixels,v.muted?"MICRO APAGADO":"TOCA PARA HABLAR",386,3,18,0xcefc);
             stats=(frame_stats_t){.mood=READY,.started=begin,.origin=begin};
@@ -145,7 +205,8 @@ static void animate(void *unused) {
             /* The birthday clip reaches its last pose after 1410 ms.
              * Show it at 1.5x. All seven clips stop before looping. */
             face_draw_gesture(pixels,v.reaction,v.reaction==PELUSA_CUMPLEANOS?age*3/2:age);
-            stats=(frame_stats_t){.mood=READY,.started=begin,.origin=begin-age*1000};
+            life02_draw(pixels,v.effect,age);
+            stats=(frame_stats_t){.mood=READY,.started=begin,.origin=begin-(int64_t)age*1000};
         } else if(v.mood==READY && frame_continues(&stats,READY,begin) &&
                   stats.origin && begin-stats.origin>=10000000) {
             /* Avoid permanent lettering on the AMOLED during long USB sessions. */
@@ -155,19 +216,32 @@ static void animate(void *unused) {
             damage=frame_render_with_mouth(&stats,pixels,v.mood,begin,level,v.takes,mouth);
             const char *labels[MOODS]={"",v.takes==3?"TU FRASE":"HOLA CODOL",
                 online?"ESCUCHO  IA":"ESCUCHO  ECO","CONSULTA IA",online?"VOZ IA":"ECO LOCAL","TU FRASE","OTRA VEZ"};
-            letters(pixels,labels[v.mood],407,3,18,0xcefc);
+            letters(pixels,v.follow?"TE ESCUCHO":labels[v.mood],407,3,18,0xcefc);
         }
         /* Only steady-state full redraws move the sprite. Keep incremental
          * voice frames, captions, outer halo and the gallery undisturbed. */
-        if(!v.phone.page && v.card.kind==CARD_NONE && v.mood==READY && !v.pose && !v.muted) gravity175_draw(pixels,crop,v.tx,v.ty);
-        if(!v.phone.page && v.card.kind==CARD_NONE && v.mood==READY && !v.pose && v.battery>=0)
+        if(!v.desktop && !v.phone.page && v.card.kind==CARD_NONE && v.mood==READY && !v.pose && !v.muted && !v.angry && v.reaction==PELUSA_GESTURES) gravity175_draw(pixels,crop,v.tx,v.ty);
+        if(!v.desktop && !v.phone.page && v.card.kind==CARD_NONE && v.mood==READY && !v.pose && v.battery>=0)
             battery175_draw(pixels,v.battery,v.charging);
         int64_t drawn=esp_timer_get_time();
+        /* Only the panel owner writes commands between completed DMA transfers. */
+        static unsigned applied;
+        unsigned level_request=atomic_load(&requested_light);
+        if(level_request && level_request!=applied && panel175_brightness(level_request)==ESP_OK)
+            applied=level_request;
         ESP_ERROR_CHECK(panel175_draw(pixels,damage));
         int64_t end=esp_timer_get_time();
-        if(v.phone.page) {
-            bool sky=v.phone.page==PHONE_SKY || v.phone.page==PHONE_DEMO;
-            int64_t spare=(sky?(v.preview?125000:66667):150000)-(end-begin);
+        static int64_t measured;
+        static uint32_t count;
+        atomic_fetch_add(&total_frames,1);
+        if(!measured) measured=end;
+        if(++count && end-measured>=1000000) {
+            atomic_store(&fps10,(uint32_t)(count*10000000ULL/(end-measured)));
+            measured=end; count=0;
+        }
+        if(v.phone.page || v.desktop) {
+            bool sky=(v.desktop && v.os.page==OS_HOME && v.os.saved.desk==2) ||v.phone.page==PHONE_SKY || v.phone.page==PHONE_DEMO;
+            int64_t spare=(sky?(!v.os.usb?125000:66667):v.desktop?(!v.os.usb?200000:125000):150000)-(end-begin);
             TickType_t wait=spare>0?pdMS_TO_TICKS(spare/1000):1;
             vTaskDelay(wait?wait:1);
             continue;
@@ -198,6 +272,7 @@ static bool usb_present(void) {
 }
 static void sleep_or_restart(void) {
     lift175_sleep(&motion);
+    last_sleep=(uint32_t)time(NULL);
     esp_err_t err=power175_sleep();
     /* A tap or USB plug-in may race the final transition. */
     if(err!=ESP_OK) {
@@ -213,7 +288,11 @@ static void close_audio(void) {
     vad_reset(&vad);
 }
 static void stop_peripherals(void) {
-    link175_close();
+    stop_session();
+    dismiss_link();
+    suspended=os.saved;
+    deadlines=os.timers;
+    active_seconds+=(now()-active_at)/1000;
     keypad175_stop();
     if(views) {
         view_t stop={.mood=REST};
@@ -257,6 +336,11 @@ static void change(enum codol_mood next) {
     phone=(phone175_t){0};
     angry=false;
     preview=false;
+    if(next==LISTENING || next==LEARNING) vad.noise=ambient_floor;
+    if(next!=READY) {
+        sequence_size=0;
+        os175_home(&os);
+    }
     mood=next;
     since=now();
     publish();
@@ -276,9 +360,13 @@ static void open_audio(void) {
 }
 static void prompt(enum codol_mood next) {
     if(private_now() || keypad175_busy()) return;
+    voice_cancelled=false;
     open_audio();
     change(next);
-    if(codol_audio_beep()!=ESP_OK) change(keypad175_busy()?READY:FAILURE);
+    if(codol_audio_beep()!=ESP_OK) {
+        stop_session();
+        change(keypad175_busy()?READY:FAILURE);
+    }
     since=now();
 }
 static void load_profile(void) {
@@ -290,6 +378,7 @@ static void load_profile(void) {
     memset(blob,0,sizeof blob);
 }
 static void finish(void) {
+    stop_session();
     memset(utterance,0,ASK*sizeof *utterance);
     if(training) {
         training=false;
@@ -309,40 +398,137 @@ static void learn(size_t n) {
     memset(blob,0,sizeof blob);
     training=false;
     if(!ok) load_profile();
+    if(ok) detector=(listen02_t){0};
     change(ok?READY:FAILURE);
 }
+static voice_options_t voice_opts(void) {
+    return (voice_options_t){.provider=options.provider,.voice=options.voice,.style=options.style,
+                             .cancel=stop_playback};
+}
+static esp_err_t hear_stream(const int16_t *pcm,size_t n,bool first,bool last) {
+    if(private_now() || stop_playback()) return ESP_ERR_INVALID_STATE;
+    if(first) {
+        esp_err_t e=codol_audio_init();
+        if(e!=ESP_OK) return e;
+        audio_on=true;
+        audio175_echo(ambient_floor,options.conversation && !personal_turn && prefs.volume);
+        change(SPEAKING);
+        played_stream=true;
+    }
+    return audio175_chunk(pcm,n,first,last);
+}
+static void dictate_text(size_t n,voice_options_t *opt) {
+    char text[VOICE_DICTATION_BYTES+1]={0};
+    uint8_t mode=dictate;
+    uint32_t id=dictation_id;
+    esp_err_t e=voice_dictate(utterance,n,text,sizeof text,opt);
+    network_turn=false;
+    bool cancelled=voice_cancelled || private_now() || keypad175_busy() ||
+                   link175_state()!=LINK_READY || !usb_present();
+    voice_cancelled=false;
+    finish();
+    if(!cancelled) {
+        if(e!=ESP_OK || !text[0]) show_card(CARD_NETWORK);
+        else if(mode==2) {
+            if(strlen(text)>56) show_card(CARD_LONG);
+            else if(id) { link175_reply(id,text); show_card(CARD_DRAFT); }
+        } else {
+            os175_line(&os,OS_LINE_DICTATED,text,strlen(text));
+            os.page=OS_NOTES;
+            os.since=now();
+            os.slide=0;
+            publish();
+        }
+    }
+    memset(text,0,sizeof text);
+}
 static enum pelusa_gesture respond(size_t n) {
+    if((dictate || personal_turn) && (!usb_present() || link175_state()!=LINK_READY)) {
+        finish();
+        return PELUSA_GESTURES;
+    }
     if(n<4000 || private_now() || keypad175_busy()) { finish(); return PELUSA_GESTURES; }
     enum pelusa_gesture hint=PELUSA_GESTURES;
-    bool played=false;
+    bool played=false,again=false,interrupted=false;
     esp_err_t result=ESP_OK;
+    follow.active=false;
     if(online) {
         change(THINKING);
         size_t count=REPLY;
         close_audio();
-        result=voice_query_gesture(utterance,n,answer,&count,&hint);
+        voice_options_t opt=voice_opts();
+        usb_turn=usb_present();
+        network_turn=true;
+        voice_cancelled=false;
+        played_stream=false;
+        if(dictate) { dictate_text(n,&opt); return PELUSA_GESTURES; }
+        bool usb=usb_turn;
+        bool allow=personal_turn && usb && link175_state()==LINK_READY;
+        if(personal_turn && !allow) {
+            network_turn=false;
+            finish();
+            return PELUSA_GESTURES;
+        }
+        opt.personal=allow?options.personal:0;
+        opt.followup=usb && options.conversation && !allow;
+        opt.play=usb?hear_stream:NULL;
+        result=voice_turn(utterance,n,answer,&count,&hint,&opt);
+        interrupted=audio175_interrupted();
+        if(played_stream) close_audio(); /* abort also turns off PA */
         lift175_sample(&motion);
-        if(result==ESP_OK && !private_now() && !keypad175_busy()) {
-            open_audio();
-            change(SPEAKING);
-            result=codol_audio_play(answer,count);
+        if(result==ESP_OK && !voice_cancelled && !private_now() && !keypad175_busy()) {
+            if(!usb) {
+                result=audio175_speaker_only();
+                if(result==ESP_OK) {
+                    audio_on=true;
+                    change(SPEAKING);
+                    result=codol_audio_play(answer,count);
+                    close_audio();
+                } else (void)audio175_sleep();
+            }
             played=result==ESP_OK && prefs.volume;
         }
+        network_turn=false;
         memset(answer,0,REPLY*sizeof *answer);
+        again=opt.followup && (played || interrupted) && !voice_goodbye() &&
+            !voice_cancelled && !private_now() && !keypad175_busy() && usb_present();
     } else {
         change(SPEAKING);
         result=codol_audio_play(utterance,n);
     }
-    if(keypad175_busy() || motion.down || motion.muted) result=ESP_OK;
+    if(interrupted || voice_cancelled || keypad175_busy() || motion.down || motion.muted) result=ESP_OK;
+    voice_cancelled=false;
     if(result!=ESP_OK) ESP_LOGE(TAG,"Respuesta %s",esp_err_to_name(result));
+    if(again) {
+        /* Do not upload audio sampled during playback. A fresh, clearly
+         * indicated turn starts after the output path is physically closed. */
+        open_audio();
+        if(interrupted) (void)codol_audio_beep();
+        follow=(follow02_t){.active=true,.since=now()};
+        change(LISTENING);
+        return PELUSA_GESTURES;
+    }
+    stop_session();
     change(result==ESP_OK?READY:FAILURE);
     return played && prefs.gestures && !private_now() && !keypad175_busy()?hint:PELUSA_GESTURES;
 }
 static void wake_word(size_t n) {
     float score=0;
     bool trained=codol_kws_count()==CODOL_KWS_MAX_TAKES;
-    bool hit=trained?codol_kws_match(utterance,n,&score):
-                     wake175_predict(utterance,n,&score)!=WAKE_OTHER;
+    bool hit;
+    if(trained) {
+        codol_kws_sensitivity(options.sensitivity==1?CODOL_STRICT:options.sensitivity==2?
+                              CODOL_SENSITIVE:CODOL_AUTO);
+        hit=codol_kws_match(utterance,n,&score);
+        /* A supervised adjustment cannot bypass the second-template check. */
+        if(detector.bias>0) hit=hit && score>=codol_kws_threshold()+detector.bias*.01f;
+        else if(detector.bias<0 && !hit && codol_kws_last_reason()==CODOL_KWS_MISMATCH &&
+                codol_kws_runner_up()>=0.68f && score>=0.71f &&
+                score>=codol_kws_threshold()+detector.bias*.01f) hit=true;
+    } else {
+        hit=wake175_detect(utterance,n,&score,listen02_threshold(&detector,options.sensitivity))!=WAKE_OTHER;
+    }
+    listen02_record(&detector,hit,score,now());
     ESP_LOGI(TAG,"detector=%s valor=%.3f activado=%d",trained?"personal":"base",(double)score,hit);
     if(hit && usb_present()) prompt(LISTENING);
 }
@@ -361,11 +547,18 @@ static void manual_privacy(void) {
 static void daily_summary(void) {
     close_audio();
     finish();
-    if(!online) { show_card(CARD_DISABLED); return; }
+    if(!online || !options.personal) { show_card(CARD_DISABLED); return; }
     show_card(CARD_LOADING);
     size_t count=REPLY;
     voice_day_t day={0};
-    esp_err_t err=voice_summary(answer,&count,&day);
+    voice_options_t opt=voice_opts();
+    opt.personal=options.personal;
+    network_turn=true;
+    personal_turn=usb_turn=true;
+    voice_cancelled=false;
+    esp_err_t err=voice_digest(answer,&count,&day,&opt);
+    if(link175_state()!=LINK_READY || !usb_present()) voice_cancelled=true;
+    if(voice_cancelled) err=ESP_ERR_INVALID_STATE;
     lift175_sample(&motion);
     if(err==ESP_OK && !motion.down && !motion.muted && !keypad175_busy() && prefs.volume) {
         err=audio175_speaker_only();
@@ -376,15 +569,18 @@ static void daily_summary(void) {
             close_audio();
         }
     }
+    network_turn=false;
+    if(link175_state()!=LINK_READY || !usb_present()) voice_cancelled=true;
     memset(answer,0,REPLY*sizeof *answer);
     finish();
+    if(voice_cancelled) { voice_cancelled=false; return; }
     if(motion.down || motion.muted || keypad175_busy()) return;
     if(err!=ESP_OK) {
         show_card(err==ESP_ERR_NOT_SUPPORTED?CARD_DISABLED:
                   err==ESP_ERR_INVALID_STATE?CARD_AUTH:CARD_NETWORK);
     } else if(day.valid) {
         card_since=now();
-        card=(card175_t){.kind=CARD_DAY,.day=day};
+        card=(card175_t){.kind=CARD_DAY,.day=day,.scope=options.personal};
         publish();
     } else if(!prefs.volume) show_card(CARD_NETWORK);
 }
@@ -396,9 +592,11 @@ static void ask_confirmation(enum confirm175 what) {
     show_card(CARD_CONFIRM);
 }
 
+static void accept_change(enum confirm175 what);
 static void decide(enum confirm175 what,enum decision175 decision) {
     finish();
-    if(decision==CANCEL175) { show_card(CARD_CANCEL); return; }
+    if(decision==CANCEL175) { pending=(delivery175_t){0}; show_card(CARD_CANCEL); return; }
+    if(what>=CONFIRM_OPTIONS) { accept_change(what); return; }
     if(what==DEMO_EMAIL || what==DEMO_MEETING) {
         /* Empremta is read-only. This exercise cannot send or edit anything. */
         show_card(CARD_DEMO_OK);
@@ -406,6 +604,7 @@ static void decide(enum confirm175 what,enum decision175 decision) {
         esp_err_t e=nvs_erase_key(nv,"wake");
         if((e==ESP_OK || e==ESP_ERR_NVS_NOT_FOUND) && nvs_commit(nv)==ESP_OK) {
             codol_kws_clear();
+            detector=(listen02_t){0};
             show_card(CARD_ERASED);
         } else { load_profile(); show_card(CARD_STORAGE); }
     }
@@ -440,33 +639,154 @@ static void open_sky(bool usb) {
 static bool pairing(void) {
     return phone.page==PHONE_PAIR || phone.page==PHONE_CHECK;
 }
+static void dismiss_link(void) {
+    link175_close();
+    os.linked=false;
+    os175_forget(&os);
+    if(card.kind==CARD_DAY) card=(card175_t){0};
+    armed_id=reply_id=0;
+    pending=(delivery175_t){0};
+    sequence_size=0;
+    if(dictate || personal_turn) { close_audio(); finish(); }
+}
+static unsigned hour_here(void) {
+    int64_t local=(int64_t)os.epoch+os.saved.local_q*900;
+    return (unsigned)((local/3600+24)%24);
+}
+static bool quiet_now(void) {
+    if(options.quiet_from==options.quiet_to) return false;
+    return os.epoch<1704067200u || wire02_is_quiet(options,hour_here());
+}
+static void react(enum pelusa_gesture g,enum effect02 effect) {
+    reaction=g;
+    reaction_at=now();
+    life.effect=effect;
+}
+static void notify_event(unsigned kind) {
+    if(!options.proactive || quiet_now() || !prefs.gestures || private_now() ||
+        os.page!=OS_HOME || vad.active || phone.page || card.kind || reaction!=PELUSA_GESTURES) return;
+    static uint32_t previous;
+    if(previous && now()-previous<30000) return;
+    static const enum pelusa_gesture cues[]={PELUSA_GESTURES,PELUSA_SALUDAR,
+        PELUSA_CALENDARIO,PELUSA_CORREO,PELUSA_CUMPLEANOS,PELUSA_DUDA};
+    if(kind>0 && kind<=5) {
+        react(cues[kind],kind==5?FX_RAIN:FX_NONE);
+        previous=now();
+    }
+}
+static uint32_t clock_mark;
+static void sync_clock(uint32_t old,uint32_t epoch,uint32_t t) {
+    os175_set_time(&os,old,epoch);
+    if(sky_expiry>old && sky_expiry-old<=1800) sky_expiry=epoch+(sky_expiry-old);
+    else sky_expiry=0;
+    clock_mark=t;
+}
+static void incoming(delivery175_t *d,uint32_t t,bool busy) {
+    const uint8_t *b=(const uint8_t *)d->text;
+    if(d->type=='X') {
+        os175_notice(&os,NULL,t);
+        reply_id=armed_id=0;
+        link175_reply(0,"");
+        if(phone.page==PHONE_NOTICE) phone=(phone175_t){0};
+        return;
+    }
+    if((int32_t)(t-d->received)>5000) { armed_id=0; return; }
+    if(d->type=='W' || d->type=='w') {
+        cached_sky=d->sky;
+        sky_expiry=time(NULL)+SKY175_TTL/1000;
+        if(d->type=='w') return;
+    }
+    if(d->type=='L') { os175_line(&os,b[1],d->text+2,18); return; }
+    if(d->type=='R') {
+        armed_id=wire02_read(b+1);
+        armed_at=t;
+        return;
+    }
+    uint32_t id=armed_id;
+    armed_id=0;
+    if(busy || mood!=READY || card.kind || training || pose || approval.what ||
+         os.page==OS_RING || pairing()) return;
+    switch(d->type) {
+        case 'N':
+            if(quiet_now()) break;
+            os175_notice(&os,d->text,t);
+            reply_id=t-armed_at<5000?id:0;
+            os.can_reply=reply_id!=0;
+            if(os.page==OS_HOME) {
+                phone=(phone175_t){.page=PHONE_NOTICE,.since=t};
+                memcpy(phone.notice,d->text,sizeof d->text);
+            }
+            break;
+        case 'W':
+            phone=(phone175_t){.page=PHONE_SKY,.sky=d->sky,.since=t};
+            break;
+        case 'T': {
+            uint32_t new_time=wire02_read(b+1);
+            struct timeval tv={.tv_sec=new_time};
+            uint32_t old=(uint32_t)time(NULL);
+            if(!settimeofday(&tv,NULL)) {
+                sync_clock(old,new_time,t);
+                if(os.saved.local_q!=(int8_t)b[5]) {
+                    os.saved.local_q=(int8_t)b[5];
+                    handle_action(OS_SAVE,true);
+                }
+            }
+            break;
+        }
+        case 'S':case 'F':
+            pending=*d;
+            ask_confirmation(d->type=='S'?CONFIRM_OPTIONS:CONFIRM_NETWORK);
+            break;
+        case 'A': {
+            uint32_t v=wire02_read(b+2);
+            if(b[1]==10) {
+                finish(); pose=v; pose_since=t;
+            } else if(b[1]==11) {
+                pending=*d; ask_confirmation(CONFIRM_NETWORK);
+            } else if(b[1]==12) {
+                bool ok=listen02_correct(&detector,b,t);
+                show_card(ok?CARD_DONE:CARD_CANCEL);
+            } else if(b[1]==6 || b[1]==8) {
+                pending=*d;
+                ask_confirmation(b[1]==6?CONFIRM_LEARN:CONFIRM_PANEL);
+            } else {
+                phone=(phone175_t){0};
+                handle_action(os175_action(&os,b[1],v,t),true);
+            }
+            break;
+        }
+        case 'B': notify_event(b[1]); break;
+        case 'G':
+            if(os.page==OS_HOME && !private_now()) {
+                sequence_size=b[1]; sequence_pos=0;
+                sequence_at=t;
+                memcpy(sequence,b+2,8);
+                react((enum pelusa_gesture)(sequence[0]-1),FX_NONE);
+            }
+            break;
+        default: break;
+    }
+}
 static void sync_phone(uint32_t t,bool usb,bool busy) {
     enum link175 link=link175_state();
     bool hidden=motion.down || motion.muted;
     if(link!=LINK_OFF && (!usb || hidden || link==LINK_LOST ||
        (link!=LINK_READY && (!pairing() || t-pairing_started>=90000)))) {
-        link175_close();
+        dismiss_link();
         if(pairing() || phone.page==PHONE_NOTICE || phone.page==PHONE_OK)
             phone=(phone175_t){.page=hidden || !usb?PHONE_NONE:PHONE_FAILED,.since=t};
+        link=LINK_OFF;
     } else if(link==LINK_CHECK && phone.page==PHONE_PAIR) {
         phone=(phone175_t){.page=PHONE_CHECK,.number=link175_digits(),.since=t};
     } else if(link==LINK_READY && pairing()) {
         phone=(phone175_t){.page=PHONE_OK,.since=t};
     }
-    delivery175_t d;
-    for(int i=0;i<4 && link175_take(&d);i++) {
-        if(d.type=='W' || d.type=='w') {
-            cached_sky=d.sky;
-            sky_expiry=time(NULL)+SKY175_TTL/1000;
-        }
-        if(d.type=='X' && phone.page==PHONE_NOTICE) phone=(phone175_t){0};
-        /* Never interrupt a voice turn, confirmation or menu. Drop a busy
-         * notification now rather than disclosing it later. */
-        if(!usb || hidden || busy || mood!=READY || card.kind || training || pose || approval.what) continue;
-        if(d.type=='W') phone=(phone175_t){.page=PHONE_SKY,.sky=d.sky,.since=t};
-        else if(d.type=='N') {
-            phone=(phone175_t){.page=PHONE_NOTICE,.since=t};
-            memcpy(phone.notice,d.text,sizeof d.text);
+    os.linked=link==LINK_READY;
+    if(os.linked && usb && !hidden) {
+        delivery175_t d;
+        for(int i=0;i<4 && link175_take(&d);i++) {
+            incoming(&d,t,busy);
+            memset(&d,0,sizeof d);
         }
     }
     if(!usb && (phone.page==PHONE_SKY || phone.page==PHONE_DEMO)) preview=true;
@@ -484,7 +804,7 @@ static void button(enum button175_event event,bool usb) {
         if(mood!=READY || training) return;
         if(event==BTN175_SKY) { open_sky(usb); return; }
         finish();
-        if(link175_state()!=LINK_OFF) { link175_close(); return; }
+        if(link175_state()!=LINK_OFF) { dismiss_link(); return; }
         if(!usb || !usb_present()) { show_card(CARD_USB); return; }
         bool ok=link175_open();
         pairing_started=now();
@@ -495,7 +815,8 @@ static void button(enum button175_event event,bool usb) {
         if(!usb) { finish(); show_card(CARD_USB); }
         else if(mood==READY && !training && usb_present() && !keypad175_busy()) {
             close_audio();
-            link175_close();
+            record_report();
+            dismiss_link();
             portal175_request();
         }
     } else if(event==BTN175_GALLERY) {
@@ -513,9 +834,274 @@ static void button(enum button175_event event,bool usb) {
         battery_since=now();
         if(!usb) { preview=true; preview_since=battery_since; }
         publish();
-    } else if(event==BTN175_SUMMARY) daily_summary();
-    else if(event==BTN175_TALK) control(TAP);
+    } else if(event==BTN175_SUMMARY) {
+        if(usb && options.personal && link175_state()==LINK_READY) ask_confirmation(CONFIRM_DAY);
+        else show_card(options.personal?CARD_PAIR_FIRST:CARD_DISABLED);
+    } else if(event==BTN175_TALK) {
+        if(mood==READY && !training && options.personal && usb && !private_now() &&
+                link175_state()==LINK_READY) ask_confirmation(CONFIRM_ACCESS);
+        else control(TAP);
+    }
 }
+
+static void reflect_prefs(void) {
+    options.bright=prefs.brightness;
+    options.volume=prefs.volume;
+    options.lift=prefs.lift;
+    options.gestures=prefs.gestures;
+    options.desk=os.saved.desk;
+    options.face=os.saved.face;
+    options.second_q=os.saved.second_q;
+    os.brightness=prefs.brightness;
+    os.volume=prefs.volume;
+}
+static void init_os(void) {
+    os175_saved_t saved={0};
+    size_t n=sizeof saved;
+    if(nvs_get_blob(nv,"desk_v2",&saved,&n)!=ESP_OK || n!=sizeof saved)
+        saved=(os175_saved_t){0};
+    os175_load(&os,saved,deadlines);
+    n=sizeof options;
+    if(nvs_get_blob(nv,"v2_settings",&options,&n)!=ESP_OK || n!=sizeof options ||
+            !wire02_settings(options)) options=(options02_t){.tag='S',.conversation=1};
+    reflect_prefs(); /* Web settings can be newer than the Android snapshot. */
+    os.epoch=(uint32_t)time(NULL);
+    os.diag.reset=esp_reset_reason();
+    os.diag.wake=esp_sleep_get_wakeup_cause();
+    uint32_t size=0;
+    if(esp_flash_get_size(NULL,&size)==ESP_OK) os.diag.flash_kb=size/1024;
+}
+static bool store_desk(void) {
+    return nvs_set_blob(nv,"desk_v2",&os.saved,sizeof os.saved)==ESP_OK && nvs_commit(nv)==ESP_OK;
+}
+static void apply_prefs(prefs175_t p) {
+    if(audio_on) close_audio();
+    prefs=p;
+    audio175_set_volume(prefs.volume);
+    lift175_enable(prefs.lift);
+    reflect_prefs();
+}
+static void accept_change(enum confirm175 what) {
+    delivery175_t request=pending;
+    pending=(delivery175_t){0};
+    if(link175_state()!=LINK_READY || !usb_present() || motion.down || motion.muted) {
+        show_card(CARD_CANCEL);
+        return;
+    }
+    if(what==CONFIRM_NETWORK) {
+        esp_err_t err=ESP_ERR_INVALID_ARG;
+        if(request.type=='F' && wire02_wifi((const uint8_t *)request.text))
+            err=nvs_set_blob(nv,"wifi_v2",request.text,NOTICE175_LEN);
+        else if(request.type=='A' && request.text[1]==11) {
+            err=nvs_erase_key(nv,"wifi_v2");
+            if(err==ESP_ERR_NVS_NOT_FOUND) err=ESP_OK;
+        }
+        memset(&request,0,sizeof request);
+        if(err==ESP_OK && nvs_commit(nv)==ESP_OK) { dismiss_link(); esp_restart(); }
+        show_card(CARD_STORAGE);
+    } else if(what==CONFIRM_OPTIONS && request.type=='S') {
+        options02_t next;
+        memcpy(&next,request.text,sizeof next);
+        prefs175_t p={next.bright,next.volume,next.lift,next.gestures};
+        if(!wire02_settings(next) || !prefs175_save(nv,p)) { show_card(CARD_STORAGE); return; }
+        apply_prefs(p);
+        os.saved.desk=next.desk;
+        os.saved.face=next.face;
+        os.saved.second_q=next.second_q;
+        reflect_prefs();
+        if(!store_desk() || nvs_set_blob(nv,"v2_settings",&next,sizeof next)!=ESP_OK ||
+            nvs_commit(nv)!=ESP_OK) { show_card(CARD_STORAGE); return; }
+        if(next.sensitivity!=options.sensitivity) detector=(listen02_t){0};
+        options=next;
+        show_card(CARD_DONE);
+    } else if(what==CONFIRM_PANEL) button(BTN175_PANEL,true);
+    else if(what==CONFIRM_LEARN) handle_action(OS_TRAIN,true);
+    else if(what==CONFIRM_DAY) daily_summary();
+    else if(what==CONFIRM_ACCESS && !private_now() && options.personal && online) {
+        personal_turn=true;
+        prompt(LISTENING);
+    } else show_card(CARD_DISABLED);
+}
+static void handle_action(enum os_action175 a,bool usb) {
+    switch(a) {
+        case OS_NONE:case OS_TASK: break;
+        case OS_TALK: control(TAP); break;
+        case OS_PETTED:
+            if(life.warmth<255) life.warmth++;
+            react(PELUSA_ABRAZO,FX_PET);
+            break;
+        case OS_WEATHER: open_sky(usb); break;
+        case OS_PREFS: {
+            prefs175_t next=prefs;
+            next.brightness=os.brightness;
+            next.volume=os.volume;
+            if(prefs175_save(nv,next)) apply_prefs(next);
+            else { reflect_prefs(); show_card(CARD_STORAGE); }
+            break;
+        }
+        case OS_SAVE:
+            reflect_prefs();
+            if(!store_desk()) show_card(CARD_STORAGE);
+            break;
+        case OS_MUTE: manual_privacy(); break;
+        case OS_LINK: button(BTN175_PHONE,usb); break;
+        case OS_WIFI: button(BTN175_PANEL,usb); break;
+        case OS_SUMMARY: button(BTN175_SUMMARY,usb); break;
+        case OS_PLAY:case OS_PREV:case OS_NEXT:case OS_FIND:
+            if(!usb || !os.linked) show_card(CARD_PAIR_FIRST);
+            else link175_event(a==OS_PLAY?1:a==OS_PREV?2:a==OS_NEXT?3:4);
+            break;
+        case OS_TRAIN:
+            if(!usb || !usb_present()) show_card(CARD_USB);
+            else if(private_now()) show_card(CARD_MIC_OFF);
+            else control(ENROLL);
+            break;
+        case OS_TONE:
+            if(motion.down || motion.muted || !prefs.volume) break;
+            close_audio();
+            publish();
+            if(audio175_speaker_only()==ESP_OK) {
+                audio_on=true;
+                if(os.page==OS_DIAG) (void)audio175_test_tones();
+                else for(int i=0;i<3 && codol_audio_beep()==ESP_OK;i++) vTaskDelay(pdMS_TO_TICKS(80));
+                close_audio();
+            } else (void)audio175_sleep();
+            break;
+        case OS_REPLY:case OS_DICTATE:
+            if(!usb || !os.linked) show_card(CARD_PAIR_FIRST);
+            else if(private_now()) show_card(CARD_MIC_OFF);
+            else if(!online || (a==OS_REPLY && (!os.can_reply || !reply_id))) show_card(CARD_DISABLED);
+            else {
+                dictate=a==OS_REPLY?2:1;
+                dictation_id=a==OS_REPLY?reply_id:0;
+                prompt(LISTENING);
+            }
+            break;
+    }
+}
+static void die_temperature(void) {
+    temperature_sensor_handle_t h=NULL;
+    temperature_sensor_config_t cfg=TEMPERATURE_SENSOR_CONFIG_DEFAULT(10,80);
+    os.diag.temp_valid=false;
+    if(temperature_sensor_install(&cfg,&h)!=ESP_OK) return;
+    if(temperature_sensor_enable(h)==ESP_OK) {
+        float c=0;
+        if(temperature_sensor_get_celsius(h,&c)==ESP_OK) {
+            os.diag.temp10=(int16_t)(c*10);
+            os.diag.temp_valid=true;
+        }
+        (void)temperature_sensor_disable(h);
+    }
+    (void)temperature_sensor_uninstall(h);
+}
+static unsigned percent(unsigned raw) { return raw>=3200?100:raw/32; }
+static void diagnostics(void) {
+    os175_diag_t *d=&os.diag;
+    d->uptime_sec=now()/1000;
+    d->heap_kb=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)/1024;
+    d->psram_kb=heap_caps_get_free_size(MALLOC_CAP_SPIRAM)/1024;
+    d->latency_ms=voice_latency_ms();
+    d->frames=atomic_load(&total_frames);
+    d->fps10=atomic_load(&fps10);
+    d->noise=percent(ambient_floor);
+    d->energy=vad.energy;
+    d->score=detector.score;
+    d->hits=detector.hits;
+    d->attempts=detector.hits+detector.misses;
+    d->imu=motion.started;
+    d->tilt_x=motion.tilt_x;
+    d->tilt_y=motion.tilt_y;
+    unsigned a=0,b=0;
+    audio175_levels(&a,&b);
+    d->mic_a=percent(a);
+    d->mic_b=percent(b);
+}
+static void record_report(void) {
+    os.battery=power175_battery(&os.charging);
+    diagnostics();
+    die_temperature();
+    report02_capture(&os,probes,screen_wakes,sleep_seconds,active_seconds+(now()-active_at)/1000);
+}
+static void feedback(void) {
+    uint8_t d[20]={'D',2,0,(uint8_t)(os.battery<0?255:os.battery),
+        (os.charging?1:0)|(os.muted?2:0)|(prefs.lift?4:0)|(prefs.gestures?8:0)|
+        (online?16:0)|(options.conversation?32:0),prefs.brightness,prefs.volume,
+        os.saved.desk,os.saved.face};
+    wire02_u16(d+9,detector.hits);
+    wire02_u16(d+11,detector.misses);
+    d[13]=detector.score;
+    d[14]=vad.energy;
+    d[15]=os.diag.fps10<2550?os.diag.fps10/10:255;
+    wire02_u16(d+16,voice_latency_ms());
+    wire02_u16(d+18,probes);
+    link175_publish(d,options);
+}
+static void service(uint32_t t,bool usb,bool busy) {
+    static uint32_t stats_at,pmu_at,temp_at,idle_at,last_tick;
+
+    static bool gyro,initial;
+    os.usb=usb;
+    os.online=online;
+    os.muted=private_now();
+    if(!initial || !usb || busy || mood!=READY || vad.active || os.page!=OS_HOME || phone.page || card.kind)
+        idle_at=t;
+    int target=prefs.brightness;
+    if(usb && t-idle_at>=30000) {
+        if(os.saved.desk==5 || quiet_now()) target=5;
+        else if(target>25) target=25;
+    }
+    atomic_store(&requested_light,(unsigned)target);
+    if(!initial || t-last_tick>=500) {
+        last_tick=t;
+        uint32_t epoch=(uint32_t)time(NULL);
+        uint32_t expected=os.epoch+(t-clock_mark)/1000;
+        if(initial && (epoch>expected+1 || expected>epoch+1)) sync_clock(expected,epoch,t);
+        else { os.epoch=epoch; clock_mark=t; }
+        os.sky_valid=os.epoch<sky_expiry && sky_expiry-os.epoch<=SKY175_TTL/1000;
+        if(os.sky_valid) os.sky=cached_sky;
+    }
+    bool check=(os.page==OS_DIAG || os.page==OS_POWER || (usb && (os.linked || os.saved.desk==4)));
+    if(check && (!pmu_at || t-pmu_at>=15000)) {
+        os.battery=power175_battery(&os.charging);
+        pmu_at=t;
+    }
+    bool test=usb && os.page==OS_DIAG;
+    if(test && os.slide==0 && (!temp_at || t-temp_at>=5000)) { die_temperature(); temp_at=t; }
+    if(test && os.slide==2) {
+        if(!gyro && !busy) {
+            close_audio();
+            os.diag.gyro_valid=qmi175_gyro_test(&os.diag.gyro_x,&os.diag.gyro_y,&os.diag.gyro_z)==ESP_OK;
+            gyro=true;
+        }
+    } else gyro=false;
+    if(!initial || ((test || os.linked) && t-stats_at>=200)) {
+        diagnostics();
+        if(usb) feedback();
+        stats_at=t;
+    }
+    initial=true;
+    if(busy || mood!=READY || approval.what || card.kind || pairing() || training || pose || vad.active) return;
+    if(os175_tick(&os,t,os.epoch)==OS_TONE) {
+        phone=(phone175_t){0};
+        reaction=PELUSA_GESTURES;
+        preview=false;
+        handle_action(OS_TONE,usb);
+        return;
+    }
+    if(!usb || private_now() || phone.page || os.page!=OS_HOME) return;
+    if(sequence_size) {
+        if(t-sequence_at>=REACTION_MS) {
+            sequence_at=t;
+            if(++sequence_pos<sequence_size) react((enum pelusa_gesture)(sequence[sequence_pos]-1),FX_NONE);
+            else sequence_size=0;
+        }
+    } else if(!os.saved.desk && prefs.gestures && reaction==PELUSA_GESTURES && !quiet_now()) {
+        enum pelusa_gesture g=life02_idle(&life,t,os.epoch,os.saved.local_q,&options,
+                                        os.sky_valid?&os.sky:NULL,vad.energy>72);
+        if(g!=PELUSA_GESTURES) react(g,life.effect);
+    }
+}
+
 
 static void run(bool usb,enum boot175 mode) {
     uint32_t checked=now();
@@ -540,6 +1126,7 @@ static void run(bool usb,enum boot175 mode) {
         preview_since=now();
         publish();
     }
+    os175_touch_reset(&pointer,now());
     controls175_t controls={.ignore=mode==ASK_NOW,.last_active=now()};
     size_t filled=0;
     for(;;) {
@@ -550,6 +1137,7 @@ static void run(bool usb,enum boot175 mode) {
             usb=usb_present();
             checked=t;
             if(usb) preview=false;
+            else if(os.page!=OS_HOME && os.since && t-os.since>=8000) os175_home(&os);
         }
         if(angry && t-angry_since>=2000) angry=false;
         /* A touch begun in the gallery must never turn into enrollment
@@ -559,21 +1147,47 @@ static void run(bool usb,enum boot175 mode) {
         bool busy=keypad175_busy();
         if(side==BTN175_OFF) shutdown_board();
         bool touch=false;
-        bool touch_ok=panel175_touch(&touch)==ESP_OK;
-        if(reaction!=PELUSA_GESTURES && (t-since>=REACTION_MS || !usb || private_now() ||
+        int px=0,py=0;
+        bool touch_ok=panel175_point(&touch,&px,&py)==ESP_OK;
+        os.diag.touch=touch_ok && touch;
+        if(touch_ok && touch) { os.diag.x=px; os.diag.y=py; }
+        if(wait_release || !touch_ok) {
+            controls=(controls175_t){.ignore=true,.last_active=t};
+            os175_touch_reset(&pointer,t);
+            wait_release=false;
+        }
+        if(touch || busy || side!=BTN175_NONE || !usb || private_now()) sequence_size=0;
+        if(reaction!=PELUSA_GESTURES && (t-reaction_at>=REACTION_MS || !usb || private_now() ||
            touch || busy || side!=BTN175_NONE || (events&MOTION_SHAKE))) {
             reaction=PELUSA_GESTURES;
             publish();
         }
-        if(!touch_ok) controls=(controls175_t){.ignore=true,.last_active=t};
+
         if(controls.held && !touch) usb=usb_present();
         bool had_page=phone.page!=PHONE_NONE;
-        sync_phone(t,usb,busy || touch || controls.held);
+        sync_phone(t,usb,busy || touch || controls.held || pointer.held || pointer.pending || side!=BTN175_NONE || vad.active);
+        t=now();
+        if(follow.active && !follow02_wait(&follow,t,usb,private_now() || touch || busy || side!=BTN175_NONE,vad.active)) {
+            filled=0;
+            close_audio();
+            finish();
+            if(touch) wait_release=true;
+            if(side==BTN175_NONE) continue;
+        }
+        if((personal_turn || dictate) && (!usb || !os.linked)) {
+            filled=0;
+            close_audio();
+            finish();
+            continue;
+        }
         if(had_page && !phone.page && (touch || controls.held))
             controls=(controls175_t){.ignore=true,.last_active=t};
         if(approval.what!=CONFIRM_NONE) {
+            os175_touch_reset(&pointer,t);
+            filled=0;
             enum confirm175 what=approval.what;
             bool cancel=!touch_ok || touch || !usb || motion.down || motion.muted || power175_pwr_down();
+            if(what>=CONFIRM_OPTIONS && !os.linked) cancel=true;
             if(side==BTN175_TALK && !usb_present()) cancel=true;
             enum decision175 result=confirmation175_poll(&approval,t,!busy,cancel,side);
             if(result!=WAIT175) {
@@ -588,6 +1202,10 @@ static void run(bool usb,enum boot175 mode) {
             finish();
         }
         if(side!=BTN175_NONE || busy) {
+            os175_touch_reset(&pointer,t);
+            if(dictate || personal_turn) { finish(); }
+            else stop_session();
+            os175_home(&os);
             /* Neither the contact noise nor a half-recorded question can
              * reach the network. A second press may still mean summary. */
             filled=0;
@@ -598,7 +1216,7 @@ static void run(bool usb,enum boot175 mode) {
             controls=(controls175_t){.ignore=true,.last_active=t};
             if(side!=BTN175_NONE) {
                 bool was_pairing=pairing();
-                if(was_pairing) link175_close();
+                if(was_pairing) dismiss_link();
                 phone=(phone175_t){0};
                 if(!was_pairing || side==BTN175_MUTE) button(side,usb_present());
                 publish();
@@ -610,20 +1228,50 @@ static void run(bool usb,enum boot175 mode) {
             filled=0;
             if(audio_on) close_audio();
             if(mood!=READY || vad.active || card.kind || pose) finish();
+            os175_touch_reset(&pointer,t);
+            (void)os175_tick(&os,t,(uint32_t)time(NULL));
+            os175_home(&os);
             if(motion.muted && !usb) standby();
             controls=(controls175_t){.ignore=true,.last_active=t};
             publish();
             vTaskDelay(pdMS_TO_TICKS(8));
             continue;
         }
-        if(!usb && (events&MOTION_TABLE)) standby();
+        if(!usb && (events&MOTION_TABLE) && os.page==OS_HOME) standby();
         if(preview && !phone.page && t-preview_since>=8000) preview=false;
         if(card.kind && t-card_since>=(card.kind==CARD_DAY?8000u:2500u)) change(READY);
-        enum key175 key=controls175_feed(&controls,t,touch,usb);
+        service(t,usb,busy || touch || pointer.held || pointer.pending || controls.held);
+        bool desktop=mood==READY && !training && !pose && !card.kind && !phone.page && !controls.held;
+        enum key175 key=NO_KEY;
+        if(desktop) {
+            (void)controls175_feed(&controls,t,false,usb);
+            pointer.immediate=os.page==OS_CALC || os.page==OS_ALARM || os.page==OS_CONTROL;
+            enum os_gesture175 g=os175_touch(&pointer,touch,px,py,t);
+            if(g!=OS_NO_GESTURE || touch || pointer.pending) {
+                filled=0;
+                vad_reset(&vad);
+                if(g==OS_CLEAR && os.page==OS_HOME && usb && usb_present()) control(CLEAR_PROFILE);
+                else if(g!=OS_NO_GESTURE) {
+                    enum os_action175 a=os175_input(&os,g,pointer.x,pointer.y,t);
+                    handle_action(a,usb);
+                }
+                publish();
+                vTaskDelay(pdMS_TO_TICKS(8));
+                continue;
+            }
+        } else {
+            os175_touch_reset(&pointer,t);
+            key=controls175_feed(&controls,t,touch,usb);
+        }
         if(key==HOLDING) { filled=0; vad_reset(&vad); vTaskDelay(pdMS_TO_TICKS(8)); continue; }
         if(key!=NO_KEY && phone.page) {
             filled=0;
-            if(pairing()) link175_close();
+            if(pairing()) dismiss_link();
+            if(phone.page==PHONE_NOTICE && key==TAP) {
+                os.page=OS_INBOX;
+                os.since=t;
+                os.slide=0;
+            }
             if(phone.page==PHONE_DEMO && key==TAP) {
                 companion175_demo(&phone,phone.number+1,t);
             } else if(phone.page==PHONE_SKY && key==TAP) {
@@ -636,14 +1284,14 @@ static void run(bool usb,enum boot175 mode) {
             continue;
         }
         if(key!=NO_KEY) { filled=0; control(key); continue; }
-        if(pairing() || (!usb && phone.page)) {
+        if(pairing() || (!usb && (preview || phone.page || os.page!=OS_HOME))) {
             filled=0;
             if(audio_on) close_audio();
             publish();
             vTaskDelay(pdMS_TO_TICKS(20));
             continue;
         }
-        enum action175 act=(preview || card.kind)?KEEP:mode175_tick(mood,usb,vad.active,training,t-since);
+        enum action175 act=(preview || card.kind || follow.active)?KEEP:mode175_tick(mood,usb,vad.active,training,t-since);
         if(act==STANDBY) standby();
         if(act==END_TURN) { filled=0; finish(); continue; }
         if(act==RETRY_TAKE) { filled=0; prompt(LEARNING); continue; }
@@ -653,7 +1301,7 @@ static void run(bool usb,enum boot175 mode) {
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
         }
-        if(mood==READY && !controls.ignore) {
+        if(mood==READY && os.page==OS_HOME && !controls.ignore && !phone.page) {
             if(events&MOTION_DOUBLE) {
                 filled=0;
                 prompt(LISTENING);
@@ -693,6 +1341,8 @@ static void run(bool usb,enum boot175 mode) {
         if(!question && mood!=LEARNING && !mode175_wake_mic(mood,usb)) continue;
         size_t cap=question?ASK:CODOL_KWS_MAX_SAMPLES;
         size_t n=(question?vad_feed:vad_feed_wake)(&vad,block,utterance,cap);
+        if(usb && mood==READY && !vad.active && !n)
+            ambient_floor=vad.noise<16?16:vad.noise>320?320:vad.noise;
         if(n) {
             /* Check the latest orientation before sending audio. */
             lift175_sample(&motion);
@@ -709,7 +1359,7 @@ static void run(bool usb,enum boot175 mode) {
             usb=usb_present();
             checked=now();
             /* READY continues listening on USB. Never defer sleep for a gesture. */
-            if(usb && hint!=PELUSA_GESTURES) reaction=hint;
+            if(usb && hint!=PELUSA_GESTURES) react(hint,FX_NONE);
         }
     }
 }
@@ -718,14 +1368,21 @@ void app_main(void) {
     ESP_ERROR_CHECK(power175_init());
     bool usb=usb_present();
     bool maintenance=portal175_requested() && usb;
+    bool resumed=esp_reset_reason()==ESP_RST_DEEPSLEEP;
+    uint32_t epoch=(uint32_t)time(NULL);
+    if(resumed && epoch>=last_sleep && epoch-last_sleep<86400) sleep_seconds+=epoch-last_sleep;
+    bool due=resumed && os175_due(&suspended,&deadlines,epoch);
     bool trial=esp_reset_reason()!=ESP_RST_DEEPSLEEP && ota175_trial();
     bool from_power=power175_woke_pwr(), from_boot=power175_woke_boot();
     bool side=from_power || from_boot;
     if(side && !maintenance) keypad175_start(from_power && esp_reset_reason()==ESP_RST_DEEPSLEEP,from_boot);
-    enum boot175 mode=lift175_boot(&motion,usb,esp_sleep_get_wakeup_cause()==ESP_SLEEP_WAKEUP_TIMER,
-                                  power175_woke_touch() || side,power175_woke_motion());
+    enum boot175 mode=lift175_boot(&motion,usb,!due && esp_sleep_get_wakeup_cause()==ESP_SLEEP_WAKEUP_TIMER,
+                                  power175_woke_touch() || side || due,!due && power175_woke_motion());
+    if(due) mode=usb?DESK:PREVIEW;
     if(side) mode=usb?DESK:PREVIEW; /* A key never implies an open microphone. */
-    if(mode==PROBE_SLEEP) sleep_or_restart();
+    if(mode==PROBE_SLEEP) { probes++; sleep_or_restart(); }
+    active_at=now();
+    if(mode!=COLD_SLEEP) screen_wakes++;
     ESP_ERROR_CHECK(panel175_touch_init(power175_bus()));
     ESP_ERROR_CHECK(panel175_init(power175_bus()));
     esp_log_level_set("*",ESP_LOG_INFO);
@@ -740,6 +1397,7 @@ void app_main(void) {
     esp_err_t read=nvs_get_u8(nv,"mic_off",&muted);
     manual_mute=muted!=0 || (read!=ESP_OK && read!=ESP_ERR_NVS_NOT_FOUND);
     prefs=prefs175_load(nv);
+    init_os();
     lift175_enable(prefs.lift);
     audio175_set_volume(prefs.volume);
     ESP_ERROR_CHECK(panel175_brightness(prefs.brightness));
@@ -771,6 +1429,6 @@ void app_main(void) {
     owner=xTaskGetCurrentTaskHandle();
     views=xQueueCreate(1,sizeof(view_t));
     ESP_ERROR_CHECK(views?ESP_OK:ESP_ERR_NO_MEM);
-    ESP_ERROR_CHECK(xTaskCreatePinnedToCore(animate,"pelusa",6144,NULL,3,NULL,1)==pdPASS?ESP_OK:ESP_ERR_NO_MEM);
+    ESP_ERROR_CHECK(xTaskCreatePinnedToCore(animate,"pelusa",10240,NULL,3,NULL,1)==pdPASS?ESP_OK:ESP_ERR_NO_MEM);
     run(usb_present(),mode);
 }

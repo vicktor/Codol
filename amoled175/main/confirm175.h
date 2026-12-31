@@ -1,7 +1,7 @@
 #pragma once
 #include "buttons175.h"
 
-enum confirm175 { CONFIRM_NONE, CONFIRM_ERASE, DEMO_EMAIL, DEMO_MEETING };
+enum confirm175 { CONFIRM_NONE, CONFIRM_ERASE, DEMO_EMAIL, DEMO_MEETING, CONFIRM_OPTIONS, CONFIRM_NETWORK, CONFIRM_ACCESS, CONFIRM_PANEL, CONFIRM_LEARN, CONFIRM_DAY };
 enum decision175 { WAIT175, ACCEPT175, CANCEL175 };
 typedef struct { enum confirm175 what; uint32_t since; bool armed; } confirmation175_t;
 

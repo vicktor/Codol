@@ -2,6 +2,18 @@
 #include "voice.h"
 #include <string.h>
 
+/* Only the main task owns this state. No NVS writes or background timer. */
+static char context_id[33];
+static bool goodbye;
+static uint32_t first_ms;
+static int http_status;
+static const char *phase="IDLE";
+void voice_forget(void) { memset(context_id,0,sizeof context_id); goodbye=false; }
+bool voice_goodbye(void) { return goodbye; }
+uint32_t voice_latency_ms(void) { return first_ms; }
+int voice_http_status(void) { return http_status; }
+const char *voice_phase(void) { return phase; }
+
 enum pelusa_gesture voice_gesture_parse(const char *header) {
     static const struct { const char *code; enum pelusa_gesture gesture; } allowed[]={
         {"hug",PELUSA_ABRAZO}, {"celebrate",PELUSA_FELICITAR},
@@ -56,6 +68,8 @@ bool voice_day_parse(const char *s,voice_day_t *day) {
 #include "esp_crt_bundle.h"
 #include "esp_event.h"
 #include "esp_http_client.h"
+#include "esp_random.h"
+#include "esp_timer.h"
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
 #include "esp_wifi.h"
@@ -93,15 +107,26 @@ static esp_err_t init_network(void) {
     return ESP_OK;
 }
 typedef struct {
-    bool pcm, day_seen, gesture_seen;
+    bool pcm, text, day_seen, gesture_seen, goodbye, end_seen, v2, version_seen, type_seen;
     voice_day_t day;
     enum pelusa_gesture gesture;
 } voice_headers_t;
 static esp_err_t http_event(esp_http_client_event_t *e) {
     if(e->event_id!=HTTP_EVENT_ON_HEADER || !e->header_key) return ESP_OK;
     voice_headers_t *h=e->user_data;
-    if(!strcasecmp(e->header_key,"Content-Type"))
-        h->pcm=e->header_value && !strcasecmp(e->header_value,"application/octet-stream");
+    if(!strcasecmp(e->header_key,"Content-Type")) {
+        h->pcm=!h->type_seen && e->header_value && !strcasecmp(e->header_value,"application/octet-stream");
+        h->text=!h->type_seen && e->header_value && !strcasecmp(e->header_value,"text/plain; charset=us-ascii");
+        h->type_seen=true;
+    }
+    if(!strcasecmp(e->header_key,"X-Codol-OS")) {
+        h->v2=!h->version_seen && e->header_value && !strcmp(e->header_value,"2");
+        h->version_seen=true;
+    }
+    if(!strcasecmp(e->header_key,"X-Codol-End")) {
+        h->goodbye=!h->end_seen && e->header_value && !strcmp(e->header_value,"1");
+        h->end_seen=true;
+    }
     if(!strcasecmp(e->header_key,"X-Codol-Day")) {
         voice_day_parse(h->day_seen?NULL:e->header_value,&h->day);
         h->day_seen=true;
@@ -112,94 +137,223 @@ static esp_err_t http_event(esp_http_client_event_t *e) {
     }
     return ESP_OK;
 }
-static esp_err_t post_audio(const char *url,const int16_t *in,size_t samples,int16_t *out,
-                            size_t *max,voice_day_t *day,enum pelusa_gesture *gesture) {
+enum route { TURN, DIGEST, DICTATE };
+static bool cancelled(const voice_options_t *opt) {
+    if(!opt || !opt->cancel || !opt->cancel()) return false;
+    phase="CANCEL";
+    return true;
+}
+static bool options_valid(const voice_options_t *opt) {
+    return opt && opt->provider<=2 && opt->style<=3 && opt->personal<=3 &&
+           opt->voice<=(opt->provider==1?10:opt->provider==2?30:0);
+}
+static bool set_v2(esp_http_client_handle_t c,enum route route,const voice_options_t *opt) {
+    char settings[20];
+    snprintf(settings,sizeof settings,"%u,%u,%u,%u",(unsigned)opt->provider,(unsigned)opt->voice,
+             (unsigned)opt->style,route==DICTATE?0u:(unsigned)opt->personal);
+    if(esp_http_client_set_header(c,"X-Codol-OS","2")!=ESP_OK ||
+       esp_http_client_set_header(c,"X-Codol-Options",settings)!=ESP_OK) return false;
+    if(route!=TURN || !opt->followup || opt->personal) return true;
+    if(!context_id[0]) {
+        /* Generate a new handle only while Wi-Fi is active. Never disclose
+         * a MAC address or a user's name in the protocol. */
+        static const char digits[]="0123456789abcdef";
+        uint8_t bytes[16];
+        esp_fill_random(bytes,sizeof bytes);
+        for(unsigned i=0;i<sizeof bytes;i++) {
+            context_id[i*2]=digits[bytes[i]>>4];
+            context_id[i*2+1]=digits[bytes[i]&15];
+        }
+    }
+    return esp_http_client_set_header(c,"X-Codol-Context",context_id)==ESP_OK;
+}
+static esp_err_t post_audio(const char *url,enum route route,const int16_t *in,size_t samples,
+                            void *out,size_t *max,voice_day_t *day,enum pelusa_gesture *gesture,
+                            const voice_options_t *opt,int64_t started) {
+    bool streaming=route==TURN && opt && opt->play;
     voice_headers_t headers={.gesture=PELUSA_GESTURES,.gesture_seen=gesture==NULL};
     esp_http_client_config_t cfg={.event_handler=http_event,.user_data=&headers,
-        .url=url,.method=HTTP_METHOD_POST,.timeout_ms=30000,
+        .url=url,.method=HTTP_METHOD_POST,.timeout_ms=opt?8000:30000,
         .crt_bundle_attach=esp_crt_bundle_attach,.disable_auto_redirect=true
     };
+    phase="HTTPS";
     esp_http_client_handle_t c=esp_http_client_init(&cfg);
     if(!c) return ESP_ERR_NO_MEM;
     esp_err_t err=ESP_FAIL;
     if(esp_http_client_set_header(c,"Authorization",VOICE_AUTH)!=ESP_OK ||
-       esp_http_client_set_header(c,"Content-Type","application/octet-stream")!=ESP_OK ||
+       esp_http_client_set_header(c,"Content-Type",opt?"application/vnd.codol.pcm-v2":"application/octet-stream")!=ESP_OK ||
+       (opt && !set_v2(c,route,opt)) ||
        (!samples && esp_http_client_set_header(c,"Content-Length","0")!=ESP_OK) ||
        esp_http_client_open(c,(int)samples*2)!=ESP_OK) goto done;
     for(size_t offset=0;offset<samples*2;) {
-        int n=esp_http_client_write(c,((const char *)in)+offset,(int)(samples*2-offset));
+        if(cancelled(opt)) { err=ESP_ERR_INVALID_STATE; goto done; }
+        size_t left=samples*2-offset;
+        int n=esp_http_client_write(c,((const char *)in)+offset,(int)(left>4096?4096:left));
         if(n<=0) goto done;
         offset+=n;
     }
-    int64_t len=esp_http_client_fetch_headers(c);
+    phase="RELAY";
+    /* Do not repeat a POST on timeout. Read the same response in bounded
+     * intervals so the owner can cancel during the provider wait. */
+    if(opt && esp_http_client_set_timeout_ms(c,500)!=ESP_OK) goto done;
+    int64_t deadline=esp_timer_get_time()+30000000LL;
+    int64_t len;
+    do {
+        if(cancelled(opt)) { err=ESP_ERR_INVALID_STATE; goto done; }
+        len=esp_http_client_fetch_headers(c);
+    } while(opt && len==-ESP_ERR_HTTP_EAGAIN && esp_timer_get_time()<deadline);
     if(len<0) {
         if(len==-ESP_ERR_HTTP_EAGAIN) err=ESP_ERR_TIMEOUT;
         goto done;
     }
-    switch(esp_http_client_get_status_code(c)) {
+    http_status=esp_http_client_get_status_code(c);
+    switch(http_status) {
         case 200: break;
         case 401: err=ESP_ERR_INVALID_STATE; goto done;
-        case 403: case 404: err=ESP_ERR_NOT_SUPPORTED; goto done;
+        case 403: case 404: case 415: err=ESP_ERR_NOT_SUPPORTED; goto done;
         case 408: case 504: err=ESP_ERR_TIMEOUT; goto done;
         default: goto done;
     }
-    if(!len || len%2 || len>640000 || len>(int64_t)*max*2) goto done;
-    if(!headers.pcm) goto done;
-    for(int got=0;got<len;) {
-        int n=esp_http_client_read(c,(char *)out+got,(int)len-got);
-        if(n==-ESP_ERR_HTTP_EAGAIN) { err=ESP_ERR_TIMEOUT; goto done; }
-        if(n<=0) goto done;
-        got+=n;
+    if(!len || (opt && !headers.v2)) goto done;
+    if(route==DICTATE) {
+        if(!headers.text || len>VOICE_DICTATION_BYTES || len>=(int64_t)*max) goto done;
+    } else if(!headers.pcm || len%2 || len>640000 || (size_t)len/2>*max) goto done;
+    int64_t read_by=esp_timer_get_time()+30000000LL;
+    int got=0;
+    while(got<len) {
+        int base=got;
+        int limit=(len-got>6400)?got+6400:(int)len;
+        while(got<limit) {
+            if(cancelled(opt)) { err=ESP_ERR_INVALID_STATE; goto done; }
+            if(opt && esp_timer_get_time()>=read_by) { err=ESP_ERR_TIMEOUT; goto done; }
+            int n=esp_http_client_read(c,(char *)out+got,limit-got);
+            if(n==-ESP_ERR_HTTP_EAGAIN) {
+                if(opt) continue;
+                err=ESP_ERR_TIMEOUT;
+                goto done;
+            }
+            if(n<=0) goto done;
+            got+=n;
+        }
+        if(!base) first_ms=(uint32_t)((esp_timer_get_time()-started)/1000);
+        if(streaming) {
+            if(cancelled(opt)) { err=ESP_ERR_INVALID_STATE; goto done; }
+            phase="PLAY";
+            esp_err_t played=opt->play((const int16_t *)out+base/2,(size_t)(got-base)/2,!base,got==len);
+            if(played!=ESP_OK) { err=played; goto done; }
+        }
     }
-    *max=(size_t)len/2;
+    if(route==DICTATE) {
+        char *draft=out;
+        for(int i=0;i<len;i++) if(draft[i]<' ' || draft[i]>'~') goto done;
+        draft[len]='\0';
+    } else *max=(size_t)len/2;
     if(day && headers.day.valid) *day=headers.day;
     if(gesture) *gesture=headers.gesture;
+    if(route==TURN && opt) goodbye=headers.goodbye;
+    phase="DONE";
     err=ESP_OK;
 done:
     esp_http_client_close(c);
     esp_http_client_cleanup(c);
     return err;
 }
-static esp_err_t request(const char *url,const int16_t *in,size_t n,int16_t *out,
-                         size_t *max,voice_day_t *day,enum pelusa_gesture *gesture) {
-    if(!out||!max||!*max || strncmp(url,"https://",8) ||
+static esp_err_t request(enum route route,const int16_t *in,size_t n,void *out,
+                         size_t *max,voice_day_t *day,enum pelusa_gesture *gesture,
+                         const voice_options_t *opt) {
+    if(gesture) *gesture=PELUSA_GESTURES;
+    if(day) *day=(voice_day_t){.first="----"};
+    int64_t started=esp_timer_get_time();
+    first_ms=0;
+    http_status=0;
+    goodbye=false;
+    phase="IDLE";
+    if(route!=TURN || !opt || !opt->followup || opt->personal) voice_forget();
+    const char *base=CONFIG_CODOL_RELAY_URL;
+    const char *tail=strrchr(base,'/');
+    char url[256];
+    const char *path=route==DICTATE?"/dictate":"/summary";
+    if(!out||!max||!*max || strncmp(base,"https://",8) ||
+       (route!=DIGEST && (!in || n<4000 || n>128000)) ||
+       (opt && !options_valid(opt)) ||
        strlen(CONFIG_CODOL_RELAY_TOKEN)<32 || strpbrk(CONFIG_CODOL_RELAY_TOKEN,"\r\n"))
         return ESP_ERR_INVALID_ARG;
+    if(route!=TURN) {
+        if(!tail || (size_t)(tail-base)<=8 || strcmp(tail,"/voice") || strpbrk(base,"?#@\r\n") ||
+           (size_t)(tail-base)+strlen(path)>=sizeof url) return ESP_ERR_INVALID_ARG;
+        memcpy(url,base,(size_t)(tail-base));
+        strcpy(url+(tail-base),path);
+        base=url;
+    }
+    if(cancelled(opt)) return ESP_ERR_INVALID_STATE;
+    phase="WIFI";
     esp_err_t err=init_network();
     if(err!=ESP_OK) return err;
     xEventGroupClearBits(network,1);
     if((err=esp_wifi_start())!=ESP_OK) return err;
     err=esp_wifi_connect();
-    if(err==ESP_OK && !(xEventGroupWaitBits(network,1,pdTRUE,pdFALSE,pdMS_TO_TICKS(12000))&1))
-        err=ESP_ERR_TIMEOUT;
     if(err==ESP_OK) {
+        err=ESP_ERR_TIMEOUT;
+        for(int i=0;i<120;i++) {
+            if(cancelled(opt)) { err=ESP_ERR_INVALID_STATE; break; }
+            if(xEventGroupWaitBits(network,1,pdTRUE,pdFALSE,pdMS_TO_TICKS(100))&1) {
+                err=ESP_OK;
+                break;
+            }
+        }
+    }
+    /* A short USB conversation reuses a recent successful SNTP sync,
+     * never an untrusted or unset clock carried over from power-on. */
+    static int64_t synced_at;
+    if(err==ESP_OK && (!opt || !synced_at || started-synced_at>=1800000000LL)) {
+        phase="CLOCK";
         esp_sntp_config_t cfg=ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
         err=esp_netif_sntp_init(&cfg);
         if(err==ESP_OK) {
-            err=esp_netif_sntp_sync_wait(pdMS_TO_TICKS(9000));
+            for(int i=0;i<45;i++) {
+                if(cancelled(opt)) { err=ESP_ERR_INVALID_STATE; break; }
+                err=esp_netif_sntp_sync_wait(pdMS_TO_TICKS(200));
+                if(err!=ESP_ERR_TIMEOUT) break;
+            }
+            if(err==ESP_OK) synced_at=esp_timer_get_time();
             esp_netif_sntp_deinit();
         }
     }
-    if(err==ESP_OK) err=post_audio(url,in,n,out,max,day,gesture);
+    if(err==ESP_OK && cancelled(opt)) err=ESP_ERR_INVALID_STATE;
+    if(err==ESP_OK) err=post_audio(base,route,in,n,out,max,day,gesture,opt,started);
     esp_wifi_stop();
     return err;
 }
 esp_err_t voice_query_gesture(const int16_t *in,size_t n,int16_t *out,size_t *max,enum pelusa_gesture *gesture) {
-    if(gesture) *gesture=PELUSA_GESTURES;
-    if(!in || n<4000 || n>128000) return ESP_ERR_INVALID_ARG;
-    return request(CONFIG_CODOL_RELAY_URL,in,n,out,max,NULL,gesture);
+    return request(TURN,in,n,out,max,NULL,gesture,NULL);
 }
 esp_err_t voice_summary(int16_t *out,size_t *max,voice_day_t *day) {
-    if(day) *day=(voice_day_t){.first="----"};
-    /* Preserve any reverse-proxy prefix and use exactly the same origin. */
-    const char *base=CONFIG_CODOL_RELAY_URL;
-    const char *tail=strrchr(base,'/');
-    char url[256];
-    if(!tail || (size_t)(tail-base)<=8 || strcmp(tail,"/voice") || strpbrk(base,"?#@\r\n") ||
-       (size_t)(tail-base)>sizeof url-sizeof "/summary") return ESP_ERR_INVALID_ARG;
-    memcpy(url,base,(size_t)(tail-base));
-    memcpy(url+(tail-base),"/summary",sizeof "/summary");
-    return request(url,NULL,0,out,max,day,NULL);
+    return request(DIGEST,NULL,0,out,max,day,NULL,NULL);
+}
+esp_err_t voice_turn(const int16_t *in,size_t n,int16_t *out,size_t *max,
+                     enum pelusa_gesture *hint,const voice_options_t *opt) {
+    if(!opt) return ESP_ERR_INVALID_ARG;
+    esp_err_t err=request(TURN,in,n,out,max,NULL,hint,opt);
+    /* A near-end interruption during USB playback may start a fresh turn
+     * in this same conversation. Explicit cancellation still calls voice_forget. */
+    bool cut=opt->followup && err==ESP_ERR_INVALID_STATE && !strcmp(phase,"PLAY");
+    if((err!=ESP_OK && !cut) || goodbye) memset(context_id,0,sizeof context_id);
+    return err;
+}
+esp_err_t voice_digest(int16_t *out,size_t *max,voice_day_t *day,const voice_options_t *opt) {
+    if(!opt || !opt->personal) {
+        voice_forget();
+        if(day) *day=(voice_day_t){.first="----"};
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    return request(DIGEST,NULL,0,out,max,day,NULL,opt);
+}
+esp_err_t voice_dictate(const int16_t *in,size_t n,char *out,size_t cap,const voice_options_t *opt) {
+    if(!out || !cap || !opt) return ESP_ERR_INVALID_ARG;
+    memset(out,0,cap);
+    esp_err_t err=request(DICTATE,in,n,out,&cap,NULL,NULL,opt);
+    if(err!=ESP_OK) memset(out,0,cap);
+    return err;
 }
 #else
 esp_err_t voice_query_gesture(const int16_t *in,size_t n,int16_t *out,size_t *max,enum pelusa_gesture *gesture) {
@@ -210,6 +364,20 @@ esp_err_t voice_query_gesture(const int16_t *in,size_t n,int16_t *out,size_t *ma
 esp_err_t voice_summary(int16_t *out,size_t *max,voice_day_t *day) {
     if(day) *day=(voice_day_t){.first="----"};
     (void)out;(void)max;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+esp_err_t voice_turn(const int16_t *in,size_t n,int16_t *out,size_t *max,
+                     enum pelusa_gesture *hint,const voice_options_t *opt) {
+    (void)opt;
+    return voice_query_gesture(in,n,out,max,hint);
+}
+esp_err_t voice_digest(int16_t *out,size_t *max,voice_day_t *day,const voice_options_t *opt) {
+    (void)opt;
+    return voice_summary(out,max,day);
+}
+esp_err_t voice_dictate(const int16_t *in,size_t n,char *out,size_t cap,const voice_options_t *opt) {
+    (void)in;(void)n;(void)opt;
+    if(out && cap) *out=0;
     return ESP_ERR_NOT_SUPPORTED;
 }
 #endif

@@ -6,6 +6,8 @@
  */
 #include "audio175.h"
 #include "output_meter.h"
+#include "echo02.h"
+#include "esp_heap_caps.h"
 #include "power175.h"
 #include <stdbool.h>
 #include <stdatomic.h>
@@ -29,6 +31,21 @@ static int16_t block[FRAMES * 2];
 static atomic_uint overruns;
 static uint32_t seen_overruns;
 static bool ready;
+static unsigned mic_a,mic_b;
+static echo02_t *echo;
+static bool voice_break,stream_open;
+static int16_t ref[FRAMES*2];
+void audio175_levels(unsigned *a,unsigned *b) { *a=mic_a; *b=mic_b; }
+void audio175_echo(unsigned noise,bool enable) {
+    if(enable && !echo) echo=heap_caps_calloc(1,sizeof *echo,MALLOC_CAP_8BIT|MALLOC_CAP_SPIRAM);
+    if(echo) {
+        memset(echo,0,sizeof *echo);
+        if(enable) echo->noise=noise;
+        else { heap_caps_free(echo); echo=NULL; }
+    }
+    voice_break=false;
+}
+bool audio175_interrupted(void) { return voice_break; }
 static bool clear_tx, clear_rx;
 static bool (*interrupt_requested)(void);
 void audio175_interrupt_when(bool (*fn)(void)) { interrupt_requested=fn; }
@@ -204,6 +221,9 @@ static esp_err_t release_channel(i2s_chan_handle_t ch)
 esp_err_t audio175_sleep(void)
 {
     ready = false;
+    stream_open=false;
+    memset(ref,0,sizeof ref);
+    audio175_echo(0,false);
     clear_rx = clear_tx = false;
     esp_err_t off = gpio_set_level(PA_CTRL, 0);
     if (codecs.mic) esp_codec_dev_delete(codecs.mic);
@@ -292,7 +312,12 @@ esp_err_t codol_audio_read(int16_t *pcm, size_t frames)
             return drain == ESP_OK ? ESP_ERR_INVALID_RESPONSE : drain;
         }
         /* Primera ranura de MIC1/MIC2. No sumar canales ni la referencia de eco. */
-        for (size_t i = 0; i < n; ++i) pcm[i] = block[2 * i];
+        unsigned a=0,b=0;
+        for (size_t i=0;i<n;++i) {
+            pcm[i]=block[2*i];
+            a+=echo02_abs(block[2*i]); b+=echo02_abs(block[2*i+1]);
+        }
+        mic_a=a/n; mic_b=b/n;
         pcm += n;
         frames -= n;
     }
@@ -362,4 +387,62 @@ esp_err_t codol_audio_play(const int16_t *pcm, size_t frames)
 esp_err_t codol_audio_beep(void)
 {
     return play(NULL, TONE_FRAMES);
+}
+
+/* USB stream owns PA continuously through the response. The network side
+ * supplies multiples of 160 except for the final fragment. Drain on exit. */
+esp_err_t audio175_chunk(const int16_t *pcm,size_t n,bool first,bool last) {
+    if(!ready || !pcm || !n || (!last && n%FRAMES) || first==stream_open)
+        return ESP_ERR_INVALID_STATE;
+    esp_err_t err=ESP_OK;
+    if(first) {
+        stream_open=true;
+        memset(block,0,sizeof block);
+        for(unsigned i=0;i<(clear_tx?DESCRIPTORS+1u:1u) && err==ESP_OK;i++) err=send_block();
+        if(err==ESP_OK) err=gpio_set_level(PA_CTRL,volume!=0);
+        if(err==ESP_OK) output_meter_start(&meter);
+    }
+    for(size_t p=0;p<n && err==ESP_OK;p+=FRAMES) {
+        memset(block,0,sizeof block);
+        for(unsigned i=0;i<FRAMES && p+i<n;i++) {
+            size_t k=p+i;
+            int gain=first && k<FADE?(int)k:FADE;
+            if(last && n-1-k<(size_t)gain) gain=(int)(n-1-k);
+            block[2*i]=block[2*i+1]=(int16_t)(pcm[k]*gain/(4*FADE));
+        }
+        if(echo) memcpy(ref,block,sizeof ref);
+        err=send_block();
+        if(err==ESP_OK && rx) {
+            err=receive(FRAMES);
+            if(err==ESP_OK && echo && echo02_frame(echo,ref,block)) {
+                voice_break=true;
+                err=ESP_ERR_INVALID_STATE;
+            }
+        }
+    }
+    if(!last && err==ESP_OK) return ESP_OK;
+    memset(block,0,sizeof block);
+    for(unsigned i=0;i<DESCRIPTORS+1 && err==ESP_OK;i++) err=send_block();
+    esp_err_t off=gpio_set_level(PA_CTRL,0);
+    output_meter_stop(&meter);
+    stream_open=false;
+    clear_tx=err!=ESP_OK;
+    clear_rx=rx!=NULL;
+    return off==ESP_OK?err:off;
+}
+esp_err_t audio175_test_tones(void) {
+    /* Triangle waves at 250, 500, 1000 and 2000 Hz, with PA ramp. */
+    int16_t wave[FRAMES];
+    for(int k=0;k<4;k++) {
+        int period=64>>k;
+        for(int b=0;b<22;b++) {
+            for(int i=0;i<FRAMES;i++) {
+                int t=(b*FRAMES+i)%period;
+                wave[i]=b>=18?0:(int16_t)((t<period/2?t:period-t)*16384/period-4096);
+            }
+            esp_err_t e=audio175_chunk(wave,FRAMES,k==0 && !b,k==3 && b==21);
+            if(e!=ESP_OK) return e;
+        }
+    }
+    return ESP_OK;
 }

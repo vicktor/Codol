@@ -20,8 +20,8 @@ typedef struct {
     weather175_t sky;
     char notice[NOTICE175_LEN+1];
 } phone175_t;
-typedef struct { uint8_t part; uint32_t start; char text[NOTICE175_LEN+1]; } fragments175_t;
-typedef struct { char type; weather175_t sky; char text[NOTICE175_LEN+1]; } delivery175_t;
+typedef struct { uint8_t part,kind; uint32_t start; char text[NOTICE175_LEN+1]; } fragments175_t;
+typedef struct { char type; uint32_t received; weather175_t sky; char text[NOTICE175_LEN+1]; } delivery175_t;
 
 /* A delivery is published only on the last fragment. Zero means incomplete,
  * negative means invalid. The whole protocol fits the minimum ATT MTU. */

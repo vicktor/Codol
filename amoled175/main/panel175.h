@@ -12,6 +12,7 @@
  * One owner per device. The I2C bus belongs to the power layer. */
 esp_err_t panel175_touch_init(i2c_master_bus_handle_t bus);
 esp_err_t panel175_touch(bool *active);
+esp_err_t panel175_point(bool *active,int *x,int *y);
 esp_err_t panel175_init(i2c_master_bus_handle_t bus);
 void panel175_refresh_init(void);
 bool panel175_wait_voice(bool active,uint32_t work_us);

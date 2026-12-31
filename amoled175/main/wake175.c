@@ -4,7 +4,7 @@
 #include "model175.inc"
 
 /* Keep the uncalibrated classifier score separate from the template score. */
-int wake175_predict(const int16_t *pcm, size_t count, float *confidence) {
+int wake175_detect(const int16_t *pcm, size_t count, float *confidence,float cutoff) {
     int8_t data[256];
     if (confidence) *confidence=0;
     if (!codol_kws_features(pcm,count,data)) return WAKE_OTHER;
@@ -20,5 +20,8 @@ int wake175_predict(const int16_t *pcm, size_t count, float *confidence) {
     if (logit[winner]<=logit[2]) return WAKE_OTHER;
     float score=1.0f/(1+expf(logit[2]-logit[winner])+expf(logit[1-winner]-logit[winner]));
     if (confidence) *confidence=score;
-    return score>=0.95f ? winner : WAKE_OTHER;
+    return score>=cutoff ? winner : WAKE_OTHER;
+}
+int wake175_predict(const int16_t *pcm,size_t n,float *score) {
+    return wake175_detect(pcm,n,score,0.95f);
 }

@@ -51,8 +51,12 @@ esp_err_t panel175_touch_init(i2c_master_bus_handle_t bus)
     return i2c_master_bus_add_device(bus,&cfg,&touch);
 }
 
-esp_err_t panel175_touch(bool *active)
+esp_err_t panel175_touch(bool *active) {
+    return panel175_point(active,NULL,NULL);
+}
+esp_err_t panel175_point(bool *active,int *x,int *y)
 {
+    static int last_x,last_y;
     if (!active) return ESP_ERR_INVALID_ARG;
     *active=false;
     if (!touch) return ESP_ERR_INVALID_STATE;
@@ -64,8 +68,16 @@ esp_err_t panel175_touch(bool *active)
     CHECK175(i2c_master_transmit(touch,ack,sizeof ack,60));
     int64_t now=esp_timer_get_time();
     unsigned n=data[5]&0x7f;
-    if (data[6]==0xab && n>=1 && n<=2 && (data[0]>>4)<2 && (data[0]&15)==6)
-        pressed_until=now+60000; /* bridge short gaps, one rising edge per tap */
+    if (data[6]==0xab && n>=1 && n<=2 && (data[0]>>4)<2 && (data[0]&15)==6) {
+        unsigned px=(data[1]<<4)|(data[3]>>4),py=(data[2]<<4)|(data[3]&15);
+        if(px<466 && py<466) {
+            last_x=(int)((2*px+1)*240/466);
+            last_y=(int)((2*py+1)*240/466);
+            pressed_until=now+60000;
+        }
+    }
+    if(x) *x=last_x;
+    if(y) *y=last_y;
     *active=now<pressed_until;
     return ESP_OK;
 }

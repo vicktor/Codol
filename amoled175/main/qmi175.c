@@ -162,3 +162,34 @@ esp_err_t qmi175_off(void) {
     /* Low-power standby (CTRL7=0, CTRL2.aODR=11xx). */
     return write_reg(CTRL2,RANGE_8G|0x0f);
 }
+
+#ifndef QMI175_HOST_TEST
+/* Only requested in the USB diagnostics. Restore the normal accelerometer
+ * setup on every exit. QMI8658C CTRL3 ±512 dps, 125 Hz, 64 LSB/dps. */
+esp_err_t qmi175_gyro_test(int16_t *x,int16_t *y,int16_t *z) {
+    if(!imu || !streaming) return ESP_ERR_INVALID_STATE;
+    uint8_t cmd=0x3b, buf[6],old=0;
+    CHECK(read_reg(4,&old));
+    CHECK(write_reg(CTRL7,0));
+    esp_err_t e=write_reg(CTRL2,RANGE_8G|6);
+    if(e==ESP_OK) e=write_reg(4,0x56);
+    if(e==ESP_OK) e=write_reg(CTRL7,3);
+    if(e==ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(160));
+        e=i2c_master_transmit_receive(imu,&cmd,1,buf,6,TIMEOUT_MS);
+    }
+    esp_err_t restore=write_reg(CTRL7,0);
+    if(write_reg(4,old)!=ESP_OK || write_reg(CTRL2,ACTIVE_ODR)!=ESP_OK) restore=ESP_FAIL;
+    if(write_reg(CTRL7,ACCEL_ONLY)!=ESP_OK || restore!=ESP_OK) {
+        (void)qmi175_off();
+        return ESP_FAIL;
+    }
+    vTaskDelay(pdMS_TO_TICKS(30));
+    if(e==ESP_OK) {
+        *x=(int16_t)(buf[0]+256*buf[1])/64;
+        *y=(int16_t)(buf[2]+256*buf[3])/64;
+        *z=(int16_t)(buf[4]+256*buf[5])/64;
+    }
+    return e;
+}
+#endif

@@ -8,6 +8,7 @@
 #include "power175.h"
 #include "confirm175.h"
 #include "panel175.h"
+#include "report02.h"
 #include <stdatomic.h>
 #include "cJSON.h"
 #include "esp_attr.h"
@@ -57,6 +58,7 @@ void portal175_request(void) {
 bool portal175_requested(void) {
     bool wanted=esp_reset_reason()==ESP_RST_SW && request==REQUEST_MAGIC;
     request=0;
+    report02_load(wanted);
     return wanted;
 }
 static bool powered(void) {
@@ -251,6 +253,12 @@ static esp_err_t handler(httpd_req_t *req) {
     if(!image && !config && req->content_len) return reject(req,"400 Bad Request","Solicitud incorrecta.");
     if(!strcmp(req->uri,"/api/pair")) return pair(req,key);
     if(!gate175_authorized(&auth,key)) return reject(req,"401 Unauthorized","Vuelve a enlazar el panel.");
+    if(!strcmp(req->uri,"/api/report")) {
+        char body[1536];
+        if(!report02_json(body,sizeof body))
+            return reject(req,"500 Internal Server Error","No se pudo preparar el diagnóstico.");
+        return respond(req,body);
+    }
     if(image || config) {
         if(snapshot().stage==WEB_PENDING) return reject(req,"409 Conflict","Ya hay una versión pendiente.");
         return image?upload(req):save(req);
@@ -307,7 +315,7 @@ static esp_err_t start_server(void) {
     renew();
     TRY(httpd_start(&http,&config));
     static const char *paths[]={"/","/pelusa.png","/api/status","/api/pair",
-        "/api/settings","/api/update","/api/cancel","/api/logout"};
+        "/api/settings","/api/update","/api/cancel","/api/logout","/api/report"};
     for(unsigned i=0;i<sizeof paths/sizeof paths[0];i++) {
         httpd_uri_t route={.uri=paths[i],.method=i<3?HTTP_GET:HTTP_POST,.handler=handler};
         TRY(httpd_register_uri_handler(http,&route));

@@ -1,5 +1,6 @@
 #include "companion175.h"
 #include "sky175.h"
+#include "wire02.h"
 #include "letters.h"
 #include <stdio.h>
 #include <string.h>
@@ -18,7 +19,7 @@ static bool printable(const uint8_t *b,size_t n) {
     return true;
 }
 int companion175_receive(fragments175_t *f,delivery175_t *out,const uint8_t *b,size_t n,uint32_t now) {
-    *out=(delivery175_t){0};
+    *out=(delivery175_t){.received=now};
     if(n==1 && b[0]=='X') {
         *f=(fragments175_t){0};
         out->type='X';
@@ -36,12 +37,21 @@ int companion175_receive(fragments175_t *f,delivery175_t *out,const uint8_t *b,s
         out->type=b[0];
         return 1;
     }
-    if(b[0]!='N' || !printable(b+2,18)) goto reject;
-    if(!b[1]) *f=(fragments175_t){.start=now};
+    if(b[0]!='N' && b[0]!='F') {
+        if(b[0]=='L' ? (!b[1] || b[1]>12 || !printable(b+2,18)) : !wire02_command(b)) goto reject;
+        *f=(fragments175_t){0};
+        out->type=b[0];
+        memcpy(out->text,b,n);
+        return 1;
+    }
+    if(b[0]=='N' && !printable(b+2,18)) goto reject;
+    if(!b[1]) *f=(fragments175_t){.start=now,.kind=b[0]};
+    if(f->kind!=b[0]) goto reject;
     if(b[1]!=f->part || f->part>=6 || now-f->start>=5000) goto reject;
     memcpy(f->text+18*f->part,b+2,18);
     if(++f->part<6) return 0;
-    out->type='N';
+    if(b[0]=='F' && !wire02_wifi((const uint8_t *)f->text)) goto reject;
+    out->type=b[0];
     memcpy(out->text,f->text,sizeof out->text);
     *f=(fragments175_t){0};
     return 1;

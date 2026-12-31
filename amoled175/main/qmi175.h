@@ -1,5 +1,6 @@
 #pragma once
 #include <stdbool.h>
+#include <stdint.h>
 #ifndef QMI175_HOST_TEST
 #include "driver/i2c_master.h"
 #include "esp_err.h"
@@ -25,3 +26,4 @@ esp_err_t qmi175_pending(bool *moved);
 
 /* Disable all sampling and WoM, keeping the shared I2C bus usable. */
 esp_err_t qmi175_off(void);
+esp_err_t qmi175_gyro_test(int16_t *x,int16_t *y,int16_t *z);

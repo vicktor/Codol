@@ -27,6 +27,28 @@ static uint32_t pin,check;
 static QueueHandle_t inbox;
 static fragments175_t fragments;
 static bool started;
+static feedback02_t feedback;
+static options02_t current;
+static bool query;
+static portMUX_TYPE guard=portMUX_INITIALIZER_UNLOCKED;
+static uint32_t clock02(void) { return (uint32_t)(esp_timer_get_time()/1000); }
+void link175_publish(const uint8_t metrics[20],options02_t active) {
+    portENTER_CRITICAL(&guard);
+    memcpy(feedback.metrics,metrics,20); current=active;
+    portEXIT_CRITICAL(&guard);
+}
+void link175_event(uint8_t event) {
+    uint32_t t=clock02();
+    portENTER_CRITICAL(&guard);
+    feedback.event=event; feedback.event_at=t;
+    portEXIT_CRITICAL(&guard);
+}
+void link175_reply(uint32_t id,const char *text) {
+    uint32_t t=clock02();
+    portENTER_CRITICAL(&guard);
+    wire02_draft(&feedback,id,text,t);
+    portEXIT_CRITICAL(&guard);
+}
 static atomic_bool stopped;
 
 enum link175 link175_state(void) { return atomic_load(&state); }
@@ -40,9 +62,18 @@ static int transfer(uint16_t conn,uint16_t attr,struct ble_gatt_access_ctxt *ctx
        peer.sec_state.key_size!=16) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
     int mode=atomic_load(&state);
     if(ctx->op==BLE_GATT_ACCESS_OP_READ_CHR) {
+        if(mode==LINK_READY) {
+            uint8_t data[20];
+            uint32_t t=clock02();
+            portENTER_CRITICAL(&guard);
+            if(query) { memcpy(data,&current,20); query=false; }
+            else wire02_out(&feedback,data,t);
+            portEXIT_CRITICAL(&guard);
+            return os_mbuf_append(ctx->om,data,20)?BLE_ATT_ERR_INSUFFICIENT_RES:0;
+        }
         if(mode!=LINK_PAIR && mode!=LINK_CHECK) return BLE_ATT_ERR_READ_NOT_PERMITTED;
         char hello[9];
-        snprintf(hello,sizeof hello,"C\001%06u",(unsigned)check);
+        snprintf(hello,sizeof hello,"C\002%06u",(unsigned)check);
         if(os_mbuf_append(ctx->om,hello,8)) return BLE_ATT_ERR_INSUFFICIENT_RES;
         atomic_compare_exchange_strong(&state,&mode,LINK_CHECK);
         return 0;
@@ -58,6 +89,12 @@ static int transfer(uint16_t conn,uint16_t attr,struct ble_gatt_access_ctxt *ctx
     delivery175_t result;
     int rc=companion175_receive(&fragments,&result,bytes,n,(uint32_t)(esp_timer_get_time()/1000));
     if(rc<0) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    if(rc && result.type=='P') {
+        portENTER_CRITICAL(&guard);
+        query=true;
+        portEXIT_CRITICAL(&guard);
+        return 0;
+    }
     if(rc && xQueueSend(inbox,&result,0)!=pdTRUE) return BLE_ATT_ERR_INSUFFICIENT_RES;
     return 0;
 }
@@ -121,7 +158,7 @@ static void host(void *arg) {
     vTaskDelete(NULL);
 }
 bool link175_open(void) {
-    if(started || !((inbox=xQueueCreate(4,sizeof(delivery175_t))))) return false;
+    if(started || !((inbox=xQueueCreate(16,sizeof(delivery175_t))))) return false;
     if(nimble_port_init()!=ESP_OK) goto no_host;
     ble_hs_cfg.sync_cb=synced;
     ble_hs_cfg.store_status_cb=ble_store_util_status_rr;
@@ -171,6 +208,8 @@ void link175_close(void) {
     inbox=NULL;
     started=false;
     fragments=(fragments175_t){0};
+    feedback=(feedback02_t){0};
+    current=(options02_t){0}; query=false;
     pin=check=0;
     atomic_store(&state,LINK_OFF);
 }

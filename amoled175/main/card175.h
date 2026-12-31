@@ -7,9 +7,9 @@
 enum card175 {
     CARD_NONE, CARD_LOADING, CARD_DAY, CARD_DISABLED, CARD_NETWORK,
     CARD_CONFIRM, CARD_DEMO_OK, CARD_CANCEL, CARD_ERASED, CARD_STORAGE,
-    CARD_MIC_ON, CARD_MIC_OFF, CARD_USB, CARD_AUTH
+    CARD_MIC_ON, CARD_MIC_OFF, CARD_USB, CARD_AUTH, CARD_DONE, CARD_DRAFT, CARD_LONG, CARD_PAIR_FIRST
 };
-typedef struct { enum card175 kind; enum confirm175 what; voice_day_t day; } card175_t;
+typedef struct { enum card175 kind; enum confirm175 what; voice_day_t day; uint8_t scope; } card175_t;
 
 static inline void digit175(uint16_t *p,int left,int y,unsigned d,int k,uint16_t color) {
     static const uint8_t glyphs[10][5]={
@@ -63,7 +63,7 @@ static inline void card175_draw(uint16_t *p,card175_t c,uint32_t elapsed) {
     case CARD_DAY:
         face_draw_gesture(p,PELUSA_CALENDARIO,elapsed);
         letters(p,c.day.partial?"RESUMEN PARCIAL":"HOY EN EMPREMTA",56,3,18,peach);
-        if(c.day.events) {
+        if((!c.scope || (c.scope&VOICE_CALENDAR)) && c.day.events) {
             unsigned h=(c.day.first[0]-'0')*10+c.day.first[1]-'0';
             unsigned m=(c.day.first[2]-'0')*10+c.day.first[3]-'0';
             number175(p,201,97,h,5,white);
@@ -71,8 +71,12 @@ static inline void card175_draw(uint16_t *p,card175_t c,uint32_t elapsed) {
             for(int j=0;j<5;j++) for(int i=0;i<5;i++)
                 p[(104+j)*480+238+i]=p[(119+j)*480+238+i]=mint;
         }
-        number175(p,164,345,c.day.events,4,mint);
-        number175(p,316,345,c.day.emails,4,mint);
+        if(!c.scope || (c.scope&VOICE_CALENDAR)) number175(p,164,345,c.day.events,4,mint);
+        if(!c.scope || (c.scope&VOICE_EMAIL)) number175(p,316,345,c.day.emails,4,mint);
+        if(c.scope==VOICE_CALENDAR || c.scope==VOICE_EMAIL) {
+            int x=c.scope==VOICE_CALENDAR?316:164;
+            for(int j=355;j<359;j++) for(int i=-18;i<18;i++) if(i< -3 || i>3) p[j*480+x+i]=white;
+        }
         /* The two counts refer to synchronized items, not unread messages. */
         letters(p,"CITAS       CORREOS",388,2,12,white);
         return;
@@ -83,11 +87,21 @@ static inline void card175_draw(uint16_t *p,card175_t c,uint32_t elapsed) {
     case CARD_CONFIRM:
         if(c.what==DEMO_EMAIL) { top="DEMO CORREO"; g=PELUSA_CORREO; }
         else if(c.what==DEMO_MEETING) { top="DEMO CITA"; g=PELUSA_CALENDARIO; }
+        else if(c.what==CONFIRM_OPTIONS) top="CAMBIAR AJUSTES";
+        else if(c.what==CONFIRM_NETWORK) top="CAMBIAR WIFI";
+        else if(c.what==CONFIRM_ACCESS) top="CONSULTA PERSONAL";
+        else if(c.what==CONFIRM_DAY) top="LEER MI RESUMEN";
+        else if(c.what==CONFIRM_PANEL) top="ABRIR PANEL";
+        else if(c.what==CONFIRM_LEARN) top="ENTRENAR VOZ";
         else top="BORRAR PERFIL";
         bottom="BOOT CONFIRMA"; hint="TOCA PARA CANCELAR"; break;
     case CARD_DEMO_OK: g=PELUSA_EXITO; top="DEMO CONFIRMADA"; bottom="SIN CAMBIOS"; break;
     case CARD_ERASED: g=PELUSA_EXITO; bottom="PERFIL BORRADO"; break;
     case CARD_CANCEL: g=PELUSA_RESPIRAR; bottom="CANCELADO"; break;
+    case CARD_DONE:g=PELUSA_EXITO; bottom="LISTO"; break;
+    case CARD_PAIR_FIRST:bottom="ENLAZA ANDROID"; hint="MANTEN PWR DOS SEG"; break;
+    case CARD_DRAFT:g=PELUSA_CORREO; bottom="BORRADOR"; hint="REVISA EN ANDROID"; break;
+    case CARD_LONG:bottom="TEXTO MUY LARGO"; hint="PRUEBA MAS CORTO"; break;
     case CARD_STORAGE: bottom="ERROR AL GUARDAR"; break;
     case CARD_MIC_ON: g=PELUSA_SALUDAR; bottom="MICRO ACTIVO"; break;
     case CARD_MIC_OFF: g=PELUSA_DORMIR; bottom="MICRO APAGADO"; hint="DOBLE PWR PARA ACTIVAR"; break;

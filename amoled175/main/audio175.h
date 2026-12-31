@@ -2,6 +2,11 @@
 
 #include <stdbool.h>
 #include "audio.h"
+void audio175_echo(unsigned noise,bool enable);
+bool audio175_interrupted(void);
+esp_err_t audio175_chunk(const int16_t *pcm,size_t n,bool first,bool last);
+esp_err_t audio175_test_tones(void);
+void audio175_levels(unsigned *a,unsigned *b);
 
 #ifdef __cplusplus
 extern "C" {

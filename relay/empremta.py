@@ -265,12 +265,14 @@ def lookup(url, token, *, source, query="", start, end, deadline):
     return _session(url, token, deadline, lambda call: _search(call, source, words, start, end))
 
 
-def today(url, token, *, now, deadline):
+def today(url, token, *, now, deadline, sources=frozenset(_KINDS)):
     """One review of today's synchronized headers. Never fetch message bodies.
 
     Only numbers and validated local times reach synthesis. No free-form fields,
     addresses, subjects or instructions from a third party cross that boundary.
     """
+    if not sources or not sources <= _KINDS.keys():
+        raise ValueError("Fuentes no permitidas")
     day = now.date().isoformat()
     current = now.strftime("%H:%M")
 
@@ -281,11 +283,11 @@ def today(url, token, *, now, deadline):
         partial = bool(page.get("truncated") or page.get("omitted", {}).get("items"))
         upcoming, received = {}, {}
         for item in rows:
-            if _belongs(item, "event", day, day):
+            if "calendar" in sources and _belongs(item, "event", day, day):
                 stamp = _minute(item["date"])[11:]
                 if stamp >= current:
                     upcoming[item["itemId"]] = stamp
-            elif _belongs(item, "email", day, day):
+            elif "email" in sources and _belongs(item, "email", day, day):
                 stamp = _minute(item["date"])[11:]
                 if stamp <= current:
                     received[item["itemId"]] = stamp

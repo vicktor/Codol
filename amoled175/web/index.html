@@ -117,6 +117,18 @@ progress{width:100%;height:10px;accent-color:var(--mint)}
 #stage{background:#0d1b2b;border-radius:18px;padding:16px}
 #stageTitle{color:var(--mint)}
 #stageTitle.failure{color:var(--danger)}
+#diagnostics{order:3;grid-column:1/-1;display:grid;gap:14px}
+#diagnostics .actions{flex-wrap:wrap}
+#reportGrid{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))}
+#reportGrid:empty,#reportError:empty{display:none}
+#reportGrid section{background:#0d1b2b;border-radius:20px;padding:18px;min-width:0}
+#reportGrid h3{margin:0 0 12px;color:var(--mint);font-size:17px}
+#reportGrid dl{margin:0;font-size:14px}
+#reportGrid dl div{display:flex;justify-content:space-between;gap:12px;padding:7px 0}
+#reportGrid dl div+div{border-top:1px solid var(--line)}
+#reportGrid dt{color:var(--soft)}
+#reportGrid dd{margin:0;font-variant-numeric:tabular-nums;text-align:right;overflow-wrap:anywhere}
+#reportGrid .missing{color:var(--soft);font-style:italic}
 details{font-size:14px;color:var(--soft)}
 summary{cursor:pointer;color:var(--ice);padding:10px 0;font-weight:550}
 code{font:500 13px ui-monospace,monospace;color:var(--ink)}
@@ -252,6 +264,19 @@ body:not(.paired) #left{justify-content:center}
     </div>
     <div id="saved" role="status" hidden></div>
   </form>
+  <section id="diagnostics" class="card in" aria-labelledby="diagHeading" hidden>
+    <h2 class="heading" id="diagHeading">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>
+      Diagnóstico
+    </h2>
+    <p class="note">Còdol guarda las mediciones justo antes de abrir el panel. Solo la señal Wi-Fi se actualiza al consultar. El informe excluye audio, mensajes, claves y nombres de red.</p>
+    <div class="actions">
+      <button id="readReport" type="button" disabled>Ver mediciones</button>
+      <button id="downloadReport" class="alt" type="button" disabled>Descargar JSON</button>
+    </div>
+    <div id="reportError" class="error" role="alert"></div>
+    <div id="reportGrid"></div>
+  </section>
 </main>
 <footer>
   <span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0"/><circle cx="12" cy="19" r="0.8"/></svg>Usa una red local de confianza</span>
@@ -299,6 +324,7 @@ body:not(.paired) #left{justify-content:center}
   }
   function forget(message='') {
     token = '';
+    clearReport();
     dirty = false;
     select(null);
     $('pin').value = '';
@@ -416,8 +442,12 @@ body:not(.paired) #left{justify-content:center}
     text('noticeText',note);
     $('pin').disabled = disabled;
     $('pair').disabled = disabled || !/^[0-9]{6}$/.test($('pin').value);
+    const showReport = token && ready && s?.sim === false;
+    if (!showReport && !$('diagnostics').hidden) clearReport();
+    $('diagnostics').hidden = !showReport;
     if (!token || !s) return;
     const fixed = stage();
+    $('readReport').disabled = $('downloadReport').disabled = !showReport || disabled || fixed;
     for (const id of names) $(id).disabled = disabled || fixed || (id==='lift' && s.canLift===false);
     text('liftHelp',s.canLift === false ? 'Esta versión solo permite despertar por toque.' :
       'Al inclinarlo con batería, Pelusa aparece 8 segundos con el micro apagado.');
@@ -479,6 +509,90 @@ body:not(.paired) #left{justify-content:center}
     render();
     refresh();
   }
+  function clearReport() {
+    $('diagnostics').hidden = true;
+    $('reportGrid').replaceChildren();
+    text('readReport','Ver mediciones');
+    text('reportError','');
+  }
+  function showMetrics(data) {
+    const grid = $('reportGrid');
+    grid.replaceChildren();
+    const num = (n,unit='',scale=1) => Number.isFinite(n) ? (n/scale).toLocaleString('es-ES') + unit : null;
+    const flag = (b,yes='Sí',no='No') => typeof b === 'boolean' ? (b ? yes : no) : null;
+    const axes = (unit,...values) => values.every(Number.isFinite) ? values.join(' / ') + unit : null;
+    function group(title, rows) {
+      const box = document.createElement('section'), heading = document.createElement('h3');
+      const dl = document.createElement('dl');
+      heading.textContent = title;
+      for (const [label,value] of rows) {
+        const row = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
+        dt.textContent = label;
+        dd.textContent = value ?? 'Sin lectura';
+        if (value == null) dd.className = 'missing';
+        row.append(dt,dd);
+        dl.append(row);
+      }
+      box.append(heading,dl);
+      grid.append(box);
+    }
+    const d = data.session;
+    const phases = {IDLE:'Sin consultas', WIFI:'Conexión Wi-Fi', CLOCK:'Sincronización',
+      HTTPS:'Conexión HTTPS', RELAY:'Servidor de voz', PLAY:'Reproducción', DONE:'Completada', CANCEL:'Cancelada'};
+    group('Sistema y conexión',[
+      ['Firmware',data.firmware], ['Wi-Fi actual',num(data.rssiDbm,' dBm')],
+      ['Enlace Bluetooth',flag(d?.linked)], ['Tiempo desde el arranque',num(d?.uptimeSec,' s')],
+      ['Reinicio · código',num(d?.resetCode)], ['Despertar · código',num(d?.wakeCode)],
+      ['Memoria libre',num(d?.heapKiB,' KiB')], ['PSRAM libre',num(d?.psramKiB,' KiB')],
+      ['Flash',num(d?.flashKiB,' KiB')], ['Temperatura del chip',num(d?.chipC10,' °C',10)]
+    ]);
+    text('reportError',d ? '' : 'No hay captura válida de la sesión anterior. Vuelve a abrir el panel desde Còdol.');
+    text('readReport','Actualizar señal Wi-Fi');
+    if (!d) return;
+    group('Energía y pantalla',[
+      ['Alimentación',flag(d.usb,'USB','Batería')], ['Batería',num(d.batteryPct,' %')], ['En carga',flag(d.charging)],
+      ['Tiempo activo',num(d.activeSec,' s')], ['Reposo estimado',num(d.sleepSec,' s')],
+      ['Sondeos en reposo',num(d.probes)], ['Encendidos de pantalla',num(d.screenWakes)],
+      ['Fotogramas',num(d.frames)], ['Frecuencia de imagen',num(d.fps10,' fps',10)]
+    ]);
+    group('Activación y sensores',[
+      ['Frases analizadas',num(d.attempts)], ['Activaciones',num(d.hits)], ['Última puntuación',num(d.scorePct,' %')],
+      ['Contacto táctil',flag(d.touch)], ['Posición X / Y',axes(' px',d.touchX,d.touchY)],
+      ['Gravedad X / Y',axes(' mg',d.tiltXmg,d.tiltYmg)],
+      ['Giroscopio X / Y / Z',axes(' °/s',d.gyroXdps,d.gyroYdps,d.gyroZdps)]
+    ]);
+    group('Audio y voz',[
+      ['Micrófono silenciado',flag(d.muted)], ['Nivel A / B',axes(' %',d.micAPct,d.micBPct)],
+      ['Ruido de fondo',num(d.noisePct,' %')], ['Nivel de voz',num(d.energyPct,' %')],
+      ['IA configurada',flag(d.voiceConfigured)], ['Última fase',phases[d.voicePhase]],
+      ['Estado HTTP',num(d.httpStatus)], ['Latencia',num(d.latencyMs,' ms')]
+    ]);
+  }
+  async function getReport(download) {
+    if (!token || busy || $('readReport').disabled || state?.sim !== false) return;
+    const key = token;
+    begin('report');
+    try {
+      // Revalidate the session even when downloading a previously viewed report.
+      const data = await request('report','POST',key);
+      if (token !== key) return;
+      if (data.schema !== 2) throw failure(422,'Actualiza el panel para leer este informe.');
+      showMetrics(data);
+      if (download) {
+        const url = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+        const link = document.createElement('a');
+        link.download = 'Codol-175C-diagnostico.json';
+        link.href = url;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url),30000);
+      }
+    } catch (e) { if (token === key) report(e,'reportError'); }
+    finally { end(); }
+  }
+  $('readReport').onclick = () => getReport(false);
+  $('downloadReport').onclick = () => getReport(true);
   $('pin').oninput = () => {
     $('pin').value = $('pin').value.replace(/[^0-9]/g,'').slice(0,6);
     text('pinError','');

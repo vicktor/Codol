@@ -4,6 +4,8 @@
 #include <strings.h>
 #ifdef ESP_PLATFORM
 #include "esp_partition.h"
+#include "nvs.h"
+#include "wire02.h"
 #include "esp_rom_crc.h"
 #else
 #include <zlib.h>
@@ -39,12 +41,25 @@ bool settings175_valid(const settings175_t *s) {
 #ifdef ESP_PLATFORM
 bool settings175_load(void) {
     const esp_partition_t *part=esp_partition_find_first(ESP_PARTITION_TYPE_DATA,0x40,"settings");
-    if(!part || esp_partition_read(part,0,&settings175,sizeof settings175)!=ESP_OK ||
-       !settings175_network(&settings175)) {
-        memset(&settings175,0,sizeof settings175);
-        return false;
+    bool base=part && esp_partition_read(part,0,&settings175,sizeof settings175)==ESP_OK &&
+              settings175_network(&settings175);
+    if(!base) memset(&settings175,0,sizeof settings175);
+    bool voice=base && settings175_valid(&settings175);
+    /* An explicit Wi-Fi override never supplies or re-enables relay credentials. */
+    nvs_handle_t nv;
+    if(nvs_open("codol175",NVS_READONLY,&nv)==ESP_OK) {
+        uint8_t w[108]={0}; size_t size=sizeof w;
+        if(nvs_get_blob(nv,"wifi_v2",w,&size)==ESP_OK && size==sizeof w && wire02_wifi(w)) {
+            memcpy(settings175.magic,"CODOL175",8);
+            memcpy(settings175.ssid,w,33);
+            memcpy(settings175.password,w+33,64);
+            uint32_t crc=esp_rom_crc32_le(0,(const uint8_t *)&settings175,offsetof(settings175_t,crc));
+            memcpy(settings175.crc,&crc,4);
+        }
+        memset(w,0,sizeof w);
+        nvs_close(nv);
     }
-    if(!settings175_valid(&settings175)) {
+    if(!voice || !settings175_valid(&settings175)) {
         /* Echo mode can provision Wi-Fi without enabling any relay. */
         memset(settings175.url,0,sizeof settings175.url);
         memset(settings175.token,0,sizeof settings175.token);
