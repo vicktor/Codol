@@ -45,7 +45,7 @@ class SimulatorActivity:Activity(), SensorEventListener {
     private lateinit var review:Button
     private lateinit var scroll:ScrollView
     private var dialog:AlertDialog?=null
-    private val state=IntArray(21)
+    private val state=IntArray(25)
     private var profile=Profile()
     private var active=false
     private var usb=true
@@ -81,7 +81,14 @@ class SimulatorActivity:Activity(), SensorEventListener {
     private val muted get()=state[3]!=0
     private fun now()=SystemClock.uptimeMillis().toInt()
     private fun epoch()=(System.currentTimeMillis()/1000).toInt()
-    private fun read()=S.status(state)
+    private fun read() {
+        val warmth=state[21]
+        val birthday=state[22]
+        S.status(state)
+        if(active && (warmth!=state[21] || birthday!=state[22])) {
+            preferences.edit().putInt("simWarmth",state[21]).putInt("simBirthday",state[22]).apply()
+        }
+    }
     private fun input(command:Int,a:Int=0,b:Int=0,c:Int=0,t:Int=now()):Int {
         val event=S.input(command,a,b,c,t)
         read()
@@ -592,7 +599,7 @@ class SimulatorActivity:Activity(), SensorEventListener {
                     traceMs+=10
                     if(traceMs>1800) trace=-1
                 }
-                handle(input(S.TICK,epoch(),if(idle) 1 else 0))
+                handle(input(S.TICK,epoch(),when(mode) { S.READY -> 1; S.REST -> 2; else -> 0 }))
                 val elapsed=t-since
                 when(mode) {
                     S.READY -> {
@@ -738,6 +745,7 @@ class SimulatorActivity:Activity(), SensorEventListener {
             addView(review)
             addView(row(physical(true),power,physical(false)))
             addView(row(speak,wake,online))
+            addView(row(pill("Probar aviso de lavadora",false,::testNotice),pill("Tiempo actual",false,::localSky)))
             addView(section("Conversación") {
                 addView(line("Activa «Hola Còdol» por USB y espera el tono antes de preguntar. En batería, toca para despertar y hablar. Sin IA se reproduce tu voz en local."))
                 addView(row(flip,pill("Empremta",false,::hub)))
@@ -754,7 +762,6 @@ class SimulatorActivity:Activity(), SensorEventListener {
                 addView(row(pill("30 animaciones") {
                     select("Pelusa",Choices.poses) { i -> reset(); input(S.POSE,i+1); say(Choices.poses[i]) }
                 },pill("Clima de prueba") { reset(); handle(input(S.WEATHER)) }))
-                addView(row(pill("Tiempo actual",false,::localSky),pill("Aviso de prueba",false,::testNotice)))
                 addView(row(motion,pill("Simular gesto",false,::simulate)))
                 addView(row(pill("Diagnóstico") { reset(); input(S.DIAG) },pill("Inicio") { reset(); say("Inicio") }))
                 addView(pill("Nivel de batería virtual") {
@@ -795,6 +802,7 @@ class SimulatorActivity:Activity(), SensorEventListener {
             finish()
             return
         }
+        input(S.LIFE_STATE,preferences.getInt("simWarmth",0),preferences.getInt("simBirthday",0))
         active=true
         input(S.POWER,if(usb) 1 else 0,battery)
         restore()

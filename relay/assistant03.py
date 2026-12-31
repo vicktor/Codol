@@ -325,6 +325,17 @@ class Assistant:
             if device:
                 return reply("Obre la resposta a Android." if ca else "Abre la respuesta en Android para dictar.")
             return self.propose(client, "draft", match[1], {}, ca, device)
+        # Finishing is already monitored once per home. Never create an
+        # arbitrary timer (or promise delivery on a sleeping phone).
+        if re.fullmatch(r"(?:avisame|avisa m|notificame|dime) (?:cuando|quan) "
+                        r"(?:(?:acabe|termine|finalice|acabi|s acabi) (?:la )?(?:lavadora|rentadora)|"
+                        r"(?:la )?(?:lavadora|rentadora) (?:acabe|termine|finalice|acabi))"
+                        r"(?: por favor| si us plau)?", words):
+            if not self.state.home or not self.state.home.washer:
+                return reply("Configura el sensor de la rentadora a Home Assistant." if ca else
+                             "Configura el sensor de la lavadora en Home Assistant.")
+            return reply("El final del cicle apareixerà als pendents. Activa els avisos a Mi Còdol." if ca else
+                         "El fin de ciclo aparecerá en pendientes. Activa los avisos en Mi Còdol para recibirlo en el móvil.")
         remind = re.fullmatch(r"(?:recu[eé]rdame|av[ií]same|recorda[- ’']?m|avisa[- ’']?m) (.+)", text, re.I)
         if remind:
             result = when_data(remind[1], now, ca)

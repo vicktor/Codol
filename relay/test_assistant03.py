@@ -210,6 +210,18 @@ class AssistantHTTP(unittest.TestCase):
         self.now+=7*86400
         self.assertFalse(self.rpc("events")["events"])
 
+    def test_washer_notification_is_not_a_timer(self):
+        for phrase in ("Hola Còdol, avísame cuando acabe la lavadora",
+                       "Avísame cuando la lavadora termine, por favor",
+                       "Avisa’m quan acabi la rentadora"):
+            answer=self.ask(phrase)
+            self.assertIsNone(answer["action"])
+            self.assertIn("Mi Còdol",answer["text"])
+        self.assertEqual(self.state.notes(True),[])
+        self.state.home=None
+        self.assertIn("sensor",self.ask("Avísame cuando termine la lavadora")["text"])
+        self.assertIsNotNone(self.ask("Recuérdame la lavadora en diez minutos")["action"])
+
     def test_washer_survives_restart_and_reports_once(self):
         def sample(w):
             self.now+=30

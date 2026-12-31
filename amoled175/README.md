@@ -12,6 +12,17 @@ Firmware de prototipo para la **1.75C de 32 MB de flash y 8 MB de PSRAM**. Las r
 | Respuesta | Anima el halo y estima las nueve formas de la boca del audio del altavoz. Con conversación en USB puede abrir otro turno. |
 | Cambio de alimentación | Al quitar el cable se cierra la escucha de fondo y se cancela el seguimiento. En reposo comprueba el USB cada 4 s. |
 
+## Còdol OS 0.3
+
+[![Escucha, iluminación y lavadora en la versión 0.3](https://raw.githubusercontent.com/vicktor/Codol/main/pruebas/amoled175/OS03.png)](https://github.com/vicktor/Codol/blob/main/pruebas/amoled175/os03.sh)
+
+- **Preparación**. Actualiza el [servidor](https://github.com/vicktor/Codol/tree/main/relay) y [Mi Còdol](https://github.com/vicktor/Codol/tree/main/android) antes de activar las funciones nuevas. Opcionalmente, el artefacto **Codol-Instalador-USB-Web** de Actions contiene la página para el servidor. El firmware se instala por USB como se indica más abajo. Cada equipo necesita su propia invitación o su propio token.
+- **Configuración**. Con USB, mantén PWR 2,5 s y enlaza Android. En Empremta descarga el catálogo y elige una paleta y una personalidad. El paquete permite activar el asistente, la memoria y el filtro de voz de forma independiente. Revisa los permisos y pulsa BOOT en la placa. Los ajustes se conservan en NVS. Si lo activas, vuelve a entrenar tu frase para que el filtro aprenda tu intervalo de tono. Necesita tres tomas útiles y puede rechazar voces válidas o aceptar otras parecidas. Borrar la frase elimina también esos rasgos.
+- **Casa**. Activa el asistente y pregunta después del tono. Si se propone una acción, lee la pantalla. Suelta los botones y pulsa BOOT una vez para confirmarla dentro de 15 segundos. Tocar, quitar el cable o dejar caducar la pregunta descarta la propuesta en la placa. Una vez enviada, una interrupción puede impedir que se reciba el resultado. Comprueba el estado antes de repetir. No se repite automáticamente una orden.
+- **Lavadora**. El servidor comprueba las muestras. En Android activa el reenvío del fin de ciclo y en la placa las sugerencias de Pelusa. El aviso requiere la aplicación abierta, BLE conectado, USB, reposo en la pantalla de inicio y estar fuera del horario silencioso. Android puede recuperar el aviso pendiente si Còdol estaba ocupado. El uso periódico en el móvil es opcional y Android puede aplazarlo.
+- **Energía y privacidad**. En batería se mantiene la consulta única por toque. El asistente doméstico, la escucha continua, el enlace BLE y el mantenimiento se reservan al USB. Las consultas de memoria personal requieren además el permiso de memoria, el modo personal con una fuente autorizada y el móvil enlazado. La placa no sondea Home Assistant. Con el reloj sincronizado, tras 30 segundos de inactividad en USB se reduce el brillo al 5 % entre las 22 h y las 6 h. Las caricias y la última felicitación se recuerdan en RAM de RTC durante el reposo profundo, sin escribir la flash por fotograma. La pérdida de alimentación borra ese estado transitorio.
+- **Compatibilidad**. El saludo BLE pasa a 3. Se mantiene la estructura de diagnóstico de la 0.2. Los mensajes de 20 bytes K (aspecto, personalidad y permisos) y H (fin de lavado) solo se aceptan por el enlace cifrado. El permiso de asistencia empieza desactivado. Los perfiles descargados son datos de color y estilo, sin código ejecutable.
+
 ## Còdol OS 0.2
 
 [![Dieciséis vistas dibujadas por el firmware con datos de ejemplo](../pruebas/amoled175/OS02.png)](../pruebas/amoled175/OS02.png)

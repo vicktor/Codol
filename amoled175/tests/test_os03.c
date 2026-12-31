@@ -44,6 +44,22 @@ int main(void) {
     coat03_draw(screen+1,0,0x55ffcc,0x3388bb); assert(screen[center]==0xff32);
     coat03_draw(screen+1,1,0x55ffcc,0x3388bb); assert(screen[center]!=0xff32 && screen[center+1]==0x1000);
     assert(screen[0]==555 && screen[480*480+1]==555);
+    static uint16_t expected[480*480],partial[480*480];
+    for(int m=LISTENING;m<=SPEAKING;m+=2) {
+        unsigned last=0;
+        for(unsigned t=0;t<2700;t+=45) {
+            unsigned level=t%97;
+            face_draw(expected,m,t,level,0);
+            coat03_draw(expected,1,0xb8fbe0,0x41bfc6);
+            if(!t) memcpy(partial,expected,sizeof partial);
+            else {
+                enum face_damage d=face_update_voice(partial,m,t,level,t-45,last);
+                coat03_frame(partial,1,0xb8fbe0,0x41bfc6,d);
+                assert(!memcmp(expected,partial,sizeof partial));
+            }
+            last=level;
+        }
+    }
     assert(!pitch03_estimate(pcm,16000));
     pitch03_t trained={{tone(122),tone(113),tone(115)}};
     assert(pitch03_ready(&trained) && pitch03_near(&trained,tone(125)));

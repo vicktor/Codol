@@ -41,7 +41,8 @@ static struct {
     listen02_t detector;
     phone175_t phone;
     uint32_t fur,accent,kind,posed,frames_at,frames,active_at;
-    unsigned pose,ambient;
+    unsigned pose,ambient,idle_pose;
+    uint32_t idle_since,sky_at;
     pitch03_t pitch;
     bool prefer_pitch,rejected_pitch;
     bool mute,hidden;
@@ -90,11 +91,12 @@ JNIEXPORT jboolean METHOD(init)(ARGS,jbyteArray prefs,jint zone,jint now,jint ep
 static void home(void) {
     os175_home(&s.os);
     s.phone=(phone175_t){0};
-    s.pose=0;
+    s.pose=s.idle_pose=0;
     s.cache.valid=false;
     reset_input();
 }
 static void show(unsigned n,uint32_t now,enum effect02 effect) {
+    s.idle_pose=0;
     s.pose=n<=GALLERY175?n:0;
     s.posed=now; s.effect=effect;
 }
@@ -102,7 +104,7 @@ static int action(enum os_action175 a,uint32_t t) {
     switch(a) {
         case OS_MUTE: s.mute=!s.mute; s.os.muted=s.mute || s.hidden; home(); break;
         case OS_PETTED:
-            if(s.life.warmth<255) s.life.warmth++;
+            if(s.life.warmth<8) s.life.warmth++;
             show(PELUSA_ABRAZO+1,t,FX_PET);
             break;
         case OS_WEATHER: home(); companion175_demo(&s.phone,0,t); break;
@@ -111,6 +113,7 @@ static int action(enum os_action175 a,uint32_t t) {
     return (int)a;
 }
 static int touch(bool pressed,int x,int y,uint32_t t) {
+    if(pressed) s.idle_pose=0;
     s.os.diag.touch=pressed;
     if(pressed) { s.os.diag.x=x; s.os.diag.y=y; }
     s.pointer.immediate=s.os.page==OS_CALC || s.os.page==OS_ALARM || s.os.page==OS_CONTROL;
@@ -135,6 +138,7 @@ static int touch(bool pressed,int x,int y,uint32_t t) {
     return action(os175_input(&s.os,g,s.pointer.x,s.pointer.y,t),t);
 }
 static int buttons(bool pwr,bool boot,uint32_t t) {
+    if(pwr || boot) s.idle_pose=0;
     switch(buttons175_feed(&s.buttons,t,pwr,boot)) {
         case BTN175_WAKE:home(); return GLANCE;
         case BTN175_MUTE:return action(OS_MUTE,t);
@@ -172,9 +176,28 @@ static int movement(int x,int y,int z,uint32_t t) {
     if(ev&MOTION_DOUBLE) return OS_TALK;
     return 0;
 }
-static int tick(uint32_t t,uint32_t epoch,bool ready) {
+/* Short reactions run on the existing USB refresh only. Keep them separate
+ * from the gallery: a spontaneous greeting must never block the wake word. */
+static void idle_scene(uint32_t t,bool awake) {
+    unsigned local_hour=(unsigned)(((int64_t)s.os.epoch+s.os.saved.local_q*900)/3600+24)%24;
+    bool quiet=s.prefs.quiet_from!=s.prefs.quiet_to &&
+               (s.os.epoch<1704067200u || wire02_is_quiet(s.prefs,local_hour));
+    if(!awake || !s.os.usb || s.os.muted || !s.prefs.gestures || quiet ||
+       s.os.page!=OS_HOME || s.os.saved.desk || s.phone.page || s.pose ||
+       s.vad.active || s.pointer.held || s.pointer.pending || buttons175_busy(&s.buttons)) {
+        s.idle_pose=0;
+        return;
+    }
+    if(s.idle_pose && t-s.idle_since<1400u) return;
+    enum pelusa_gesture g=life02_idle(&s.life,t,s.os.epoch,s.os.saved.local_q,&s.prefs,
+                                     s.os.sky_valid?&s.os.sky:NULL,s.vad.energy>72);
+    s.idle_pose=g==PELUSA_GESTURES?0:(unsigned)g+1;
+    s.idle_since=t;
+}
+static int tick(uint32_t t,uint32_t epoch,int readiness) {
     s.os.epoch=epoch;
-    if(!ready) return 0;
+    if(s.os.sky_valid && t-s.sky_at>=SKY175_TTL) s.os.sky_valid=false;
+    if(!readiness) { s.idle_pose=0; return 0; }
     if(s.buttons.pending && !s.buttons.held) {
         int event=buttons(false,false,t);
         if(event) return event;
@@ -189,13 +212,14 @@ static int tick(uint32_t t,uint32_t epoch,bool ready) {
     enum os_action175 a=os175_tick(&s.os,t,epoch);
     if(a==OS_TONE) { s.pose=0; s.phone=(phone175_t){0}; }
     if(s.hidden) { os175_home(&s.os); return 0; }
+    idle_scene(t,readiness==1 && a==OS_NONE);
     return action(a,t);
 }
 JNIEXPORT jint METHOD(input)(ARGS,jint cmd,jint a,jint b,jint c,jint now) {
     IGNORE;
     uint32_t t=(uint32_t)now;
     switch(cmd) {
-        case 0:return tick(t,a,b!=0);
+        case 0:return tick(t,a,b);
         case 1:return touch(a!=0,b,c,t);
         case 2:return buttons(a!=0,b!=0,t);
         case 3:return movement(a,b,c,t);
@@ -233,6 +257,10 @@ JNIEXPORT jint METHOD(input)(ARGS,jint cmd,jint a,jint b,jint c,jint now) {
             break;
         case 17:clear_utterance(); break;
         case 18:if(!codol_kws_count()) s.prefer_pitch=a!=0; break;
+        case 19:
+            s.life.warmth=a<0?0:a>8?8:a;
+            s.life.day=b<0?0:(uint32_t)b;
+            break;
         default:break;
     }
     return 0;
@@ -243,7 +271,8 @@ JNIEXPORT void METHOD(status)(ARGS,jintArray state) {
         s.detector.hits,s.detector.misses,codol_kws_count(),s.vad.energy,s.vad.active,
         s.hidden,s.os.diag.fps10,s.phone.page,s.detector.bias,s.pointer.held||s.pointer.pending||buttons175_busy(&s.buttons),
         s.prefs.sensitivity,codol_kws_last_reason(),s.os.saved.desk,
-        !s.prefer_pitch?0:pitch03_ready(&s.pitch)?2:1,s.rejected_pitch};
+        !s.prefer_pitch?0:pitch03_ready(&s.pitch)?2:1,s.rejected_pitch,
+        s.life.warmth,s.life.day,s.idle_pose,s.idle_pose?s.life.effect:FX_NONE};
     if(state && (size_t)(*env)->GetArrayLength(env,state)>=sizeof result/sizeof result[0])
         (*env)->SetIntArrayRegion(env,state,0,sizeof result/sizeof result[0],result);
 }
@@ -267,6 +296,7 @@ JNIEXPORT jboolean METHOD(delivery)(ARGS,jbyteArray data,jint now) {
     if(d.type=='W') {
         s.os.sky=d.sky;
         s.os.sky_valid=true;
+        s.sky_at=now;
         s.phone=(phone175_t){.page=PHONE_SKY,.since=now,.sky=d.sky};
     } else {
         s.os.linked=true;
@@ -404,6 +434,12 @@ JNIEXPORT jboolean METHOD(render)(ARGS,jshortArray dest,jint now,jint mode,jint 
             face_draw_gesture(s.canvas,s.pose-1,t-s.posed);
             life02_draw(s.canvas,s.effect,t-s.posed);
         } else gallery175_draw(s.canvas,s.pose,t-s.posed);
+        pelusa=true;
+    } else if(mode==READY && s.idle_pose && !s.os.muted) {
+        uint32_t age=t-s.idle_since;
+        unsigned gesture=s.idle_pose-1;
+        face_draw_gesture(s.canvas,gesture,gesture==PELUSA_CUMPLEANOS?age*3/2:age);
+        life02_draw(s.canvas,s.life.effect,age);
         pelusa=true;
     } else if(mode==READY && os175_visible(&s.os)) {
         if(!os175_redraw(&s.cache,&s.os,t)) return JNI_FALSE;

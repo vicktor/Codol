@@ -118,7 +118,28 @@ void companion175_action(uint16_t *p,const char text[109],const char *title,bool
     memset(p,0,480*480*sizeof *p);
     line(p,title,75,3,0x77b9);
     /* 18 columns x 6 rows inside the round safe area. No elision. */
-    for(int row=0;row<6;row++) notice_line(p,text+18*row,18,128+36*row,0xfffe);
+    int rows=((int)strlen(text)+17)/18;
+    int top=235-rows*18;
+    if(rows<=2 && !strcmp(title,"ILUMINACION")) {
+        /* Warm bulb with a soft halo. It labels the target, not its state. */
+        for(int y=-68;y<=74;y++) for(int x=-68;x<=68;x++) {
+            int r=x*x+y*y, ax=x<0?-x:x;
+            if(r>4624) continue;
+            unsigned h=(unsigned)(4624-r)*12/4624;
+            uint16_t c=(uint16_t)((h<<11)|(h<<5)|(h>>2));
+            if((r>=840 && r<=1089 && y<26) ||
+               (ax>=14 && ax<=18 && y>=23 && y<=34) ||
+               (ax<=16 && ((y>=33 && y<=37) || (y>=41 && y<=45))) ||
+               (ax<=9 && y>=49 && y<=52) ||
+               (r>1800 && r<2830 && ((ax<=2 && y<0) || (y>=-2 && y<=2) ||
+                    (y<0 && ax+y>=-3 && ax+y<=3))) ||
+               (ax<=2 && y>=6 && y<26) || (y>=-5 && y<10 && ax+y>=6 && ax+y<=10))
+                c=0xff12;
+            p[(174+y)*480+240+x]=c;
+        }
+        top=rows==1?266:246;
+    }
+    for(int row=0;row<rows;row++) notice_line(p,text+18*row,18,top+36*row,0xfffe);
     if(confirm) {
         line(p,"BOOT CONFIRMA",362,3,0xfeb4);
         line(p,"TOCA PARA CANCELAR",403,2,0x77b9);

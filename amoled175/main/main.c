@@ -178,8 +178,13 @@ static bool stop_playback(void) {
 
 static void show_card(enum card175 kind) {
     card=(card175_t){.kind=kind,.what=approval.what};
-    if(kind==CARD_CONFIRM && approval.what==CONFIRM_DEVICE)
+    if(kind==CARD_CONFIRM && approval.what==CONFIRM_DEVICE) {
         memcpy(card.text,prepared.preview,sizeof card.text);
+        card.title=!strcmp(prepared.kind,"light")?"ILUMINACION":
+                   !strcmp(prepared.kind,"cover")?"PERSIANA":
+                   !strcmp(prepared.kind,"climate")?"TEMPERATURA":
+                   !strcmp(prepared.kind,"reminder")?"RECORDATORIO":"MEMORIA";
+    }
     if(kind==CARD_CONFIRM && approval.what==CONFIRM_PACK) {
         const uint8_t *b=(const uint8_t *)pending.text;
         snprintf(card.text,sizeof card.text,"%-18s%-18s%-18s%-18s",
@@ -225,7 +230,7 @@ static void animate(void *unused) {
             stats=(frame_stats_t){.mood=READY,.started=begin,.origin=begin};
         } else if(v.card.kind!=CARD_NONE) {
             if(v.card.kind==CARD_CONFIRM && (v.card.what==CONFIRM_DEVICE || v.card.what==CONFIRM_PACK))
-                companion175_action(pixels,v.card.text,v.card.what==CONFIRM_PACK?"CAMBIAR PERFIL":"REVISAR ACCION",true);
+                companion175_action(pixels,v.card.text,v.card.what==CONFIRM_PACK?"CAMBIAR PERFIL":v.card.title,true);
             else if(v.card.kind==CARD_RESULT) companion175_action(pixels,v.card.text,"RESPUESTA",false);
             else card175_draw(pixels,v.card,now()-v.card_since);
             stats=(frame_stats_t){.mood=READY,.started=begin,.origin=begin};
@@ -256,8 +261,8 @@ static void animate(void *unused) {
                 online?"ESCUCHO  IA":"ESCUCHO  ECO","CONSULTA IA",online?"VOZ IA":"ECO LOCAL","TU FRASE","OTRA VEZ"};
             letters(pixels,v.follow?"TE ESCUCHO":labels[v.mood],407,3,18,0xcefc);
         }
-        if(damage==FACE_FULL && !v.desktop && !v.phone.page && v.card.kind==CARD_NONE)
-            coat03_draw(pixels,v.variant,v.fur,v.accent);
+        if(!v.desktop && !v.phone.page && (v.card.kind==CARD_NONE || v.card.kind==CARD_WASH))
+            coat03_frame(pixels,v.variant,v.fur,v.accent,damage);
         /* Only steady-state full redraws move the sprite. Keep incremental
          * voice frames, captions, outer halo and the gallery undisturbed. */
         if(!v.desktop && !v.phone.page && v.card.kind==CARD_NONE && v.mood==READY && !v.pose && !v.muted && !v.angry && v.reaction==PELUSA_GESTURES) gravity175_draw(pixels,crop,v.tx,v.ty);

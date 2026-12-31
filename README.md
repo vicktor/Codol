@@ -2,7 +2,21 @@
 
 Prototipo de asistente de voz con ESP32-S3, pantalla circular táctil y un perfil de activación entrenable en el propio dispositivo. En el reverso de la placa figura **bauber.xyz 2027**.
 
-## Còdol OS 0.2 para la Waveshare 1.75C
+## Còdol OS 0.3 · Pelusa en el Pixel y en casa
+
+[![Escucha con el aspecto Menta, confirmación de una luz del salón y aviso de fin de lavado](pruebas/amoled175/OS03.png)](pruebas/amoled175/os03.sh)
+
+Tres pantallas de la 1.75C generadas con el código del firmware y datos de prueba. Puedes ensayar con [Mi Còdol para Android](android/) mientras llega la placa.
+
+1. Abre **Inicio → Abrir simulador**. Prueba **Hablar**, el cambio USB/batería, los botones, el movimiento, las animaciones y **Probar aviso de lavadora**. Sin cuenta, el micrófono funciona en eco local.
+2. Sigue la [guía de Empremta y casa](android/HUB03.md) para vincular un [servidor privado](relay/). Escanea el QR en **Empremta** y pulsa **Activar IA** en el simulador. Con USB simulado, activa **Hola Còdol** y espera al tono. El teléfono y la placa tienen credenciales revocables independientes.
+3. Con las fuentes autorizadas, prueba «¿Qué tengo hoy?» o «¿Qué hablamos ayer sobre el proyecto?». La lectura de datos personales se autoriza por consulta. Las notas y los recordatorios aprobados se guardan en la instancia privada. Los borradores de respuesta se revisan y envían desde Android.
+4. Si tienes Home Assistant, configura primero las entidades permitidas. Prueba «Enciende la luz del salón», «Sube la persiana del salón», «Pon el termostato del salón a 21 grados» y «¿Ya ha acabado la lavadora?». Solo se ejecuta un cambio tras una confirmación. El aviso de fin de ciclo necesita un sensor de estado o potencia.
+5. Cuando llegue el equipo, empieza con el [kit estándar de la 1.75C](https://github.com/vicktor/Codol/actions/workflows/amoled175.yml). Guarda la copia de fábrica. Consulta la [guía del firmware](amoled175/) o prepara el [instalador USB para tu servidor](relay/web03/). La actualización OTA usa un paquete firmado por el propietario.
+
+Esta versión es un prototipo por hogar. La vinculación y los planes se gestionan en el servidor propio. El proyecto no proporciona un servicio alojado ni procesa pagos. Faltan pruebas con el hardware, la voz del usuario y las cuentas reales. El reconocimiento entrenado es una preferencia acústica. No concede permisos.
+
+## Funciones de Còdol OS 0.2 que conserva la 1.75C
 
 [![Aplicaciones y escritorios renderizados por el firmware](pruebas/amoled175/OS02.png)](amoled175/#còdol-os-02)
 

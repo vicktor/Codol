@@ -30,6 +30,7 @@ internal object SimNative {
     const val START_TRACE=16
     const val CLEAR_PCM=17
     const val PITCH=18
+    const val LIFE_STATE=19
 
     external fun init(prefs:ByteArray, zone:Int, now:Int, epoch:Int, kind:Int, fur:Int, accent:Int):Boolean
     external fun input(cmd:Int, a:Int, b:Int, c:Int, now:Int):Int
