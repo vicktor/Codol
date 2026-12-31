@@ -7,9 +7,9 @@
 enum card175 {
     CARD_NONE, CARD_LOADING, CARD_DAY, CARD_DISABLED, CARD_NETWORK,
     CARD_CONFIRM, CARD_DEMO_OK, CARD_CANCEL, CARD_ERASED, CARD_STORAGE,
-    CARD_MIC_ON, CARD_MIC_OFF, CARD_USB, CARD_AUTH, CARD_DONE, CARD_DRAFT, CARD_LONG, CARD_PAIR_FIRST
+    CARD_MIC_ON, CARD_MIC_OFF, CARD_USB, CARD_AUTH, CARD_DONE, CARD_DRAFT, CARD_LONG, CARD_PAIR_FIRST, CARD_RESULT, CARD_WASH, CARD_UNCERTAIN, CARD_RETRAIN
 };
-typedef struct { enum card175 kind; enum confirm175 what; voice_day_t day; uint8_t scope; } card175_t;
+typedef struct { enum card175 kind; enum confirm175 what; voice_day_t day; uint8_t scope; char text[109]; } card175_t;
 
 static inline void digit175(uint16_t *p,int left,int y,unsigned d,int k,uint16_t color) {
     static const uint8_t glyphs[10][5]={
@@ -84,6 +84,9 @@ static inline void card175_draw(uint16_t *p,card175_t c,uint32_t elapsed) {
     case CARD_DISABLED: top="EMPREMTA"; bottom="SIN CONEXION"; hint="ACTIVA EMPREMTA"; break;
     case CARD_AUTH: top="EMPREMTA"; bottom="REVISA EL TOKEN"; break;
     case CARD_NETWORK: top="EMPREMTA"; bottom="SIN RESPUESTA"; hint="PRUEBA MAS TARDE"; break;
+    case CARD_WASH:g=PELUSA_FELICITAR; top="LAVADORA"; bottom="CICLO TERMINADO"; break;
+    case CARD_RETRAIN:top="PERFIL DE VOZ"; bottom="ENTRENA TU FRASE"; break;
+    case CARD_UNCERTAIN:top="SIN CONFIRMACION"; bottom="REVISA EL ESTADO"; break;
     case CARD_CONFIRM:
         if(c.what==DEMO_EMAIL) { top="DEMO CORREO"; g=PELUSA_CORREO; }
         else if(c.what==DEMO_MEETING) { top="DEMO CITA"; g=PELUSA_CALENDARIO; }

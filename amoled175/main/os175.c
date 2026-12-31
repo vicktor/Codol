@@ -987,7 +987,7 @@ static void diag_draw(canvas a,const os175_t *o) {
                 snprintf(buf,sizeof buf,"CHIP %s%d.%d*C",d->temp10<0?"-":"",abs(d->temp10)/10,abs(d->temp10)%10);
                 label(a,297,buf,3,LIGHT);
             } else label(a,297,"CHIP SIN LECTURA",2,DIM);
-            label(a,344,"CODOL OS 0.2",2,MINT);
+            label(a,344,"CODOL OS 0.3",2,MINT);
             break;
         case 1: {
             static const uint16_t colors[]={0xf800,0x07e0,0x001f,0xffff};

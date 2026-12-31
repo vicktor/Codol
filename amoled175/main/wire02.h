@@ -45,6 +45,10 @@ static inline bool wire02_wifi(const uint8_t *w) {
 static inline bool wire02_command(const uint8_t *b) {
     uint32_t value=wire02_read(b+2);
     switch(b[0]) {
+        case 'K': /* variant, RGB pairs, persona, assistant, personal memory, pitch preference */
+            return b[1]<=2 && b[8]<=3 && b[9]<=1 && b[10]<=b[9] &&
+                b[11]<=1 && wire02_zero(b+12,8);
+        case 'H': return b[1]==1 && wire02_zero(b+2,18);
         case 'T': return wire02_read(b+1)>=1704067200u && wire02_read(b+1)<=4102444800u &&
                      (int8_t)b[5]>=-48 && (int8_t)b[5]<=56 && wire02_zero(b+6,14);
         case 'S': { options02_t s; memcpy(&s,b,sizeof s); return wire02_settings(s); }

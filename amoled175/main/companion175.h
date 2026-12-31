@@ -26,6 +26,7 @@ typedef struct { char type; uint32_t received; weather175_t sky; char text[NOTIC
 /* A delivery is published only on the last fragment. Zero means incomplete,
  * negative means invalid. The whole protocol fits the minimum ATT MTU. */
 int companion175_receive(fragments175_t *f, delivery175_t *out, const uint8_t *b, size_t n, uint32_t now);
+void companion175_action(uint16_t *p,const char text[109],const char *title,bool confirm);
 void companion175_draw(uint16_t *pixels,const phone175_t *v,uint32_t elapsed);
 void companion175_demo(phone175_t *v,unsigned index,uint32_t now);
 bool companion175_visible(const phone175_t *v,uint32_t now,bool usb);

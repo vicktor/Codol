@@ -110,10 +110,35 @@ typedef struct {
     bool pcm, text, day_seen, gesture_seen, goodbye, end_seen, v2, version_seen, type_seen;
     voice_day_t day;
     enum pelusa_gesture gesture;
+    voice_action_t action;
+    unsigned seen;
 } voice_headers_t;
+static bool action_id(const char *s) {
+    return s && strlen(s)==32 && strspn(s,"0123456789abcdef")==32;
+}
+static bool visible_text(const char *s) {
+    return s && *s && strspn(s,"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,:?!/@+%*-")==strlen(s)
+        && s[strspn(s," ")]!=0;
+}
+static bool valid_action(const voice_headers_t *h,const voice_options_t *o) {
+    const char *k=h->action.kind;
+    return h->seen==7 && action_id(h->action.id) && visible_text(h->action.preview) &&
+        (!strcmp(k,"light") || !strcmp(k,"cover") || !strcmp(k,"climate") ||
+         !strcmp(k,"reminder") || (o->memory && o->personal && !strcmp(k,"memory")));
+}
+static void field(voice_headers_t *h,unsigned bit,char *to,size_t cap,const char *s) {
+    if((h->seen&bit) || !s || !*s || strlen(s)>=cap) h->seen|=8;
+    else { h->seen|=bit; strcpy(to,s); }
+}
 static esp_err_t http_event(esp_http_client_event_t *e) {
     if(e->event_id!=HTTP_EVENT_ON_HEADER || !e->header_key) return ESP_OK;
     voice_headers_t *h=e->user_data;
+    if(!strcasecmp(e->header_key,"X-Codol-Action"))
+        field(h,1,h->action.id,sizeof h->action.id,e->header_value);
+    if(!strcasecmp(e->header_key,"X-Codol-Preview"))
+        field(h,2,h->action.preview,sizeof h->action.preview,e->header_value);
+    if(!strcasecmp(e->header_key,"X-Codol-Kind"))
+        field(h,4,h->action.kind,sizeof h->action.kind,e->header_value);
     if(!strcasecmp(e->header_key,"Content-Type")) {
         h->pcm=!h->type_seen && e->header_value && !strcasecmp(e->header_value,"application/octet-stream");
         h->text=!h->type_seen && e->header_value && !strcasecmp(e->header_value,"text/plain; charset=us-ascii");
@@ -137,14 +162,14 @@ static esp_err_t http_event(esp_http_client_event_t *e) {
     }
     return ESP_OK;
 }
-enum route { TURN, DIGEST, DICTATE };
+enum route { TURN, DIGEST, DICTATE, APPROVE };
 static bool cancelled(const voice_options_t *opt) {
     if(!opt || !opt->cancel || !opt->cancel()) return false;
     phase="CANCEL";
     return true;
 }
 static bool options_valid(const voice_options_t *opt) {
-    return opt && opt->provider<=2 && opt->style<=3 && opt->personal<=3 &&
+    return opt && opt->persona<4 && opt->provider<=2 && opt->style<=3 && opt->personal<=3 &&
            opt->voice<=(opt->provider==1?10:opt->provider==2?30:0);
 }
 static bool set_v2(esp_http_client_handle_t c,enum route route,const voice_options_t *opt) {
@@ -153,6 +178,13 @@ static bool set_v2(esp_http_client_handle_t c,enum route route,const voice_optio
              (unsigned)opt->style,route==DICTATE?0u:(unsigned)opt->personal);
     if(esp_http_client_set_header(c,"X-Codol-OS","2")!=ESP_OK ||
        esp_http_client_set_header(c,"X-Codol-Options",settings)!=ESP_OK) return false;
+    if(route==TURN && opt->assistant) {
+        static const char *const names[]={"pelusa","brisa","xispa","savi"};
+        if(esp_http_client_set_header(c,"X-Codol-Assistant","3")!=ESP_OK ||
+           esp_http_client_set_header(c,"X-Codol-Persona",names[opt->persona])!=ESP_OK ||
+           (opt->memory && opt->personal && esp_http_client_set_header(c,"X-Codol-Memory","1")!=ESP_OK))
+            return false;
+    }
     if(route!=TURN || !opt->followup || opt->personal) return true;
     if(!context_id[0]) {
         /* Generate a new handle only while Wi-Fi is active. Never disclose
@@ -167,9 +199,10 @@ static bool set_v2(esp_http_client_handle_t c,enum route route,const voice_optio
     }
     return esp_http_client_set_header(c,"X-Codol-Context",context_id)==ESP_OK;
 }
-static esp_err_t post_audio(const char *url,enum route route,const int16_t *in,size_t samples,
+static esp_err_t post_audio(const char *url,enum route route,const void *in,size_t samples,
                             void *out,size_t *max,voice_day_t *day,enum pelusa_gesture *gesture,
                             const voice_options_t *opt,int64_t started) {
+    size_t bytes=route==APPROVE?samples:samples*2;
     bool streaming=route==TURN && opt && opt->play;
     voice_headers_t headers={.gesture=PELUSA_GESTURES,.gesture_seen=gesture==NULL};
     esp_http_client_config_t cfg={.event_handler=http_event,.user_data=&headers,
@@ -181,13 +214,13 @@ static esp_err_t post_audio(const char *url,enum route route,const int16_t *in,s
     if(!c) return ESP_ERR_NO_MEM;
     esp_err_t err=ESP_FAIL;
     if(esp_http_client_set_header(c,"Authorization",VOICE_AUTH)!=ESP_OK ||
-       esp_http_client_set_header(c,"Content-Type",opt?"application/vnd.codol.pcm-v2":"application/octet-stream")!=ESP_OK ||
-       (opt && !set_v2(c,route,opt)) ||
+       esp_http_client_set_header(c,"Content-Type",route==APPROVE?"application/json":opt?"application/vnd.codol.pcm-v2":"application/octet-stream")!=ESP_OK ||
+       (opt && route!=APPROVE && !set_v2(c,route,opt)) ||
        (!samples && esp_http_client_set_header(c,"Content-Length","0")!=ESP_OK) ||
-       esp_http_client_open(c,(int)samples*2)!=ESP_OK) goto done;
-    for(size_t offset=0;offset<samples*2;) {
+       esp_http_client_open(c,(int)bytes)!=ESP_OK) goto done;
+    for(size_t offset=0;offset<bytes;) {
         if(cancelled(opt)) { err=ESP_ERR_INVALID_STATE; goto done; }
-        size_t left=samples*2-offset;
+        size_t left=bytes-offset;
         int n=esp_http_client_write(c,((const char *)in)+offset,(int)(left>4096?4096:left));
         if(n<=0) goto done;
         offset+=n;
@@ -214,8 +247,8 @@ static esp_err_t post_audio(const char *url,enum route route,const int16_t *in,s
         case 408: case 504: err=ESP_ERR_TIMEOUT; goto done;
         default: goto done;
     }
-    if(!len || (opt && !headers.v2)) goto done;
-    if(route==DICTATE) {
+    if(!len || (opt && route!=APPROVE && !headers.v2)) goto done;
+    if(route==DICTATE || route==APPROVE) {
         if(!headers.text || len>VOICE_DICTATION_BYTES || len>=(int64_t)*max) goto done;
     } else if(!headers.pcm || len%2 || len>640000 || (size_t)len/2>*max) goto done;
     int64_t read_by=esp_timer_get_time()+30000000LL;
@@ -243,11 +276,14 @@ static esp_err_t post_audio(const char *url,enum route route,const int16_t *in,s
             if(played!=ESP_OK) { err=played; goto done; }
         }
     }
-    if(route==DICTATE) {
+    if(route==DICTATE || route==APPROVE) {
         char *draft=out;
         for(int i=0;i<len;i++) if(draft[i]<' ' || draft[i]>'~') goto done;
         draft[len]='\0';
     } else *max=(size_t)len/2;
+    if(route==APPROVE && !visible_text((const char *)out)) goto done;
+    if(route==TURN && opt && opt->assistant && opt->action && valid_action(&headers,opt))
+        *opt->action=headers.action;
     if(day && headers.day.valid) *day=headers.day;
     if(gesture) *gesture=headers.gesture;
     if(route==TURN && opt) goodbye=headers.goodbye;
@@ -258,7 +294,7 @@ done:
     esp_http_client_cleanup(c);
     return err;
 }
-static esp_err_t request(enum route route,const int16_t *in,size_t n,void *out,
+static esp_err_t request(enum route route,const void *in,size_t n,void *out,
                          size_t *max,voice_day_t *day,enum pelusa_gesture *gesture,
                          const voice_options_t *opt) {
     if(gesture) *gesture=PELUSA_GESTURES;
@@ -272,9 +308,9 @@ static esp_err_t request(enum route route,const int16_t *in,size_t n,void *out,
     const char *base=CONFIG_CODOL_RELAY_URL;
     const char *tail=strrchr(base,'/');
     char url[256];
-    const char *path=route==DICTATE?"/dictate":"/summary";
+    const char *path=route==APPROVE?"/v3/device":route==DICTATE?"/dictate":"/summary";
     if(!out||!max||!*max || strncmp(base,"https://",8) ||
-       (route!=DIGEST && (!in || n<4000 || n>128000)) ||
+       (route!=DIGEST && route!=APPROVE && (!in || n<4000 || n>128000)) ||
        (opt && !options_valid(opt)) ||
        strlen(CONFIG_CODOL_RELAY_TOKEN)<32 || strpbrk(CONFIG_CODOL_RELAY_TOKEN,"\r\n"))
         return ESP_ERR_INVALID_ARG;
@@ -333,6 +369,7 @@ esp_err_t voice_summary(int16_t *out,size_t *max,voice_day_t *day) {
 esp_err_t voice_turn(const int16_t *in,size_t n,int16_t *out,size_t *max,
                      enum pelusa_gesture *hint,const voice_options_t *opt) {
     if(!opt) return ESP_ERR_INVALID_ARG;
+    if(opt->action) *opt->action=(voice_action_t){0};
     esp_err_t err=request(TURN,in,n,out,max,NULL,hint,opt);
     /* A near-end interruption during USB playback may start a fresh turn
      * in this same conversation. Explicit cancellation still calls voice_forget. */
@@ -355,7 +392,21 @@ esp_err_t voice_dictate(const int16_t *in,size_t n,char *out,size_t cap,const vo
     if(err!=ESP_OK) memset(out,0,cap);
     return err;
 }
+esp_err_t voice_approve(const char *id,char out[109],const voice_options_t *opt) {
+    if(!out || !opt || !opt->assistant || !action_id(id)) return ESP_ERR_INVALID_ARG;
+    char json[64];
+    int n=snprintf(json,sizeof json,"{\"id\":\"%s\",\"accept\":true}",id);
+    size_t cap=109;
+    out[0]=0;
+    esp_err_t err=request(APPROVE,json,(size_t)n,out,&cap,NULL,NULL,opt);
+    if(err!=ESP_OK) out[0]=0;
+    return err;
+}
 #else
+esp_err_t voice_approve(const char *id,char out[109],const voice_options_t *opt) {
+    (void)id; (void)opt; if(out) out[0]=0;
+    return ESP_ERR_NOT_SUPPORTED;
+}
 esp_err_t voice_query_gesture(const int16_t *in,size_t n,int16_t *out,size_t *max,enum pelusa_gesture *gesture) {
     if(gesture) *gesture=PELUSA_GESTURES;
     (void)in;(void)n;(void)out;(void)max;

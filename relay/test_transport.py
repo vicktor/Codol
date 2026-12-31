@@ -35,7 +35,9 @@ enum {IP_EVENT,IP_EVENT_STA_GOT_IP,WIFI_STORAGE_RAM,WIFI_MODE_STA,WIFI_AUTH_WPA2
 #define ESP_NETIF_SNTP_DEFAULT_CONFIG(s) 1
 #define pdMS_TO_TICKS(t) (t)
 static int ip, started, stopped, syncs, writes, reads, plays, cancel_at, fetches, status=200;
-static int version=1, end=0;
+static int version=1, end=0, action=0;
+static char approval[64],persona[16];
+static const char *ticket="abcdef0123456789abcdef0123456789";
 static int64_t clock_us;
 static char options[32],session[33],url[260],mime[64];
 static int length=13000;
@@ -75,6 +77,7 @@ static esp_http_client_handle_t esp_http_client_init(esp_http_client_config_t *c
     return cfg;
 }
 static int esp_http_client_set_header(esp_http_client_handle_t c,const char *k,const char *v) {
+    if(!strcmp(k,"X-Codol-Persona")) strcpy(persona,v);
     if(!strcmp(k,"X-Codol-Options")) strcpy(options,v);
     if(!strcmp(k,"X-Codol-Context")) strcpy(session,v);
     if(!strcmp(k,"Content-Type")) strcpy(mime,v);
@@ -82,6 +85,11 @@ static int esp_http_client_set_header(esp_http_client_handle_t c,const char *k,c
 }
 static int esp_http_client_open(esp_http_client_handle_t c,int n) {return ESP_OK;}
 static int esp_http_client_write(esp_http_client_handle_t c,const char *p,int n) {
+    if(!strcmp(mime,"application/json")) {
+        assert((unsigned)n<sizeof approval);
+        memcpy(approval,p,n);
+        approval[n]=0;
+    }
     writes++;assert(n<=4096);return n<1024?n:1024;
 }
 static int esp_http_client_set_timeout_ms(esp_http_client_handle_t c,int t){return ESP_OK;}
@@ -94,6 +102,12 @@ static int64_t esp_http_client_fetch_headers(esp_http_client_handle_t c){
     header(c,"Content-Type",dictation?"text/plain; charset=us-ascii":"application/octet-stream");
     for(int i=0;i<version;i++) header(c,"X-Codol-OS","2");
     if(end) header(c,"X-Codol-End","1");
+    if(action) {
+        header(c,"X-Codol-Action",ticket);
+        header(c,"X-Codol-Preview",action==3?"HIDDEN<>":"ENCENDER SALON");
+        header(c,"X-Codol-Kind",action==4?"memory":"light");
+        if(action==2) header(c,"X-Codol-Action",ticket);
+    }
     header(c,"X-Codol-Day","03,01,1840,0");
     header(c,"X-Codol-Gesture","hug");
     return length;
@@ -177,6 +191,22 @@ int main(void) {
     dictation=NULL;length=100;
     assert(voice_query(input,4000,output,&cap)==ESP_OK && cap==50);
     assert(!strcmp(mime,"application/octet-stream") && !options[0] && !session[0]);
+    voice_action_t a={0};
+    opt=(voice_options_t){.assistant=true,.persona=2,.action=&a};
+    version=1; action=1;
+    assert(voice_turn(input,4000,output,&cap,&hint,&opt)==ESP_OK);
+    assert(!strcmp(a.id,ticket) && !strcmp(persona,"xispa"));
+    for(action=2;action<=4;action++) {
+        assert(voice_turn(input,4000,output,&cap,&hint,&opt)==ESP_OK && !*a.id);
+    }
+    action=0; dictation="ENCENDIDA"; length=9; version=0;
+    char result[109];
+    assert(voice_approve("x",result,&opt)==ESP_ERR_INVALID_ARG);
+    assert(voice_approve(ticket,result,&opt)==ESP_OK && !strcmp(result,"ENCENDIDA"));
+    assert(!strcmp(url,"https://test.invalid/api/v3/device"));
+    assert(!strcmp(approval,"{\"id\":\"abcdef0123456789abcdef0123456789\",\"accept\":true}"));
+    status=404;
+    assert(voice_approve(ticket,result,&opt)!=ESP_OK && !result[0]);
     assert(started==stopped);
 }
 """

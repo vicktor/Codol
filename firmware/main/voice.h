@@ -29,11 +29,19 @@ esp_err_t voice_summary(int16_t *output, size_t *capacity_frames, voice_day_t *d
  * was never delivered. A NULL play buffers the entire answer before
  * shutting down Wi-Fi, the recommended path on battery power. */
 typedef struct {
+    char id[33],preview[109],kind[16];
+} voice_action_t;
+typedef struct {
     uint8_t provider, voice, style, personal;
     bool followup;
     bool (*cancel)(void);
     esp_err_t (*play)(const int16_t *, size_t, bool first, bool last);
+    bool assistant, memory;
+    uint8_t persona;
+    voice_action_t *action;
 } voice_options_t;
+/* Only after fresh physical approval. No retry on an uncertain outcome. */
+esp_err_t voice_approve(const char *id,char out[109],const voice_options_t *opt);
 enum { VOICE_CALENDAR=1, VOICE_EMAIL=2, VOICE_DICTATION_BYTES=192 };
 esp_err_t voice_turn(const int16_t *in,size_t n,int16_t *out,size_t *max,
                      enum pelusa_gesture *hint,const voice_options_t *opt);

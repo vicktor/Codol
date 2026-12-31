@@ -73,7 +73,7 @@ static int transfer(uint16_t conn,uint16_t attr,struct ble_gatt_access_ctxt *ctx
         }
         if(mode!=LINK_PAIR && mode!=LINK_CHECK) return BLE_ATT_ERR_READ_NOT_PERMITTED;
         char hello[9];
-        snprintf(hello,sizeof hello,"C\002%06u",(unsigned)check);
+        snprintf(hello,sizeof hello,"C\003%06u",(unsigned)check);
         if(os_mbuf_append(ctx->om,hello,8)) return BLE_ATT_ERR_INSUFFICIENT_RES;
         atomic_compare_exchange_strong(&state,&mode,LINK_CHECK);
         return 0;

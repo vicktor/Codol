@@ -114,6 +114,16 @@ static void notice_line(uint16_t *p,const char *s,int n,int top,uint16_t color) 
     memcpy(field,s,n);
     line(p,field,top,3,color);
 }
+void companion175_action(uint16_t *p,const char text[109],const char *title,bool confirm) {
+    memset(p,0,480*480*sizeof *p);
+    line(p,title,75,3,0x77b9);
+    /* 18 columns x 6 rows inside the round safe area. No elision. */
+    for(int row=0;row<6;row++) notice_line(p,text+18*row,18,128+36*row,0xfffe);
+    if(confirm) {
+        line(p,"BOOT CONFIRMA",362,3,0xfeb4);
+        line(p,"TOCA PARA CANCELAR",403,2,0x77b9);
+    }
+}
 static const char *condition(const weather175_t *w) {
     int c=w->code;
     if(c>=95) return "TORMENTA";

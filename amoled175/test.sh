@@ -32,7 +32,7 @@ printf 'typedef int esp_err_t;\n#define ESP_ERR_NOT_SUPPORTED 1\n' > "$tmp/esp_e
 printf '#define CONFIG_CODOL_VOICE 0\n' > "$tmp/sdkconfig.h"
 cc -std=c11 -O2 -Wall -Wextra -Werror -I "$tmp" -I main -I "$core" tests/test_card.c "$core/face.c" "$core/voice.c" -lm -o "$tmp/card"
 "$tmp/card"
-for unit in os os02_runtime; do
+for unit in os os02_runtime os03; do
     cc -std=c11 -O2 -Wall -Wextra -Werror -I main -I "$core" "tests/test_$unit.c" main/os175.c main/companion175.c main/sky175.c -lm -o "$tmp/$unit"
     "$tmp/$unit"
 done
