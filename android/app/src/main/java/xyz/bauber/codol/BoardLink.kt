@@ -204,9 +204,9 @@ internal class BoardLink(
                     stop("La placa rechazó los datos. Vuelve a vincularla.")
                 } else if (phase == Phase.VERIFY) {
                     phase = Phase.READY
-                    onState(if (version==2) "Còdol OS 0.2 conectado" else "Còdol 0.1 · funciones básicas")
+                    onState(if (version in 2..3) "Còdol OS 0.$version conectado" else "Còdol 0.1 · funciones básicas")
                     onReady(true)
-                    if (version == 2) {
+                    if (version in 2..3) {
                         runCatching { send(listOf(OsWire.time())) }
                         main.postDelayed(request,400)
                     }
@@ -218,7 +218,7 @@ internal class BoardLink(
                     if (pending.isEmpty()) {
                         onState(when (type) {
                             83,70 -> "Revisa Còdol y confirma con BOOT"
-                            84 -> "Còdol OS 0.2 conectado"
+                            84 -> "Còdol OS 0.$version conectado"
                             else -> "Datos recibidos por Còdol"
                         })
                     } else pump()
@@ -262,7 +262,7 @@ internal class BoardLink(
             }
             if (phase != Phase.CHECK) return@post
             if (status != BluetoothGatt.GATT_SUCCESS || bytes.size != 8 || bytes[0].toInt()!=67 ||
-                bytes[1].toInt() !in 1..2 || bytes.drop(2).any { it.toInt() !in 48..57 }) {
+                bytes[1].toInt() !in 1..3 || bytes.drop(2).any { it.toInt() !in 48..57 }) {
                 stop("No se pudo verificar Còdol. Si cambió la placa, olvida el vínculo en Ajustes.")
                 return@post
             }
@@ -275,7 +275,7 @@ internal class BoardLink(
     }
 
     private fun poll() {
-        if (phase!=Phase.READY || version!=2) return
+        if (phase!=Phase.READY || version !in 2..3) return
         if (writing || reading || pending.isNotEmpty()) {
             main.postDelayed(request, 150)
             return

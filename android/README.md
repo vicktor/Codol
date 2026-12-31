@@ -1,10 +1,20 @@
 # Mi Còdol para Android
 
-Aplicación nativa en Kotlin para acompañar al [ESP32-S3 de la Waveshare AMOLED 1.75C](../amoled175/). Android proporciona los datos. El firmware calcula y anima la imagen, gestiona los gestos, escucha la palabra de activación y decide cuándo dormir. Actualiza el servidor de voz a la versión 2 para utilizar la conversación, el dictado y los permisos de Empremta de Còdol OS 0.2.
+Aplicación nativa en Kotlin para acompañar al [ESP32-S3 de la Waveshare AMOLED 1.75C](../amoled175/). Android proporciona los datos. El firmware calcula y anima la imagen, gestiona los gestos, escucha la palabra de activación y decide cuándo dormir. La versión 0.3 incluye un simulador local para ensayar antes de recibir la placa.
+
+## Prueba sin hardware
+
+1. Abre **Mi Còdol → Abrir simulador**. En el círculo de 466 × 466, desliza hacia arriba para entrar en las aplicaciones. Prueba PWR, BOOT y los gestos. Cambia entre USB y batería. El simulador comparte código C con la placa mediante JNI y usa el audio y los sensores del teléfono.
+2. Pulsa **Hablar** y permite el micrófono. Sin un servidor o sin activar la IA escucharás tu voz en modo eco local. En USB activa **Hola Còdol**, espera el tono y haz una pregunta. El entrenamiento es opcional. Prueba diez veces «Hola Còdol» y diez «Còdol» por separado, con frases parecidas y ruido como controles. Usa la puntuación y el motivo del rechazo para evaluar el resultado. El filtro por tono es experimental, no sirve para identificar personas.
+3. Prueba las animaciones de Pelusa y sus nueve bocas, los movimientos y el aviso simulado de la lavadora. El rendimiento de la pantalla y el consumo dependen del teléfono. Para medir autonomía, probar el enlace BLE o instalar una actualización se necesita la placa.
+4. Abre **Empremta** y sigue [la guía de conexión, casa y avisos](HUB03.md). En el simulador, **Activar IA** permite conversar con el servidor vinculado durante esa sesión. Espera al tono de escucha. La ventana entre preguntas es de 15 segundos, con un máximo de ocho turnos. Para la agenda, el correo o la memoria de Empremta usa **Consulta privada** y revisa los permisos.
+
+Desactiva el envío de audio para volver al eco local. Las consultas de tiempo real requieren red. Un aviso simulado no ejecuta órdenes domésticas.
+
 
 [![Tiempo, vinculación y aviso de ejemplo en el firmware](../pruebas/amoled175/Codol-Android.png)](../amoled175/)
 
-## Primera prueba
+## Primera prueba con placa
 
 1. Instala el [firmware de la 1.75C](https://github.com/vicktor/Codol/actions/workflows/amoled175.yml) siguiendo la [guía de la placa](../amoled175/). Elige el paquete normal para empezar. Deja conectado el USB. Pulsa **PWR 1,5 s** y toca la pantalla para probar las siete escenas en modo DEMO. PWR corto cierra la vista.
 2. En un teléfono Android 8 o posterior con Bluetooth LE, instala el APK de pruebas. Para obtenerlo desde [GitHub Actions](https://github.com/vicktor/Codol/actions/workflows/android.yml), abre la ejecución correcta y descomprime el artefacto **Mi-Codol-Android-debug**. Las compilaciones de depuración de máquinas distintas pueden llevar firmas diferentes. Utiliza siempre la misma máquina de compilación para conservar la firma entre actualizaciones.
@@ -27,7 +37,7 @@ Los controles avanzados aparecen con el firmware 0.2 y USB. La app conserva las 
 
 ### Configurar a Pelusa
 
-1. Pulsa **Leer ajustes de Còdol**. El borrador local y los ajustes de la placa son independientes. Selecciona la voz, el estilo y, si quieres, el proveedor. Primero habilita en el [servidor v2](../relay/) las claves y los proveedores admitidos. Solo la placa se conecta a este servidor.
+1. Pulsa **Leer ajustes de Còdol**. El borrador local y los ajustes de la placa son independientes. Selecciona la voz, el estilo y, si quieres, el proveedor. Primero habilita en el [servidor v2](../relay/) las claves y los proveedores admitidos. En la 0.3 el simulador y la pestaña Empremta también pueden conectarse con su propio token.
 2. **Conversación continua con USB** permite seguir preguntando cuando aparece «TE ESCUCHO». Hay 15 s para empezar y cada turno nuevo se envía al proveedor configurado. Un toque termina el seguimiento. En batería solo se abre una consulta cada vez.
 3. En Empremta, elige qué fuentes quieres autorizar. Hace falta configurar la cuenta en el servidor. Para consultar esos datos se exige USB, enlace activo y confirmación física. Los turnos manos libres no consultan correo ni agenda.
 4. Si te interesa que Pelusa anticipe un evento, habilita **Sugerencias de Pelusa** en el perfil y las sugerencias de la sesión en Sistema. La app puede avisar de lluvia al actualizar el parte, de una reunión en los próximos diez minutos de la agenda consultada o de un correo permitido. Configura las horas de silencio. Si coinciden, se desactiva el intervalo.
@@ -65,13 +75,13 @@ Datos meteorológicos de [Open-Meteo](https://open-meteo.com/) y nombres de luga
 
 ## Compilación y pruebas
 
-Abre este directorio como proyecto de Android Studio, con Android SDK 36, JDK 17 y Gradle 8.14.3. La aplicación usa las vistas y APIs de Android directamente, sin WebView ni dependencias de interfaz. Los módulos de JUnit y JSON para JVM solo se usan para las pruebas.
+Abre este directorio como proyecto de Android Studio, con Android SDK 36, JDK 17, Gradle 8.14.3, NDK 28.2.13676358 y CMake 3.22.1. Mantén las carpetas hermanas amoled175 y firmware al clonar el proyecto. La aplicación usa las vistas y APIs de Android directamente, sin WebView ni dependencias de interfaz. Los módulos de JUnit y JSON para JVM solo se usan para las pruebas.
 
 ```sh
 gradle :app:testDebugUnitTest :app:assembleDebug
 ```
 
-La alternativa local `./build-debug.sh` compila sin daemon de Gradle mediante aapt2, kotlinc y D8. Requiere Build Tools 36.0.0, Kotlin 2.2 y zip. Admite las variables JAVA_HOME, ANDROID_HOME, KOTLINC y KOTLIN_STDLIB (JAR de Kotlin 2.2.21). Guarda el APK y una clave de depuración local en build/. No uses esta clave para publicar. Para las pruebas sin red ejecuta `./test.sh` con org.json 20240303 en caché o su ruta en ORG_JSON_JAR. Desde la raíz del proyecto, `sh amoled175/test.sh` verifica el firmware y `bash pruebas/amoled175/tiempo.sh` genera una captura de 21 s con el código RGB565 y ffmpeg.
+La alternativa local `./build-debug.sh` compila sin daemon de Gradle mediante aapt2, kotlinc y D8. Requiere el mismo NDK y CMake, Build Tools 36.0.0, Kotlin 2.2, zip y ZXing core 3.5.4 en la caché de Gradle o en ZXING_JAR. Admite las variables JAVA_HOME, ANDROID_HOME, KOTLINC y KOTLIN_STDLIB (JAR de Kotlin 2.2.21). Guarda el APK y una clave de depuración local en build/. No uses esta clave para publicar. Para las pruebas sin red ejecuta `./test.sh` con org.json 20240303 en caché o su ruta en ORG_JSON_JAR. Desde la raíz del proyecto, `sh amoled175/test.sh` verifica el firmware y `bash pruebas/amoled175/tiempo.sh` genera una captura de 21 s con el código RGB565 y ffmpeg.
 
 Para comprobar el intercambio entre Kotlin y C, ejecuta `bash android/test-wire.sh` desde la raíz. El ensayo usa ASan y UBSan, con 4.480 tramas de Android a la placa y 768 de vuelta. Las pruebas de compatibilidad de tiempo y avisos están en `bash pruebas/amoled175/interop.sh`.
 
@@ -105,3 +115,8 @@ Los formatos y límites están definidos en [OsWire.kt](app/src/main/java/xyz/ba
 ## Validación física pendiente
 
 Probar en un teléfono y una 1.75C reales el primer vínculo, cancelación, pérdida de USB durante el PIN, nueva conexión, avisos con el móvil bloqueado, revocación del permiso, recuperación tras perder la red y reproducción de voz con Wi-Fi y BLE. Medir la corriente de reposo y durante una vista del tiempo, y los tiempos de transferencia del panel. Utilizar avisos ficticios hasta comprobar la privacidad y el destino.
+
+
+## Pruebas de la 0.3
+
+Desde la raíz, ejecuta `bash android/test-hub.sh` para comprobar los QR, avisos, permisos, compatibilidad del formato OTA y los mensajes BLE. `bash android/test-simulator.sh --voice` ejecuta el simulador nativo y el transporte con un servidor simulado. No conecta con cuentas reales. `bash android/test.sh` cubre ajustes, avisos, meteo y el protocolo anterior.

@@ -166,7 +166,7 @@ class AlertService : Service() {
                     else {
                         val locked = getSystemService(KeyguardManager::class.java)?.isDeviceLocked != false
                         // No sender, content, identifiers, times or reply tokens.
-                        val event = if (!locked && email && Desk.events && Desk.board(this).version==2)
+                        val event = if (!locked && email && Desk.events && Desk.board(this).version in 2..3)
                             listOf(OsWire.event(3)) else emptyList()
                         Desk.board(this).send(Wire.alert(app, locked)+event)
                     }

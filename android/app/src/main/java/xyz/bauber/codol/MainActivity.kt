@@ -63,7 +63,10 @@ class MainActivity : Activity() {
     private var draft: Candidate? = null
     private var page = 0
     private var interestedId = 0
-    internal val os2 get() = connected && link.version==2
+    internal val os2 get() = connected && link.version in 2..3
+    internal val os3 get() = connected && link.version==3
+    private lateinit var hub: Hub03
+    private lateinit var showSection: (Int) -> Unit
     private var codeDialog: AlertDialog? = null
     internal var resumed = false
     internal var connected = false
@@ -145,6 +148,7 @@ class MainActivity : Activity() {
         connected = Desk.ready
         device = DevicePanel(this)
         planner = Planner(this)
+        hub = Hub03(this)
         val windowBox = box().apply { setBackgroundColor(night) }
         val scroll = ScrollView(this).apply { isFillViewport = true }
         val tabs = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
@@ -168,7 +172,7 @@ class MainActivity : Activity() {
         }
         val title = box()
         title.label("Mi Còdol", 29, paper, true, 0)
-        connection = title.label("ESP32-S3   /   OS 0.2", 13, mint, true, 2)
+        connection = title.label("ESP32-S3   /   OS 0.3", 13, mint, true, 2)
         top.addView(title, LinearLayout.LayoutParams(0,-2,1f))
         val icon = ImageView(this).apply {
             setImageResource(R.drawable.pelusa)
@@ -178,8 +182,8 @@ class MainActivity : Activity() {
         windowBox.put(top)
         windowBox.put(tabs)
         windowBox.addView(scroll, LinearLayout.LayoutParams(-1,0,1f))
-        val pages = List(6) { box().also { root.put(it) } }
-        val names = listOf("Inicio","Pelusa","Agenda","Tiempo","Avisos","Sistema")
+        val pages = List(7) { box().also { root.put(it) } }
+        val names = listOf("Inicio","Pelusa","Agenda","Tiempo","Avisos","Sistema","Empremta")
         fun choose(index: Int) {
             page = index
             pages.forEachIndexed { i, body ->
@@ -198,6 +202,7 @@ class MainActivity : Activity() {
             }
             scroll.scrollTo(0,0)
         }
+        showSection = ::choose
         names.forEachIndexed { i, name ->
             val b = Button(this).apply {
                 text = name
@@ -212,6 +217,14 @@ class MainActivity : Activity() {
         }
         icon.contentDescription = "Volver al inicio"
         icon.setOnClickListener { choose(0) }
+        with(pages[0].card()) {
+            label("Pelusa en tu móvil",21,paper,true,0)
+            label("Prueba la pantalla, la voz y los gestos de la 1.75C sin conectar la placa.")
+            action("Abrir simulador",true) {
+                startActivity(Intent(this@MainActivity,SimulatorActivity::class.java))
+            }
+            action("Empremta y casa") { choose(6) }
+        }
         with(pages[0].card()) {
             state = label("Sin conexión", 20, paper, true, 0)
             label("Conecta la placa por USB. Mantén PWR unos 2,5 s y suelta cuando vayas a vincularla.")
@@ -228,6 +241,7 @@ class MainActivity : Activity() {
                 send(Wire.notice("DEMO", "PELUSA", "El enlace funciona. Toca para cerrar."))
             }
         }
+        hub.render(pages[6])
         device.home(pages[0])
         device.pelusa(pages[1])
         planner.render(pages[2])
@@ -297,7 +311,8 @@ class MainActivity : Activity() {
             label("El contenido solo se muestra en la placa después de revisarlo. Las respuestas se confirman aquí.", 13, peach)
         }
         setContentView(windowBox)
-        choose(savedInstanceState?.getInt("page",0)?.coerceIn(0,5) ?: 0)
+        choose(savedInstanceState?.getInt("page",0)?.coerceIn(0,6)
+            ?: if (intent.getBooleanExtra("hub03",false)) 6 else 0)
         state.text = Desk.status
         Desk.onStatus = { state.text = it }
         Desk.onCheck = { checkCode(it) }
@@ -318,6 +333,7 @@ class MainActivity : Activity() {
             connected = ready
             if (!ready) {
                 ++session
+                hub.disconnected()
                 draft=null
                 interestedId=0
                 device.disconnected()
@@ -346,6 +362,7 @@ class MainActivity : Activity() {
     }
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
+        if (hub.permission(code)) return
         if (code == 177) {
             if (results.firstOrNull()==PackageManager.PERMISSION_GRANTED && os2)
                 device.enableMedia()
@@ -384,7 +401,7 @@ class MainActivity : Activity() {
 
     internal fun sendOs(frames: List<ByteArray>): Boolean {
         if (!os2 || !resumed || getSystemService(KeyguardManager::class.java)?.isDeviceLocked!=false) {
-            say("Vincula la placa con Còdol OS 0.2 y desbloquea Android.")
+            say("Vincula la placa con Còdol OS 0.2 o posterior y desbloquea Android.")
             return false
         }
         if (link.send(frames)) return true
@@ -500,6 +517,8 @@ class MainActivity : Activity() {
         if (resumed && notice?.id!=interestedId) { draft=null; interestedId=0 }
         dictated.visible(connected && draft!=null && draft?.id==notice?.id && notice?.canReply==true)
         connection.text = when {
+            os3 -> "OS 0.3   ·   Conectado por Bluetooth"
+            os3 -> "OS 0.3   ·   Conectado por Bluetooth"
             os2 -> "OS 0.2   ·   Conectado por Bluetooth"
             connected -> "OS 0.1   ·   Funciones básicas"
             else -> "ESP32-S3   ·   Sin conexión"
@@ -543,7 +562,7 @@ class MainActivity : Activity() {
         dialog.secure()
     }
 
-    private fun compose(initial: String = "") {
+    internal fun compose(initial: String = "") {
         val n = NotificationRelay.latest(this)?.takeIf { it.canReply } ?: return
         val edit = input("Escribe tu respuesta").apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
@@ -582,6 +601,7 @@ class MainActivity : Activity() {
     @Suppress("OVERRIDE_DEPRECATION","DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
+        if (hub.result(requestCode,resultCode,data)) return
         if (resultCode != RESULT_OK || data==null) return
         when (requestCode) {
             180,181 -> data.data?.let { device.document(requestCode,it) }
@@ -589,9 +609,16 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra("hub03",false)) showSection(6)
+    }
+
     override fun onResume() {
         super.onResume()
         resumed = true
+        hub.resume()
         NotificationRelay.observe {
             sensitive?.dismiss()
             updateUi()
@@ -601,6 +628,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         resumed = false
+        hub.pause()
         NotificationRelay.observe(null)
         super.onPause()
     }
@@ -621,6 +649,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        hub.destroy()
         handler.removeCallbacksAndMessages(null)
         worker.shutdownNow()
         codeDialog?.dismiss()

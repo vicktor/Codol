@@ -1,0 +1,20 @@
+cmake_minimum_required(VERSION 3.22)
+project(codol_sim LANGUAGES C)
+set(ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../..")
+set(S3 "${ROOT}/amoled175/main")
+set(CORE "${ROOT}/firmware/main")
+add_library(codol_sim SHARED simulator.c
+    "${S3}/os175.c" "${S3}/companion175.c" "${S3}/sky175.c"
+    "${S3}/motion175.c" "${S3}/gravity175.c" "${S3}/wake175.c"
+    "${CORE}/face.c" "${CORE}/kws.c" "${CORE}/vad.c" "${CORE}/viseme.c")
+target_include_directories(codol_sim PRIVATE "${S3}" "${CORE}")
+target_compile_features(codol_sim PRIVATE c_std_11)
+target_compile_definitions(codol_sim PRIVATE CODOL_KWS_EMBEDDED=1 CODOL_COMPANION=1)
+target_compile_options(codol_sim PRIVATE -O2 -Wall -Wextra -fvisibility=hidden)
+target_link_libraries(codol_sim PRIVATE m)
+if(ANDROID)
+    target_link_options(codol_sim PRIVATE "-Wl,-z,max-page-size=16384")
+else()
+    find_package(JNI REQUIRED)
+    target_include_directories(codol_sim PRIVATE ${JNI_INCLUDE_DIRS})
+endif()
