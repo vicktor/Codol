@@ -1,6 +1,6 @@
 # Mi Còdol para Android
 
-Aplicación nativa en Kotlin para acompañar al [ESP32-S3 de la Waveshare AMOLED 1.75C](../amoled175/). Android proporciona los datos. El firmware calcula y anima la imagen, gestiona los gestos, escucha la palabra de activación y decide cuándo dormir. El asistente sigue usando su configuración de voz y el puente existente.
+Aplicación nativa en Kotlin para acompañar al [ESP32-S3 de la Waveshare AMOLED 1.75C](../amoled175/). Android proporciona los datos. El firmware calcula y anima la imagen, gestiona los gestos, escucha la palabra de activación y decide cuándo dormir. Actualiza el servidor de voz a la versión 2 para utilizar la conversación, el dictado y los permisos de Empremta de Còdol OS 0.2.
 
 [![Tiempo, vinculación y aviso de ejemplo en el firmware](../pruebas/amoled175/Codol-Android.png)](../amoled175/)
 
@@ -10,7 +10,41 @@ Aplicación nativa en Kotlin para acompañar al [ESP32-S3 de la Waveshare AMOLED
 2. En un teléfono Android 8 o posterior con Bluetooth LE, instala el APK de pruebas. Para obtenerlo desde [GitHub Actions](https://github.com/vicktor/Codol/actions/workflows/android.yml), abre la ejecución correcta y descomprime el artefacto **Mi-Codol-Android-debug**. Las compilaciones de depuración de máquinas distintas pueden llevar firmas diferentes. Utiliza siempre la misma máquina de compilación para conservar la firma entre actualizaciones.
 3. En la placa en espera, mantén **PWR 2,5 s** y suelta antes de 4 s. Pulsa **Conectar** en Android. Concede acceso a dispositivos cercanos. En Android 8 a 11, el escaneo BLE puede requerir permiso y servicios de ubicación. La aplicación busca el UUID de Còdol y usa el primer resultado. Si hay varias placas, activa solo la tuya.
 4. Si el sistema lo solicita, introduce el PIN que muestra Còdol. Una vez cifrado el enlace, compara el segundo código en las dos pantallas. Pulsa **Coincide** solo si es la placa correcta. Tocar el panel durante el enlace lo cancela. Hay 90 s desde la pulsación para terminar. Si falla con una placa que se ha restablecido, olvida el dispositivo en Android y vuelve a vincularlo.
-5. Pulsa **Probar aviso en la placa**. Deberías ver un aviso ficticio durante 10 s. Toca para cerrarlo. Para desconectar pulsa **Desconectar**, pon la placa boca abajo, mantén PWR 2,5 s o retira el cable USB. No hay reconexión automática.
+5. Pulsa **Probar aviso en la placa**. Deberías ver un aviso ficticio durante 10 s. Toca para abrir Avisos. Para desconectar pulsa **Desconectar**, pon la placa boca abajo, mantén PWR 2,5 s o retira el cable USB. No hay reconexión automática.
+
+## Mi Còdol 0.2
+
+Los controles avanzados aparecen con el firmware 0.2 y USB. La app conserva las funciones básicas de la versión 0.1. Si el dispositivo cambia a batería, termina la sesión. Para volver a enlazarlo, alimenta la placa por USB y mantén PWR 2,5 s.
+
+| Pestaña | Qué puedes hacer |
+|---|---|
+| Inicio | Vincular, sincronizar hora y zona, consultar batería y autorizar por sesión el control de música y «Buscar móvil». El aviso sonoro dura hasta 8 s y respeta el volumen actual. |
+| Pelusa | Elegir escritorio, esfera, segunda zona, sensibilidad, brillo, volumen, gestos y activación al levantar. Probar los 21 gestos y las nueve bocas, o encadenar hasta ocho gestos. |
+| Agenda | Iniciar el temporizador o Pomodoro, configurar la alarma diaria y preparar una nota, tareas o citas para la placa. |
+| Tiempo | Consultar la ciudad y enviar a Còdol el parte actual y hasta tres intervalos de previsión. |
+| Avisos | Elegir las aplicaciones, revisar un extracto y preparar una respuesta para una notificación compatible. |
+| Sistema | Ver diagnóstico, entrenar la frase, corregir la última detección, activar sugerencias, ajustar la red, abrir mantenimiento y exportar el perfil. |
+
+### Configurar a Pelusa
+
+1. Pulsa **Leer ajustes de Còdol**. El borrador local y los ajustes de la placa son independientes. Selecciona la voz, el estilo y, si quieres, el proveedor. Primero habilita en el [servidor v2](../relay/) las claves y los proveedores admitidos. Solo la placa se conecta a este servidor.
+2. **Conversación continua con USB** permite seguir preguntando cuando aparece «TE ESCUCHO». Hay 15 s para empezar y cada turno nuevo se envía al proveedor configurado. Un toque termina el seguimiento. En batería solo se abre una consulta cada vez.
+3. En Empremta, elige qué fuentes quieres autorizar. Hace falta configurar la cuenta en el servidor. Para consultar esos datos se exige USB, enlace activo y confirmación física. Los turnos manos libres no consultan correo ni agenda.
+4. Si te interesa que Pelusa anticipe un evento, habilita **Sugerencias de Pelusa** en el perfil y las sugerencias de la sesión en Sistema. La app puede avisar de lluvia al actualizar el parte, de una reunión en los próximos diez minutos de la agenda consultada o de un correo permitido. Configura las horas de silencio. Si coinciden, se desactiva el intervalo.
+5. Pulsa **Aplicar y confirmar en la placa** y comprueba la solicitud antes de pulsar BOOT. La operación sustituye el perfil completo. Puedes leerlo de nuevo para verificar el resultado. «Guardar borrador en Android» conserva las preferencias locales y la secuencia de gestos.
+
+### Entrenamiento, agenda y notas
+
+En **Sistema**, prueba primero el detector de serie. Pulsa **Iniciar recuento desde cero** y haz veinte intentos de cada frase en series separadas. Comprueba también qué ocurre al decir palabras parecidas o mantener una conversación normal. Un descarte puede ser ruido. «Sí era mi frase» y «Se activó por error» corrigen únicamente la última muestra disponible durante 15 s. No envían el audio del detector a Android. Para un perfil personal, elige una sola frase, pulsa **Entrenar en la placa**, confirma con BOOT y repítela tres veces después de los tonos.
+
+El permiso de calendario es opcional. Se consultan las próximas 24 horas cuando lo pides y solo se envían los títulos seleccionados tras revisión. La nota, los pendientes y las citas se adaptan a tres líneas de 18 caracteres por categoría. Los cambios de estado de las tareas en la placa duran esa sesión. Al cerrar el enlace se borra el contenido compartido del ESP32. El dictado iniciado en Android solicita reconocimiento local al teléfono, pero el servicio instalado podría usar su propia red.
+
+### Red, actualizaciones y copias
+
+En **Sistema** puedes enviar una red Wi-Fi de 2,4 GHz o restaurar la del instalador. Comprueba la red y confirma en la placa con BOOT. El ESP32 conserva las credenciales sin cifrar en la flash. Los cambios de red reinician el dispositivo. Para configurar el servidor y su token usa el instalador por USB.
+
+Pulsa **Activar mantenimiento en Còdol**, confirma con BOOT y abre **codol.local · OTA firmada** en la misma red. Se cerrará Bluetooth. Desde el navegador puedes descargar el informe JSON con PIN o instalar un archivo firmado por el propietario según la [guía OTA](../amoled175/#panel-web-y-actualizaciones-ota). La instalación requiere otra confirmación física. La copia JSON del perfil es distinta del informe de diagnóstico. Incluye ajustes y secuencia de gestos. Omite las credenciales, el cumpleaños, los permisos personales, las notas y los avisos. Al restaurar se obtiene un borrador local con las sugerencias desactivadas.
+
 
 ## Tiempo
 
@@ -27,7 +61,7 @@ Datos meteorológicos de [Open-Meteo](https://open-meteo.com/) y nombres de luga
 - **Mantener avisos al guardar el móvil** inicia un servicio visible de dispositivo conectado, solo para esta sesión. Android 13 y posteriores pedirán permiso para mostrar la notificación de control. Al llegar un aviso permitido, la placa muestra el nombre de la aplicación y «Nuevo aviso». Con el teléfono bloqueado solo se envía «Nuevo aviso». Puedes desconectar desde la notificación persistente. El sistema puede detener el servicio.
 - **Revisar para mostrar en Còdol** permite ver exactamente el extracto antes de compartirlo durante 10 s. Se adapta al alfabeto de la pantalla y a cuatro líneas de 18 caracteres de cuerpo. Evita usarlo si alguien puede ver la pantalla. Las conversaciones de voz, confirmaciones, menús y la privacidad de la placa tienen prioridad. Un acuse BLE confirma recepción, no que la pantalla esté libre.
 - **Responder desde Android** solo aparece si la aplicación de origen ofrece una acción de respuesta de texto compatible. Se revisan el destinatario, la aplicación, el texto y la vigencia antes de confirmar **Enviar**. La aplicación de origen gestiona la entrega. Nadie puede enviar una respuesta desde la placa o por voz mediante este enlace.
-- Los textos de avisos y borradores quedan fuera de Open-Meteo, Empremta y los modelos de voz. El teléfono conserva la selección de aplicaciones y la ciudad. El sistema y la placa guardan el vínculo BLE. Los avisos y el contenido de respuesta no se guardan en la memoria persistente de Còdol.
+- En un aviso compatible, selecciona «Con dictado» para dar permiso de respuesta a ese aviso concreto. Toca el aviso en Còdol, pulsa «Dictar» y espera al tono. El audio dictado en la placa se procesa en el servidor de voz y su proveedor. El aviso original no se incluye en el dictado. Pulsa «Revisar respuesta dictada en Còdol» en Android antes de decidir si envías el borrador. El teléfono conserva la selección de aplicaciones y la ciudad. El sistema y la placa guardan el vínculo BLE. Los avisos y el contenido de respuesta no se guardan en la memoria persistente de Còdol.
 
 ## Compilación y pruebas
 
@@ -39,17 +73,34 @@ gradle :app:testDebugUnitTest :app:assembleDebug
 
 La alternativa local `./build-debug.sh` compila sin daemon de Gradle mediante aapt2, kotlinc y D8. Requiere Build Tools 36.0.0, Kotlin 2.2 y zip. Admite las variables JAVA_HOME, ANDROID_HOME, KOTLINC y KOTLIN_STDLIB (JAR de Kotlin 2.2.21). Guarda el APK y una clave de depuración local en build/. No uses esta clave para publicar. Para las pruebas sin red ejecuta `./test.sh` con org.json 20240303 en caché o su ruta en ORG_JSON_JAR. Desde la raíz del proyecto, `sh amoled175/test.sh` verifica el firmware y `bash pruebas/amoled175/tiempo.sh` genera una captura de 21 s con el código RGB565 y ffmpeg.
 
-## Protocolo BLE v1
+Para comprobar el intercambio entre Kotlin y C, ejecuta `bash android/test-wire.sh` desde la raíz. El ensayo usa ASan y UBSan, con 4.480 tramas de Android a la placa y 768 de vuelta. Las pruebas de compatibilidad de tiempo y avisos están en `bash pruebas/amoled175/interop.sh`.
+
+## Protocolo BLE v2
 
 Servicio 615f436f-646f-4c17-9500-426175626572. Característica 615f436f-646f-4c17-9501-426175626572. Se requiere enlace cifrado con autenticación y clave de 16 bytes. Se usa una sola conexión con escrituras confirmadas de hasta 20 bytes. El PIN de emparejamiento y la comparación visual posterior son pasos diferentes.
 
 | Operación | Contenido |
 |---|---|
-| Lectura | C, versión binaria 1 y seis dígitos ASCII para comparar |
+| Lectura | C, versión binaria 2 y seis dígitos ASCII para comparar. Con la versión 1 solo se activan los controles anteriores |
 | V | Confirmación del usuario en Android |
 | W o w | 20 bytes. Tipo, WMO, día, °C + 100, sensación + 100, humedad, dos enteros sin signo de 16 bits en orden little endian para décimas de mm y km/h, hora, minuto y ciudad ASCII de 8 columnas. W abre la pantalla y w solo actualiza la copia |
 | N | Seis escrituras. Tipo N, índice de 0 a 5 y 18 caracteres por bloque. Solo se presenta el conjunto completo en orden y en menos de 5 s |
 | X | Descarta el aviso y los fragmentos pendientes |
+
+### Operaciones adicionales de la versión 2
+
+| Operación | Uso después de confirmar el vínculo |
+|---|---|
+| T | Segundos UTC de 32 bits y desplazamiento local en cuartos de hora |
+| P y S | P solicita una lectura del perfil. Escribir S propone un perfil completo que requiere BOOT |
+| F | Red en seis fragmentos de 18 bytes. Se confirma en la placa |
+| D | Estado de 20 bytes con evento de audio, batería, permisos activos, pantalla, métricas de voz y reposo |
+| A | Temporizadores, alarma, entrenamiento, diagnóstico, mantenimiento, galería, restauración de red o corrección de detección |
+| B y G | Señal opcional de contexto o secuencia de uno a ocho gestos |
+| L | Línea de nota, tareas, agenda o previsión con 18 columnas |
+| R | Identificador del aviso con permiso de respuesta. El borrador regresa en cuatro fragmentos de 14 bytes con el mismo identificador |
+
+Los formatos y límites están definidos en [OsWire.kt](app/src/main/java/xyz/bauber/codol/OsWire.kt) y [wire02.h](../amoled175/main/wire02.h). Los enteros multibyte usan orden little endian. Un enlace activo v2 solicita estado cada dos segundos y solo acelera para recoger fragmentos pendientes.
 
 ## Validación física pendiente
 
