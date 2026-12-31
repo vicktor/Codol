@@ -100,7 +100,9 @@ class TestInstall(unittest.TestCase):
         self.assertEqual(image.stat().st_size, 33554432)
         self.assertEqual(install.main(["--port", "/dev/cu.demo", "--eco"]), 0)
         self.assertIn("/dev/cu.demo", self.calls[-1])
-        self.assertEqual(self.cfg, b"\xff" * 4096)
+        self.assertEqual(self.cfg[:430], b"\xff" * 430)
+        self.assertNotEqual(self.cfg[430:446], b"\xff" * 16)
+        self.assertEqual(self.cfg[446:], b"\xff" * (4096 - 446))
         self.assertFalse(self.cfg_path.exists())
         self.assertEqual(sum("read_flash" in c for c in self.calls), 1)
         image.write_bytes(b"partial")
@@ -118,7 +120,8 @@ class TestInstall(unittest.TestCase):
             self.assertEqual(self.cfg[start:end], value.encode().ljust(end - start, b"\0"))
             self.assertNotIn(value, str(self.calls) + self.output.getvalue())
         self.assertEqual(self.cfg[426:430], struct.pack("<I", zlib.crc32(self.cfg[:426])))
-        self.assertEqual(self.cfg[430:], b"\xff" * (4096 - 430))
+        self.assertNotEqual(self.cfg[430:446], b"\xff" * 16)
+        self.assertEqual(self.cfg[446:], b"\xff" * (4096 - 446))
         self.assertFalse(self.cfg_path.exists())
 
     def test_wifi_only(self):

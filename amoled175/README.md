@@ -8,9 +8,58 @@ Firmware de prototipo para la **1.75C de 32 MB de flash y 8 MB de PSRAM**. Las r
 |---|---|
 | USB conectado, incluso con la batería llena | Saluda, respira y parpadea. Espera «Hola Còdol», «Còdol» o un toque. No se duerme por inactividad. |
 | Solo batería | Apaga el panel, detiene el audio y entra en reposo profundo. Un toque despierta la placa y abre una consulta sin frase previa. Espera el tono antes de hablar. |
-| Consulta | Escucha hasta una pausa o un máximo de 8 s de audio. Sin voz durante 8 s cancela el turno. Un toque mientras escucha también cancela. |
-| Respuesta | Anima el halo y estima las nueve formas de la boca a partir del audio que llega al altavoz. No acepta interrupciones por voz durante el envío y la reproducción. Al terminar vuelve a escuchar en USB o se duerme en batería. |
-| Cambio de alimentación | Al quitar el cable deja la escucha de fondo y permite terminar una consulta ya iniciada. En reposo comprueba la alimentación cada 4 s. Al conectar el cable puede tardar ese intervalo más el arranque en aparecer. |
+| Consulta | Escucha hasta una pausa o un máximo de 8 s de audio. Un toque durante la escucha cancela. |
+| Respuesta | Anima el halo y estima las nueve formas de la boca del audio del altavoz. Con conversación en USB puede abrir otro turno. |
+| Cambio de alimentación | Al quitar el cable se cierra la escucha de fondo y se cancela el seguimiento. En reposo comprueba el USB cada 4 s. |
+
+## Còdol OS 0.2
+
+[![Dieciséis vistas dibujadas por el firmware con datos de ejemplo](../pruebas/amoled175/OS02.png)](../pruebas/amoled175/OS02.png)
+
+La imagen se genera con el código C del ESP32-S3 y el mismo escalado de la placa. Los datos son de prueba. Puedes repetirla con `bash pruebas/amoled175/os02.sh` desde la raíz.
+
+### Primera prueba en la mesa
+
+1. Instala el [kit estándar de la 1.75C](https://github.com/vicktor/Codol/actions/workflows/amoled175.yml) por USB con las instrucciones de abajo. Empieza en eco si aún no has configurado el servidor. Verás a Pelusa y podrás oír tu propia voz.
+2. Desliza hacia arriba y recorre el menú en horizontal. En Diagnóstico, revisa la memoria, toca los colores y prueba los dos canales de entrada, la inclinación, el giro y los tonos. El sensor de temperatura mide el chip. La temperatura exterior procede del parte meteorológico.
+3. Mantén PWR 2,5 s y enlaza [Mi Còdol 0.2 para Android](https://github.com/vicktor/Codol/tree/main/android). Compara las cifras de ambos dispositivos. Sincroniza la hora y lee los ajustes de la placa antes de editar el perfil. Solo una nueva pulsación de BOOT confirma los ajustes, la red o un entrenamiento solicitado por el móvil. Tocar la pantalla los cancela.
+4. Si vas a usar IA, actualiza primero el [servidor de voz al protocolo v2](https://github.com/vicktor/Codol/tree/main/relay). Configura la opción 2 del instalador. Prueba «Hola Còdol», espera al tono y pregunta «¿Cuántos huevos hay en una docena?». Cuando veas **TE ESCUCHO**, pregunta «¿Y en dos?» sin repetir la activación.
+5. Quita el cable. La placa cierra el enlace, apaga la pantalla y entra en reposo al terminar la actividad. Toca para preguntar una vez. Para abrir las apps sin consulta usa PWR corto o levanta e inclina la placa con el perfil que admite el gesto.
+
+### Navegar con un dedo
+
+| En la pantalla de inicio | Qué ocurre |
+|---|---|
+| Hacia arriba | Abre tres páginas de aplicaciones. Desliza a los lados para cambiar de página o pestaña. |
+| Hacia abajo | Abre Control. Toca las barras de brillo y volumen o los accesos a micro, enlace, panel y escritorio. |
+| Hacia la izquierda | Abre el último parte del tiempo o una demostración identificada como tal. |
+| Hacia la derecha | Abre Avisos. Toca un aviso entrante para ver las acciones disponibles. |
+| Tocar brevemente | Abre el micrófono para una pregunta si está habilitado. Durante la conversación, toca para cancelarla. |
+| Doble toque | Regresa a Pelusa durante 15 s desde las vistas que admiten doble toque. En la calculadora, la alarma y el panel de control cada toque actúa de inmediato. |
+| Acariciar de un lado al otro | Pelusa responde con un abrazo en USB. |
+
+En una aplicación, desliza hacia abajo para volver al inicio. Toca el título para volver al menú. Tras 8 s de inactividad en batería se cierra la vista y se vuelve al reposo. En USB se vuelve al escritorio a los 40 s.
+
+**Escritorio.** Elige Pelusa, Reloj, Ambiente, Trabajo, Información o Noche. El reloj tiene tres diseños y zona secundaria. La zona que envía Android es el desplazamiento UTC de ese momento. Vuelve a sincronizar al viajar o al cambiar el horario de verano. Las vistas estáticas reutilizan la imagen de la AMOLED y el brillo se atenúa a los 30 s de inactividad. Las reacciones de Pelusa aprovechan la hora, el último parte, el nivel de sonido y los gestos. Las sugerencias recibidas del móvil son opcionales y respetan las horas de silencio.
+
+**Herramientas locales.** Hay dos cuentas atrás independientes y un cronómetro en la tercera pestaña, alarma diaria con repetición a los cinco minutos, Pomodoro de 25 y 5 minutos, calculadora con tres decimales y calendario. Cada bloque de concentración requiere iniciar el siguiente. El cronómetro y los plazos relativos sobreviven al reposo profundo, pero se pierden al cortar la alimentación o reiniciar para mantenimiento. El ajuste diario se guarda en flash. La hora debe estar sincronizada. Las alarmas aprovechan la comprobación de USB ya existente cada 4 s y el arranque añade latencia. Boca abajo se silencian y se dan por atendidas. Una operación que ocupe todo el minuto de la alarma puede impedir el aviso. No dependas de este prototipo para alarmas críticas.
+
+**Con el teléfono enlazado.** Puedes ver hasta tres citas, tres tareas, una nota y la previsión. Marcar una tarea en la placa solo afecta a esa sesión. Las notas y tareas se borran de la placa al cerrar el enlace. Para reproducir, cambiar de pista o localizar el móvil, habilita los controles en Android. Los avisos visibles caducan a los 10 s. Si el aviso permite respuesta y Android la habilita, toca **Dictar**, habla tras el tono y revisa el borrador en el móvil. Solo Android puede enviarlo tras tu confirmación. El límite es de 56 bytes para respuestas y 192 para notas dictadas en la placa. El dictado requiere la ruta `/dictate` del servidor y simplifica los acentos.
+
+### Conversación y privacidad
+
+La frase de activación se compara localmente. Con IA y conversación continua en USB, tras una respuesta audible tienes 15 s para empezar el siguiente turno y hasta 8 s de audio por pregunta. El servidor conserva hasta tres turnos anteriores en memoria durante un máximo de 60 s de inactividad. El audio de una consulta se envía al proveedor configurado y puede generar coste. Una despedida reconocida, un toque, el silencio prolongado, el modo privado o retirar USB cierran la conversación. La cancelación no puede recuperar datos ya transmitidos. Desactiva «Conversación continua con USB» si solo quieres una pregunta por activación.
+
+El servidor valida la respuesta completa del proveedor antes de entregar bloques de audio. En USB la placa puede reproducirlos durante la descarga. El detector de interrupciones estima el eco dominante del altavoz y busca voz residual. Si detiene la respuesta se oye un tono. Formula la pregunta después del tono. El trozo que interrumpió a Pelusa se descarta. La precisión con reverberación queda por medir. Con batería se apaga la radio tras descargar y se enciende únicamente la salida para reproducir.
+
+En Android puedes elegir sensibilidad, revisar el último resultado y corregirlo durante 15 s. La corrección ajusta el umbral de esa sesión con límites. Los tres ejemplos de entrenamiento se guardan aparte. Evalúa aciertos y falsas activaciones por separado. La puntuación del clasificador y la similitud del perfil personal usan escalas distintas.
+
+**Empremta.** El acceso está desactivado inicialmente. Requiere el servidor configurado, la selección de agenda o correo en los ajustes, USB, el móvil enlazado y confirmación física. Las preguntas manos libres y los dictados no consultan esas fuentes. Las consultas personales se procesan de una en una y sin historial. La autorización del dispositivo no identifica al hablante. Usa una instancia privada del servidor y un token exclusivo.
+
+**Red y mantenimiento.** La red enviada desde Android se guarda en NVS tras confirmar con BOOT. «Restaurar red del instalador» elimina la preferencia. Volver a instalar por USB con ajustes nuevos de red, voz o eco invalida la preferencia anterior. Una actualización OTA o de firmware sin configuración la conserva. Las credenciales de este prototipo permanecen sin cifrar en la flash. Cambia las contraseñas y revoca el token antes de entregar la placa a otra persona.
+
+En USB abre mantenimiento, introduce el PIN en [codol.local](http://codol.local) y descarga el diagnóstico JSON. Contiene una instantánea numérica anterior al reinicio y la señal Wi-Fi de mantenimiento. Omite audio, texto, claves e identificadores personales. Los sondeos y tiempos estimados sirven para comparar perfiles. Para saber cuántas horas dura la batería hay que medir una descarga real.
+
 
 ## El tiempo y los avisos en la pantalla de la 1.75C
 
@@ -36,8 +85,8 @@ Con la pantalla de frente, PWR es el botón superior y BOOT el inferior. Espera 
 | PWR entre 1 y menos de 2 s | En espera, abre el último parte del tiempo. Sin datos recientes, muestra una escena marcada DEMO. |
 | PWR entre 2 y menos de 4 s | Con USB y en espera, abre o cierra la sesión de Mi Còdol para Android. Suelta hacia los 2,5 s. |
 | PWR durante 4 s | El AXP2101 puede cortar la alimentación aunque la aplicación esté ocupada. Evita pulsarlo durante la instalación. Después del apagado enciende con PWR. |
-| BOOT | Pregunta sin decir «Hola Còdol». Espera al tono. Si ya está escuchando cancela la toma. Si hay una confirmación pendiente, responde a esa petición. |
-| Doble BOOT | Pide el resumen de hoy a Empremta. Reproduce la respuesta incluso con el micro silenciado y muestra las citas pendientes, la hora de la siguiente y los correos de hoy durante 8 s. Con volumen cero solo muestra los datos. |
+| BOOT | Si hay una confirmación pendiente, responde a esa petición. Mientras escucha, cancela. En espera, inicia una consulta. Si hay acceso personal configurado y el móvil enlazado, solicita otra pulsación para autorizarlo. |
+| Doble BOOT | Con USB y Android enlazado, solicita confirmación para el resumen de hoy de Empremta. Se reproduce en voz alta aunque el micro esté silenciado. Con volumen cero solo muestra los datos permitidos. |
 | BOOT desde 1,2 s y menos de 3 s | Avanza por la galería en espera con USB. |
 | BOOT desde 3 s | Al soltarlo en espera con USB, abre el modo de mantenimiento para [codol.local](http://codol.local). |
 
@@ -49,9 +98,9 @@ Puedes probar las pulsaciones con el ratón o con **Botones ▾** en el [simulad
 
 ## Gestos al responder
 
-Con alimentación USB, gestos activos y volumen audible, el [servidor de voz](../relay/) puede indicar una reacción al terminar la respuesta. Pelusa conserva la sincronización de la boca mientras habla y después muestra un gesto breve de abrazo, felicitación, cumpleaños, duda, pregunta, correo o calendario. Dura hasta 1,4 segundos y permite seguir escuchando la activación. En batería se mantiene el reposo al acabar el audio. El resumen del día conserva su propia pantalla.
+Al cerrar el último turno, con alimentación USB, gestos activos y volumen audible, el [servidor de voz](../relay/) puede indicar una reacción al terminar la respuesta. Pelusa conserva la sincronización de la boca mientras habla y después muestra un gesto breve de abrazo, felicitación, cumpleaños, duda, pregunta, correo o calendario. Dura hasta 1,4 segundos y permite seguir escuchando la activación. En batería se mantiene el reposo al acabar el audio. El resumen del día conserva su propia pantalla.
 
-Para probarlo en la placa, habilita **Gestos** y pregunta por una celebración. Verifica que la boca se mueva mientras habla, que el toque y los botones interrumpan la reacción, y que al quitar USB se respete el reposo. La elección del gesto depende de las palabras de la respuesta. El firmware admite también servidores que devuelvan solo audio. Queda por medir el comportamiento y el consumo en la 1.75C real.
+Para probarlo en la placa, habilita **Gestos** y pregunta por una celebración. Verifica que la boca se mueva mientras habla, que el toque y los botones interrumpan la reacción, y que al quitar USB se respete el reposo. La elección del gesto depende de las palabras de la respuesta. La cabecera de gesto es opcional en el servidor v2. Queda por medir el comportamiento y el consumo en la 1.75C real.
 
 ## Levantar Còdol y los gestos de Pelusa
 
@@ -76,7 +125,7 @@ Puedes probarlo ahora en el [simulador de Mac](../prototipo/mac/) con **Simular 
 
 El [esquema de la 1.75C](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.75C/blob/82f19733b9480e1c5f4fd843e996497605f286be/hardware/schematic/ESP32-S3-Touch-AMOLED-1.75C-schematic.pdf) enlaza QMI_INT1 con GPIO21. El táctil sigue en GPIO11. Los dos están configurados como entradas de despertar EXT1 por nivel bajo. Se mantiene la comprobación de USB cada 4 s. Aprovecha ese arranque para comprobar también el indicador de movimiento retenido. Si INT1 queda bajo se omite esa entrada para evitar un bucle de reinicios. No se toca GPIO38, usado por la pantalla.
 
-El [QMI8658C](https://files.waveshare.com/wiki/common/QMI8658C.pdf) se configura sin giroscopio. En reposo usa detección de movimiento a 11 Hz, umbral inicial de 150 mg y tres muestras de inhibición. En uso el acelerómetro funciona a 128 Hz. Tras varios movimientos descartados seguidos se suspende temporalmente el despertar por movimiento hasta 15 intervalos del temporizador, unos 60 s. Durante esa pausa se conserva el toque. El gasto típico de referencia del sensor a 11 Hz es 35 µA a 1,8 V y 25 °C según la tabla 14. La placa alimenta el sensor a 3,3 V. Hay que medir la placa completa, los arranques y el tiempo encendido.
+El [QMI8658C](https://files.waveshare.com/wiki/common/QMI8658C.pdf) mantiene apagado el giroscopio salvo para una lectura de diagnóstico en USB. En reposo usa detección de movimiento a 11 Hz, umbral inicial de 150 mg y tres muestras de inhibición. En uso el acelerómetro funciona a 128 Hz. Tras varios movimientos descartados seguidos se suspende temporalmente el despertar por movimiento hasta 15 intervalos del temporizador, unos 60 s. Durante esa pausa se conserva el toque. El gasto típico de referencia del sensor a 11 Hz es 35 µA a 1,8 V y 25 °C según la tabla 14. La placa alimenta el sensor a 3,3 V. Hay que medir la placa completa, los arranques y el tiempo encendido.
 
 Los tres kits usan el mismo instalador. El archivo `perfil.txt` identifica la configuración. Los botones y el táctil se mantienen en los tres.
 
@@ -121,11 +170,11 @@ Si hay varios puertos o ya tienes esptool 4.9.0 en un entorno Python, ejecuta `p
 
 Configura antes el [servidor de Còdol](https://github.com/vicktor/Codol/tree/main/relay) con su clave de proveedor, un token propio para el dispositivo y un proxy HTTPS con certificado válido. La dirección del servidor debe ser accesible desde la placa. `127.0.0.1` apuntaría a la propia placa.
 
-Con la opción **2**, introduce el SSID de 2,4 GHz, la contraseña WPA2, la URL completa que termina en `/voice` y el token del puente de 32 a 128 caracteres. Las entradas no se muestran. Las claves de OpenAI, Gemini y Empremta se quedan en el servidor. El proveedor se cambia allí sin volver a instalar el firmware. La configuración de red y el token se guardan **sin cifrar en la flash**. Usa un token revocable y retíralo antes de compartir el dispositivo. Para borrar estos datos de Còdol usa la opción 1.
+Con la opción **2**, introduce el SSID de 2,4 GHz, la contraseña WPA2, la URL completa que termina en `/voice` y el token del puente de 32 a 128 caracteres. Las entradas no se muestran. Las claves de OpenAI, Gemini y Empremta se quedan en el servidor. Para cambiar de proveedor desde Android, configura ambas claves y activa `CODOL_ALLOW_PROVIDER_SWITCH=1` en el servidor. La configuración de red y el token se guardan **sin cifrar en la flash**. Usa un token revocable y retíralo antes de compartir el dispositivo. Para borrar estos datos de Còdol usa la opción 1.
 
 El [acceso personal](https://github.com/vicktor/Codol/tree/main/relay#consultar-empremta) está desactivado por defecto. Permite preguntar por correos y citas sincronizadas en una cuenta. Actívalo solo en un lugar privado. La frase de activación no identifica a la persona. Cualquiera cerca de la placa podría pedir y oír información personal. El panel web no gestiona estas credenciales.
 
-La detección de frase es local. El turno posterior al tono se manda al servidor solo con IA configurada y puede tener coste. Una activación accidental también puede abrir ese turno. Toca para cancelarlo antes de terminar la frase. La placa muestra **ESCUCHO IA**, **CONSULTA IA** y **VOZ IA**. En modo local indica **ECO**. La Wi-Fi se activa para la consulta y se detiene después. Cada pregunta es independiente. El audio es mono a 16 kHz, con hasta 20 s de respuesta. El prototipo usa un canal de los micrófonos y descarta la entrada durante la reproducción para no activarse con su propia voz.
+La detección de frase es local. El turno posterior al tono se manda al servidor solo con IA configurada y puede tener coste. Una activación accidental también puede abrir ese turno. Toca para cancelarlo antes de terminar la frase. La placa muestra **ESCUCHO IA**, **CONSULTA IA** y **VOZ IA**. En modo local indica **ECO**. La Wi-Fi se activa para la consulta y se detiene después. En USB el seguimiento de conversación es opcional. En batería cada pregunta es independiente. El audio es mono a 16 kHz, con hasta 20 s de respuesta. El prototipo usa un canal para voz y mide ambos en diagnóstico. La señal captada mientras habla Pelusa se descarta después de analizar la interrupción.
 
 ## Panel web y actualizaciones OTA
 
@@ -158,7 +207,7 @@ Con Pelusa en espera y el USB conectado, mantén **BOOT** unos 1,5 s y suéltalo
 
 ## Personalizar la activación en USB
 
-El detector de serie reconoce ambas formas sin entrenamiento. Es un clasificador pequeño de la placa, diferente del modelo de Whisper del Mac. Si falla con tu voz puedes probar un perfil personal.
+El detector de serie está entrenado para ambas formas. Es un clasificador pequeño de la placa, diferente del modelo de Whisper del Mac. Si falla con tu voz puedes probar un perfil personal.
 
 - Con el micro activo y fuera de la galería, mantén pulsada la pantalla entre 2 y 5 segundos. Suelta y di la misma frase tras cada tono. Los tres puntos muestran el progreso. Evita mezclar «Còdol» y «Hola Còdol».
 - Al completar tres tomas se guarda el perfil local en lugar del detector de serie. Una toma rechazada se repite. Un toque breve cancela el entrenamiento y recupera el perfil anterior. El perfil guarda características acústicas, sin grabaciones completas.

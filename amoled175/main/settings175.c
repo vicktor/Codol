@@ -39,24 +39,46 @@ bool settings175_valid(const settings175_t *s) {
 }
 
 #ifdef ESP_PLATFORM
+/* Bind the optional BLE override to this installation. A new USB config
+ * replaces it, even when reinstalling the same SSID or selecting echo.
+ * The layout and CRC of the first 430 bytes remain backwards compatible. */
+typedef struct { uint8_t generation[16], wifi[108]; } override175_t;
+static uint8_t generation[16];
+static bool generation_ok;
+esp_err_t settings175_override(nvs_handle_t nv,const uint8_t *wifi) {
+    if(!generation_ok || !wifi || !wire02_wifi(wifi)) return ESP_ERR_INVALID_STATE;
+    override175_t net;
+    memcpy(net.generation,generation,sizeof generation);
+    memcpy(net.wifi,wifi,sizeof net.wifi);
+    esp_err_t e=nvs_set_blob(nv,"wifi_v2",&net,sizeof net);
+    memset(&net,0,sizeof net);
+    return e;
+}
 bool settings175_load(void) {
     const esp_partition_t *part=esp_partition_find_first(ESP_PARTITION_TYPE_DATA,0x40,"settings");
+    generation_ok=part && esp_partition_read(part,sizeof settings175,generation,sizeof generation)==ESP_OK;
     bool base=part && esp_partition_read(part,0,&settings175,sizeof settings175)==ESP_OK &&
               settings175_network(&settings175);
     if(!base) memset(&settings175,0,sizeof settings175);
     bool voice=base && settings175_valid(&settings175);
     /* An explicit Wi-Fi override never supplies or re-enables relay credentials. */
     nvs_handle_t nv;
-    if(nvs_open("codol175",NVS_READONLY,&nv)==ESP_OK) {
-        uint8_t w[108]={0}; size_t size=sizeof w;
-        if(nvs_get_blob(nv,"wifi_v2",w,&size)==ESP_OK && size==sizeof w && wire02_wifi(w)) {
+    if(nvs_open("codol175",NVS_READWRITE,&nv)==ESP_OK) {
+        override175_t net={0};
+        size_t size=sizeof net;
+        uint8_t *w=net.wifi;
+        esp_err_t e=nvs_get_blob(nv,"wifi_v2",&net,&size);
+        if(e==ESP_OK && generation_ok && size==sizeof net &&
+           !memcmp(net.generation,generation,sizeof generation) && wire02_wifi(w)) {
             memcpy(settings175.magic,"CODOL175",8);
             memcpy(settings175.ssid,w,33);
             memcpy(settings175.password,w+33,64);
             uint32_t crc=esp_rom_crc32_le(0,(const uint8_t *)&settings175,offsetof(settings175_t,crc));
             memcpy(settings175.crc,&crc,4);
+        } else if(e==ESP_OK && generation_ok && nvs_erase_key(nv,"wifi_v2")==ESP_OK) {
+            (void)nvs_commit(nv);
         }
-        memset(w,0,sizeof w);
+        memset(&net,0,sizeof net);
         nvs_close(nv);
     }
     if(!voice || !settings175_valid(&settings175)) {

@@ -48,7 +48,7 @@ typedef struct {
 } os175_diag_t;
 typedef struct {
     enum os_page175 page;
-    uint32_t since,epoch,notice_at;
+    uint32_t since,epoch,notice_at,revision;
     bool usb,linked,muted,online,charging,sky_valid,can_reply,show_pet;
     int battery,brightness,volume;
     weather175_t sky;
@@ -65,6 +65,18 @@ typedef struct {
     char note[193],notice[NOTICE175_LEN+1];
 } os175_t;
 
+/* Private text never enters the render cache. Use os175_line/notice/forget
+ * for changes to it. Set valid=false whenever a different renderer ran. */
+typedef struct {
+    bool valid;
+    uint32_t revision,stamp;
+    uint16_t flags;
+    enum os_page175 page;
+    int battery,brightness,volume,temp;
+    uint8_t humidity,menu,slide,slot;
+    os175_saved_t saved;
+} os175_cache_t;
+
 void os175_touch_reset(os175_touch_t *s,uint32_t now);
 enum os_gesture175 os175_touch(os175_touch_t *s,bool active,int x,int y,uint32_t now);
 void os175_load(os175_t *o,os175_saved_t saved,os175_timers_t timers);
@@ -78,4 +90,5 @@ enum os_action175 os175_tick(os175_t *o,uint32_t now,uint32_t epoch);
 enum os_action175 os175_action(os175_t *o,uint8_t action,uint32_t value,uint32_t now);
 enum os_action175 os175_input(os175_t *o,enum os_gesture175 g,int x,int y,uint32_t now);
 bool os175_visible(const os175_t *o);
+bool os175_redraw(os175_cache_t *cache,const os175_t *o,uint32_t now);
 void os175_draw(uint16_t *pixels,const os175_t *o,uint32_t now);

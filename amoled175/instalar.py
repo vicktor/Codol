@@ -205,7 +205,9 @@ def main(argv=None):
         if config is not None:
             cfg = Path(temp) / "config.bin"
             cfg.touch(mode=0o600)
-            cfg.write_bytes(config)
+            # A fresh provisioning ID invalidates older Wi-Fi overrides in NVS.
+            # No config write on firmware-only updates, including OTA.
+            cfg.write_bytes(config[:430] + os.urandom(16) + config[446:])
             files.extend([hex(CONFIG), str(cfg)])
         # Reset the boot selector so an older OTA app cannot override the USB
         # installation. Never flash the private key or overwrite NVS/profiles.

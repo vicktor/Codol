@@ -283,6 +283,56 @@ static void rendering(void) {
     capture(2000);
     assert(!pixels[1]);
 }
+static void redraw(void) {
+    reset();
+    os175_cache_t cache={0};
+    move(OS_UP);
+    assert(os175_redraw(&cache,&o,1000));
+    for(unsigned t=1040;t<9000;t+=40) {
+        os175_tick(&o,t,t/1000);
+        assert(!os175_redraw(&cache,&o,t)); /* the launcher need only draw once */
+    }
+    cache.valid=false;
+    assert(os175_redraw(&cache,&o,9000));
+    o.page=OS_CALC;
+    assert(os175_redraw(&cache,&o,9001));
+    calc(13);
+    assert(os175_redraw(&cache,&o,9002));
+    o.page=OS_NOTES;
+    o.linked=o.usb=o.online=true;
+    os175_line(&o,1,"UNO",3);
+    assert(os175_redraw(&cache,&o,9003));
+    os175_line(&o,1,"DOS",3);
+    assert(os175_redraw(&cache,&o,9004));
+    o.page=OS_INBOX;
+    os175_notice(&o,"UNO",9100);
+    assert(os175_redraw(&cache,&o,9100));
+    os175_notice(&o,"DOS",9100);
+    assert(os175_redraw(&cache,&o,9100));
+    o.can_reply=true;
+    assert(os175_redraw(&cache,&o,9100));
+    assert(!os175_redraw(&cache,&o,19099));
+    assert(os175_redraw(&cache,&o,19100)); /* even if the state task is busy */
+    os175_forget(&o);
+    assert(os175_redraw(&cache,&o,19101));
+    o.page=OS_CLOCK;
+    assert(os175_redraw(&cache,&o,19102));
+    assert(!os175_redraw(&cache,&o,19103));
+    o.epoch++;
+    assert(os175_redraw(&cache,&o,19104));
+    o.saved.face=1;
+    assert(os175_redraw(&cache,&o,19105));
+    o.page=OS_CALENDAR;o.saved.local_q=4;o.epoch=1735689600u-3601;
+    assert(os175_redraw(&cache,&o,19106));
+    o.epoch++;
+    assert(os175_redraw(&cache,&o,19107));
+    o.page=OS_DIAG;
+    assert(os175_redraw(&cache,&o,19108));
+    assert(os175_redraw(&cache,&o,19109));
+    o.page=OS_HOME;o.saved.desk=2;o.sky_valid=true;
+    assert(os175_redraw(&cache,&o,19110));
+    assert(os175_redraw(&cache,&o,19111));
+}
 static uint32_t seed=0x5ade223b;
 static uint32_t rnd(void) {
     seed^=seed<<13;
@@ -332,6 +382,7 @@ int main(void) {
     calculator();
     phone();
     rendering();
+    redraw();
     random_events();
     printf("OS 0.2 OK · gestos, vistas, agenda, calculadora, relojes, alarmas, privacidad y avisos (%zu B)\n",sizeof o);
 }

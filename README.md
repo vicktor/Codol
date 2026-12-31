@@ -2,6 +2,18 @@
 
 Prototipo de asistente de voz con ESP32-S3, pantalla circular táctil y un perfil de activación entrenable en el propio dispositivo. En el reverso de la placa figura **bauber.xyz 2027**.
 
+## Còdol OS 0.2 para la Waveshare 1.75C
+
+[![Aplicaciones y escritorios renderizados por el firmware](pruebas/amoled175/OS02.png)](amoled175/#còdol-os-02)
+
+**Desliza hacia arriba para abrir las apps y hacia abajo para ajustar la placa.** Con USB, Pelusa puede escuchar preguntas consecutivas durante 15 s después de responder. Con batería, toca para una sola consulta o pulsa PWR para abrir el menú sin encender el audio.
+
+- [Instalación, gestos y primeras pruebas](amoled175/) · [Kits de firmware](https://github.com/vicktor/Codol/actions/workflows/amoled175.yml)
+- [Mi Còdol para Android](android/) · [APK de pruebas](https://github.com/vicktor/Codol/actions/workflows/android.yml)
+- [Servidor de voz v2](relay/) para OpenAI o Gemini, dictado y acceso opcional a Empremta. Actualiza el servidor antes que el firmware si usas voz en línea.
+
+Las imágenes se han generado con datos simulados. Falta medir la autonomía, el audio y el rendimiento en la placa física. El [script de las 16 vistas](pruebas/amoled175/os02.sh) usa el código C del dispositivo.
+
 ## Probar Còdol hoy
 
 [![Pelusa en ocho estados de la 1.75C](pruebas/amoled175/Pelusa-175.png)](pruebas/amoled175/)
@@ -37,7 +49,7 @@ En el Mac abre [Con_IA.command](prototipo/mac/Con_IA.command), elige OpenAI, Gem
 
 Con OpenAI o Gemini, las pruebas de voz, el saludo y las preguntas pueden consumir crédito. En manos libres se envían automáticamente la pregunta, la personalidad y hasta tres turnos anteriores. Para consultar el correo o la agenda con [Empremta](relay/#consultar-empremta), elige **Modo manual** y confirma cada envío. [Guía de la prueba en Mac](prototipo/mac/#hablar-con-openai-o-gemini).
 
-En la placa elige la opción **2** del instalador y configura el [servidor HTTPS](relay/). El servidor guarda las claves y decide el proveedor. En batería no se consulta Empremta en segundo plano. La voz de activación no identifica al hablante. Cualquier persona cerca del dispositivo podría pedir y oír información personal.
+En la placa elige la opción **2** del instalador y configura el [servidor HTTPS](relay/). El servidor guarda las claves y limita qué proveedores y fuentes se pueden utilizar. En la 1.75C con Còdol OS 0.2, Empremta requiere USB, móvil enlazado, permisos y confirmación con BOOT. La voz de activación no identifica al hablante.
 
 ### Actualizar la AMOLED 1.75C por Wi-Fi
 

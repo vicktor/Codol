@@ -11,3 +11,8 @@ extern char auth175[136];
 bool settings175_network(const settings175_t *s);
 bool settings175_valid(const settings175_t *s);
 bool settings175_load(void);
+
+#ifdef ESP_PLATFORM
+#include "nvs.h"
+esp_err_t settings175_override(nvs_handle_t nv,const uint8_t *wifi);
+#endif

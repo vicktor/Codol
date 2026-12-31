@@ -149,7 +149,7 @@ static bool stop_playback(void) {
     if(t-last>=15) {
         last=t;
         lift175_sample(&motion);
-        if(network_turn && ((personal_turn || dictate) && link175_state()!=LINK_READY))
+        if(network_turn && (personal_turn || dictate) && link175_state()!=LINK_READY)
             voice_cancelled=true;
         if(network_turn && usb_turn && !usb_present()) voice_cancelled=true;
         bool touch=false;
@@ -174,9 +174,20 @@ static void animate(void *unused) {
     uint16_t *crop=heap_caps_malloc(240*240*2,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     frame_stats_t stats={0};
     view_t v;
+    os175_cache_t cache={0};
     for(;;) {
         xQueuePeek(views,&v,portMAX_DELAY);
         if(v.mood==REST) break;
+        /* Only the panel owner writes commands between completed DMA transfers. */
+        static unsigned applied;
+        unsigned level_request=atomic_load(&requested_light);
+        if(level_request && level_request!=applied && panel175_brightness(level_request)==ESP_OK)
+            applied=level_request;
+        if(!v.desktop) cache.valid=false;
+        else if(!os175_redraw(&cache,&v.os,now())) {
+            vTaskDelay(pdMS_TO_TICKS(40));
+            continue;
+        }
         unsigned level=v.mood==SPEAKING ? audio175_volume() : v.energy;
         int64_t begin=esp_timer_get_time();
         uint32_t age=(uint32_t)(begin/1000)-v.reaction_since;
@@ -224,18 +235,14 @@ static void animate(void *unused) {
         if(!v.desktop && !v.phone.page && v.card.kind==CARD_NONE && v.mood==READY && !v.pose && v.battery>=0)
             battery175_draw(pixels,v.battery,v.charging);
         int64_t drawn=esp_timer_get_time();
-        /* Only the panel owner writes commands between completed DMA transfers. */
-        static unsigned applied;
-        unsigned level_request=atomic_load(&requested_light);
-        if(level_request && level_request!=applied && panel175_brightness(level_request)==ESP_OK)
-            applied=level_request;
         ESP_ERROR_CHECK(panel175_draw(pixels,damage));
         int64_t end=esp_timer_get_time();
         static int64_t measured;
         static uint32_t count;
         atomic_fetch_add(&total_frames,1);
         if(!measured) measured=end;
-        if(++count && end-measured>=1000000) {
+        count++;
+        if(end-measured>=1000000) {
             atomic_store(&fps10,(uint32_t)(count*10000000ULL/(end-measured)));
             measured=end; count=0;
         }
@@ -461,7 +468,11 @@ static enum pelusa_gesture respond(size_t n) {
         network_turn=true;
         voice_cancelled=false;
         played_stream=false;
-        if(dictate) { dictate_text(n,&opt); return PELUSA_GESTURES; }
+        if(dictate) {
+            if(usb_turn && link175_state()==LINK_READY) dictate_text(n,&opt);
+            else { network_turn=false; finish(); }
+            return PELUSA_GESTURES;
+        }
         bool usb=usb_turn;
         bool allow=personal_turn && usb && link175_state()==LINK_READY;
         if(personal_turn && !allow) {
@@ -891,7 +902,7 @@ static void accept_change(enum confirm175 what) {
     if(what==CONFIRM_NETWORK) {
         esp_err_t err=ESP_ERR_INVALID_ARG;
         if(request.type=='F' && wire02_wifi((const uint8_t *)request.text))
-            err=nvs_set_blob(nv,"wifi_v2",request.text,NOTICE175_LEN);
+            err=settings175_override(nv,(const uint8_t *)request.text);
         else if(request.type=='A' && request.text[1]==11) {
             err=nvs_erase_key(nv,"wifi_v2");
             if(err==ESP_ERR_NVS_NOT_FOUND) err=ESP_OK;
@@ -1134,8 +1145,14 @@ static void run(bool usb,enum boot175 mode) {
         if(!prefs.gestures) events&=MOTION_MUTE|MOTION_UNMUTE;
         uint32_t t=now();
         if(t-checked>=180) {
+            bool before=usb;
             usb=usb_present();
             checked=t;
+            if(before && !usb && mood==READY) {
+                filled=0;
+                close_audio();
+                stop_session();
+            }
             if(usb) preview=false;
             else if(os.page!=OS_HOME && os.since && t-os.since>=8000) os175_home(&os);
         }
@@ -1173,6 +1190,7 @@ static void run(bool usb,enum boot175 mode) {
             finish();
             if(touch) wait_release=true;
             if(side==BTN175_NONE) continue;
+            if(side==BTN175_TALK) { wait_release=true; continue; }
         }
         if((personal_turn || dictate) && (!usb || !os.linked)) {
             filled=0;
@@ -1283,8 +1301,17 @@ static void run(bool usb,enum boot175 mode) {
             publish();
             continue;
         }
-        if(key!=NO_KEY) { filled=0; control(key); continue; }
-        if(pairing() || (!usb && (preview || phone.page || os.page!=OS_HOME))) {
+        if(key!=NO_KEY) {
+            filled=0;
+            /* Long presses during a turn cancel that turn. Only the USB
+             * home screen or gallery can start profile management. */
+            if(mood!=READY || card.kind || training) {
+                close_audio();
+                finish();
+            } else control(key);
+            continue;
+        }
+        if(pairing() || (!usb && (phone.page || os.page!=OS_HOME))) {
             filled=0;
             if(audio_on) close_audio();
             publish();
@@ -1319,6 +1346,8 @@ static void run(bool usb,enum boot175 mode) {
         publish();
         if(preview) {
             /* No I2S, network, or keyword detection for a glance. */
+            filled=0;
+            if(audio_on) close_audio();
             vTaskDelay(pdMS_TO_TICKS(8));
             continue;
         }
@@ -1328,7 +1357,10 @@ static void run(bool usb,enum boot175 mode) {
         if(err==ESP_ERR_INVALID_RESPONSE) {
             filled=0;
             vad_reset(&vad);
-            if(mood==LISTENING||mood==LEARNING) change(FAILURE);
+            if(mood==LISTENING||mood==LEARNING) {
+                stop_session();
+                change(FAILURE);
+            }
             memset(utterance,0,ASK*sizeof *utterance);
             continue;
         }

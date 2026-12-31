@@ -77,6 +77,37 @@ void os175_home(os175_t *o) { open_page(o,OS_HOME,0); }
 bool os175_visible(const os175_t *o) {
     return o->page!=OS_HOME || (o->usb && !o->show_pet && o->saved.desk>=1 && o->saved.desk<=5);
 }
+static uint32_t day_of(uint32_t epoch,int quarters) {
+    return (uint32_t)(((int64_t)epoch+quarters*900)/86400);
+}
+/* The AMOLED retains a complete frame. Keep polling the view queue for
+ * input, but skip a 466x466 QSPI transfer while nothing visible changes.
+ * The revision tracks state-machine mutations, including text replacement.
+ * Power, BLE and settings may also change directly in the main loop. */
+bool os175_redraw(os175_cache_t *c,const os175_t *o,uint32_t now) {
+    bool desktop=o->page==OS_HOME;
+    bool animate=o->page==OS_DIAG || (desktop && o->saved.desk==2 && o->sky_valid);
+    uint32_t stamp=0;
+    if(desktop || o->page==OS_CLOCK || o->page==OS_TIMER || o->page==OS_POMODORO)
+        stamp=o->epoch;
+    else if(o->page==OS_CALENDAR) stamp=day_of(o->epoch,o->saved.local_q);
+    else if(o->page==OS_INBOX) stamp=now-o->notice_at>=10000u;
+    uint16_t flags=(uint16_t)(o->usb | o->linked<<1 | o->muted<<2 | o->online<<3 |
+        o->charging<<4 | o->sky_valid<<5 | o->can_reply<<6 | o->show_pet<<7 |
+        (o->epoch>=MIN_EPOCH)<<8);
+    if(!animate && c->valid && c->revision==o->revision && c->stamp==stamp &&
+       c->page==o->page && c->menu==o->menu && c->slide==o->slide && c->slot==o->slot &&
+       c->flags==flags && c->battery==o->battery && c->brightness==o->brightness &&
+       c->volume==o->volume && c->temp==o->sky.temp && c->humidity==o->sky.humidity &&
+       c->saved.desk==o->saved.desk && c->saved.face==o->saved.face &&
+       c->saved.alarm_minute==o->saved.alarm_minute && c->saved.alarm_on==o->saved.alarm_on &&
+       c->saved.local_q==o->saved.local_q && c->saved.second_q==o->saved.second_q) return false;
+    *c=(os175_cache_t){.valid=true,.revision=o->revision,.stamp=stamp,.page=o->page,
+        .menu=o->menu,.slide=o->slide,.slot=o->slot,.flags=flags,.battery=o->battery,
+        .brightness=o->brightness,.volume=o->volume,.temp=o->sky.temp,
+        .humidity=o->sky.humidity,.saved=o->saved};
+    return true;
+}
 void os175_load(os175_t *o,os175_saved_t saved,os175_timers_t timers) {
     *o=(os175_t){.timers=timers,.battery=-1,.minutes={5,10}};
     if(saved.desk>5 || saved.face>2 || saved.alarm_on>1 || saved.alarm_minute>1439 ||
@@ -85,6 +116,7 @@ void os175_load(os175_t *o,os175_saved_t saved,os175_timers_t timers) {
     o->saved=saved;
 }
 void os175_forget(os175_t *o) {
+    o->revision++;
     memset(o->text,0,sizeof o->text);
     memset(o->note,0,sizeof o->note);
     memset(o->notice,0,sizeof o->notice);
@@ -111,6 +143,7 @@ static void copy_text(char *dst,size_t cap,const char *src,size_t n) {
     dst[i]=0;
 }
 void os175_line(os175_t *o,uint8_t kind,const char *s,size_t n) {
+    o->revision++;
     if(kind==OS_LINE_DICTATED) {
         memset(o->note,0,sizeof o->note);
         copy_text(o->note,sizeof o->note,s,n);
@@ -131,13 +164,11 @@ void os175_line(os175_t *o,uint8_t kind,const char *s,size_t n) {
     while(length && line[length-1]==' ') line[--length]=0;
 }
 void os175_notice(os175_t *o,const char *notice108,uint32_t now) {
+    o->revision++;
     memset(o->notice,0,sizeof o->notice);
     copy_text(o->notice,sizeof o->notice,notice108,NOTICE175_LEN);
     o->notice_at=now;
     o->can_reply=false; /* A previous reply grant cannot authorize a replacement. */
-}
-static uint32_t day_of(uint32_t epoch,int quarters) {
-    return (uint32_t)(((int64_t)epoch+quarters*900)/86400);
 }
 static unsigned minute_of(uint32_t epoch,int quarters) {
     return (unsigned)((((int64_t)epoch+quarters*900)/60+1440)%1440);
@@ -160,6 +191,7 @@ static uint32_t elapsed_seconds(const os175_timers_t *t,uint32_t epoch) {
     return UINT32_MAX-t->watch_elapsed<add?UINT32_MAX:t->watch_elapsed+add;
 }
 void os175_set_time(os175_t *o,uint32_t old_epoch,uint32_t new_epoch) {
+    o->revision++;
     /* Clock synchronization must not consume or extend relative timers. */
     for(unsigned i=0;i<=OS_TIMER_SLOTS;i++) {
         uint32_t *target=i==OS_TIMER_SLOTS?&o->timers.snooze:&o->timers.deadline[i];
@@ -196,6 +228,7 @@ enum os_action175 os175_tick(os175_t *o,uint32_t now,uint32_t epoch) {
         if(i==2) o->timers.resting=!o->timers.resting;
     }
     o->ring=(uint8_t)mask;
+    o->revision++;
     open_page(o,OS_RING,now);
     return OS_TONE;
 }
@@ -207,6 +240,7 @@ static bool start_timer(os175_t *o,unsigned slot,uint32_t seconds) {
     return true;
 }
 enum os_action175 os175_action(os175_t *o,uint8_t action,uint32_t value,uint32_t now) {
+    o->revision++;
     switch(action) {
         case 1:
             if(start_timer(o,0,value)) {
@@ -427,6 +461,7 @@ static bool can_dictate(const os175_t *o) {
 }
 enum os_action175 os175_input(os175_t *o,enum os_gesture175 g,int x,int y,uint32_t now) {
     if(g==OS_NO_GESTURE) return OS_NONE;
+    o->revision++;
     o->since=now;
     if(g==OS_DOUBLE) {
         open_page(o,OS_HOME,now);
